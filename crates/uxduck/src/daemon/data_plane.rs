@@ -16,7 +16,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use uxduck_contracts::dto::inspect::InspectDirection;
 use uxduck_core::domain::link::{
-    Link, LinkCarries, LinkKind, LinkPolicy, LinkStatus, SimFaultKind,
+    Link, LinkCarries, LinkKind, LinkPolicy, LinkStatus, SigningSeen, SimFaultKind,
+    signing_credential,
 };
 use uxduck_core::domain::link_failure::{LinkFailure, LinkOperation};
 use uxduck_core::domain::transport::TransportError;
@@ -27,9 +28,11 @@ use uxduck_mavlink::links::{self, LinkEvent, LinkHandle, Outgoing};
 use uxduck_mavlink::payload::{Faults, OnLink};
 use uxduck_mavlink::router::{LoopConfig, Role, Routed, Router};
 use uxduck_mavlink::session::{Config, Effect, Session};
+use uxduck_mavlink::signing::{self, Key, Seen};
 
 use super::controllers::{Controls, InputEvent, Report};
 use super::engine_task::EngineHandle;
+use crate::adapters::credentials::FileCredentials;
 use crate::adapters::system::SystemClock;
 use crate::ports::{Protocol, bind_refused};
 
@@ -48,6 +51,9 @@ enum Command {
     GroundHeartbeat(String, bool),
     /// The system id UXDuck sends as, from its settings.
     GcsSystemId(u8),
+    /// `SETUP_SIGNING` to a vehicle (ADR-0004 G5, G7): the key it signs
+    /// with from now on, or all zeros to stop.
+    SetupSigning(String, Key),
     ConnectionOrder(Vec<String>),
     UseConnection(String, String),
     /// A simulator frozen or let run again (`sim/pause`).
@@ -132,6 +138,11 @@ impl LinkPort for LinkChannel {
     }
     fn pause_simulation(&mut self, link_id: &str, paused: bool) {
         let _ = self.0.send(Command::Pause(link_id.to_owned(), paused));
+    }
+    fn setup_signing(&mut self, vehicle_id: &str, key: [u8; 32]) {
+        let _ = self
+            .0
+            .send(Command::SetupSigning(vehicle_id.to_owned(), key));
     }
     fn simulation_faults(&mut self, link_id: &str, faults: &[uxduck_core::domain::link::SimFault]) {
         let _ = self
@@ -279,7 +290,63 @@ struct Open {
     /// Where the tlog's next record goes, for its index; None once a write
     /// failed, after which its records are no longer indexed.
     tlog_end: Option<u64>,
+    signing: Signing,
 }
+
+/// A link's MAVLink 2 signing (ADR-0004 G3, G4): the key it signs what
+/// UXDuck makes with, and what its vehicles' frames say of signing.
+#[derive(Debug, Default)]
+struct Signing {
+    key: Option<Key>,
+    /// What was last reported to the engine.
+    reported: Option<Seen>,
+    /// Frames in a row that say something else, and what.
+    run: Option<(Seen, u8)>,
+}
+
+/// Frames in a row that must agree before the link says they changed, so
+/// one stray frame (another ground station's, say) does not flip it.
+const SIGNING_AGREE: u8 = 5;
+
+impl Signing {
+    fn new(key: Option<Key>) -> Self {
+        Self {
+            key,
+            ..Self::default()
+        }
+    }
+
+    /// A vehicle's frame said this; what the link now says, if that changed.
+    fn heard(&mut self, seen: Seen) -> Option<Seen> {
+        if self.reported == Some(seen) {
+            self.run = None;
+            return None;
+        }
+        let count = match self.run {
+            Some((kind, count)) if kind == seen => count + 1,
+            _ => 1,
+        };
+        if count < SIGNING_AGREE {
+            self.run = Some((seen, count));
+            return None;
+        }
+        self.reported = Some(seen);
+        self.run = None;
+        Some(seen)
+    }
+}
+
+fn signing_seen(seen: Seen) -> SigningSeen {
+    match seen {
+        Seen::Unsigned => SigningSeen::Unsigned,
+        Seen::ThisKey => SigningSeen::ThisKey,
+        Seen::OtherKey => SigningSeen::OtherKey,
+    }
+}
+
+/// `SETUP_SIGNING`, whose payload is a key: never recorded for the
+/// inspector or diagnostics (ADR-0004 G2).
+const SETUP_SIGNING: u32 = 256;
 
 /// A test seam, never set in use: the mebibytes left on a simulated
 /// camera's card, so a test or a demo sees a full card refuse a recording
@@ -498,7 +565,8 @@ impl Drop for Open {
 /// Starts the data plane. `tlog_dir` receives one tlog per link per run.
 #[allow(
     clippy::too_many_lines,
-    reason = "data plane event loop preserves ordered command handling"
+    clippy::too_many_arguments,
+    reason = "data plane event loop preserves ordered command handling, and is handed each of its collaborators once"
 )]
 pub fn start(
     inbox: LinkInbox,
@@ -507,6 +575,7 @@ pub fn start(
     tlog_dir: PathBuf,
     plugin_feed: Option<PluginFeed>,
     simulators: std::sync::Arc<crate::sim::Simulators>,
+    keys: FileCredentials,
     onboard: Option<super::onboard::Onboard>,
 ) {
     let LinkInbox {
@@ -516,7 +585,15 @@ pub fn start(
         events,
     } = inbox;
     tokio::spawn(async move {
-        let mut plane = Plane::new(engine, config, tlog_dir, plugin_feed, simulators, sender);
+        let mut plane = Plane::new(
+            engine,
+            config,
+            tlog_dir,
+            plugin_feed,
+            simulators,
+            sender,
+            keys,
+        );
         plane.onboard = onboard.map(super::onboard::Computer::new);
         crate::network::changes::watch(plane.network.clone());
         // MANUAL_CONTROL for routed controllers, 25 times a second.
@@ -618,6 +695,10 @@ pub fn start(
                         plane.session.set_gcs_system_id(id);
                     }
                     Some(Command::Pause(link_id, paused)) => plane.pause(&link_id, paused).await,
+                    Some(Command::SetupSigning(vehicle_id, key)) => {
+                        let effects = plane.setup_signing(&vehicle_id, key);
+                        plane.apply(effects).await;
+                    }
                     Some(Command::Faults(link_id, faults)) => plane.faults(&link_id, &faults),
                     Some(Command::WatchGimbals(vehicle_id, watched)) => {
                         plane.session.watch_gimbals(&vehicle_id, watched);
@@ -716,6 +797,11 @@ struct Plane {
     commands: mpsc::UnboundedSender<Command>,
     /// Links waiting for their host to be looked up, by the latest lookup.
     resolving: HashMap<String, Arc<()>>,
+    /// Where links' signing keys are kept (ADR-0004 G2).
+    keys: FileCredentials,
+    /// One signing timestamp for every link, so a vehicle heard on two of
+    /// them never sees one go back.
+    signing_clock: signing::Clock,
     /// Says when this computer's network changes, so a UDP client waiting to
     /// retry does so at once.
     network: links::NetworkChanges,
@@ -752,6 +838,7 @@ impl Plane {
         plugin_feed: Option<PluginFeed>,
         simulators: Arc<crate::sim::Simulators>,
         commands: mpsc::UnboundedSender<Command>,
+        keys: FileCredentials,
     ) -> Self {
         Self {
             gcs: Arc::new(AtomicU8::new(config.gcs_system_id)),
@@ -774,9 +861,39 @@ impl Plane {
             companion_peers: std::collections::BTreeMap::new(),
             commands,
             resolving: HashMap::new(),
+            keys,
+            signing_clock: signing::Clock::default(),
             network: links::NetworkChanges::default(),
             said: Said::new(),
         }
+    }
+
+    /// A link's signing key, read fresh from the credential store.
+    fn signing_key(&self, link: &Link) -> Option<Key> {
+        link.signing.as_ref()?;
+        let key = self
+            .keys
+            .get(&signing_credential(&link.id))
+            .and_then(|hex| signing::key_from_hex(&hex));
+        if key.is_none() {
+            tracing::warn!(link = %link.id, "the link signs, but its key is not in the credential store; sending unsigned");
+        }
+        key
+    }
+
+    /// `SETUP_SIGNING` to a vehicle's autopilot, at its current address.
+    fn setup_signing(&mut self, vehicle_id: &str, key: Key) -> Vec<Effect> {
+        let gcs = self.gcs.load(Ordering::Relaxed);
+        let stop = key == [0; 32];
+        let initial = if stop {
+            0
+        } else {
+            signing::timestamp(SystemClock.now_us())
+        };
+        tracing::info!(%vehicle_id, stop, "sending SETUP_SIGNING");
+        self.session.send_to(vehicle_id, |system_id, sequence| {
+            uxduck_mavlink::sim::setup_signing_frame(gcs, (system_id, 1), sequence, key, initial)
+        })
     }
 
     async fn incoming(&mut self, incoming: Incoming) {
@@ -1298,6 +1415,7 @@ impl Plane {
                         tlog_path: tlog_path.clone(),
                         tlog: None,
                         tlog_end: Some(0),
+                        signing: Signing::new(self.signing_key(&link)),
                     },
                 );
                 crate::tlog_index::open(&link.id, &tlog_path);
@@ -1327,6 +1445,13 @@ impl Plane {
         self.session.configure_link(&link);
         match self.open.get_mut(&link.id) {
             Some(open) if open.kind == link.kind => {
+                let key = self.signing_key(&link);
+                let Some(open) = self.open.get_mut(&link.id) else {
+                    return;
+                };
+                if open.signing.key != key {
+                    open.signing = Signing::new(key);
+                }
                 open.writable = link.policy == LinkPolicy::ReadWrite;
                 open.forward = link.kind.is_forward();
                 self.router.set_link(&link.id, role(&link));
@@ -1677,6 +1802,18 @@ impl Plane {
                 .session
                 .vehicle_at(link_id, peer, header.system_id)
                 .map(str::to_owned);
+            if vehicle.is_some()
+                && let Some(open) = self.open.get_mut(link_id)
+                && let Some(seen) = signing::check(frame, open.signing.key.as_ref())
+                && let Some(changed) = open.signing.heard(seen)
+            {
+                let link_id = link_id.to_owned();
+                let seen = signing_seen(changed);
+                let _ = self
+                    .engine
+                    .run(move |e| e.link_signing_seen(&link_id, Some(seen)))
+                    .await;
+            }
             if vehicle.is_some() {
                 let address = (link_id.to_owned(), peer.to_owned(), header.system_id);
                 let (gcs, arrived_us) = (
@@ -2148,26 +2285,41 @@ impl Plane {
                             })
                     }) {
                         let at_us = SystemClock.now_us();
-                        inspect_to(
-                            &self.session,
-                            (&link_id, &peer),
-                            InspectDirection::Sent,
-                            &bytes,
-                        );
-                        crate::diagnostics::record(
-                            &link_id,
-                            Some(&peer),
-                            InspectDirection::Sent,
-                            &bytes,
-                            at_us,
-                        );
+                        // What UXDuck makes is signed on a link with a key
+                        // (ADR-0004 G3). A forwarded frame never comes here.
+                        let bytes = match &open.signing.key {
+                            Some(key) => {
+                                let timestamp = self.signing_clock.next(at_us);
+                                signing::sign(&bytes, key, 0, timestamp).unwrap_or(bytes)
+                            }
+                            None => bytes,
+                        };
+                        // A key is never recorded: not for the inspector,
+                        // diagnostics or the tlog (ADR-0004 G2).
+                        let recorded =
+                            header(&bytes).is_some_and(|h| h.message_id != SETUP_SIGNING);
+                        if recorded {
+                            inspect_to(
+                                &self.session,
+                                (&link_id, &peer),
+                                InspectDirection::Sent,
+                                &bytes,
+                            );
+                            crate::diagnostics::record(
+                                &link_id,
+                                Some(&peer),
+                                InspectDirection::Sent,
+                                &bytes,
+                                at_us,
+                            );
+                        }
                         if !open.payload_hears(&link_id, &bytes, &mut self.said) {
                             open.handle.send(Outgoing {
                                 peer: Some(peer),
                                 bytes: bytes.clone(),
                             });
                         }
-                        if !open.forward {
+                        if !open.forward && recorded {
                             sent.push((link_id, bytes, at_us));
                         }
                     }
@@ -2498,6 +2650,7 @@ mod tests {
             None,
             crate::sim::Simulators::new(dir),
             sender,
+            crate::adapters::credentials::FileCredentials::new(dir),
         );
         (plane, commands)
     }

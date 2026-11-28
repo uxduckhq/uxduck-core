@@ -376,6 +376,8 @@ fn recipe(link: &Link) -> Link {
         launch: None,
         paused: false,
         scenery_hit: None,
+        signing: None,
+        signing_seen: None,
         faults: Vec::new(),
         version: 0,
         ..link.clone()

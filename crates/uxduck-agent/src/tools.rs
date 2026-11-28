@@ -347,6 +347,12 @@ pub const KEPT_FROM_AGENTS: &[&str] = &[
     "vehicle/simulated",
     // Agreeing to the Terms of Service is the person's (ADR-0047).
     "terms/accept",
+    // A MAVLink signing key is the person's (ADR-0004 G8): an agent sees a
+    // link's `signing` and `signingSeen`, never the key, and cannot set,
+    // send or clear one.
+    "link/setSigning",
+    "link/clearSigning",
+    "link/signingKey",
     // Saving a log to the account is the person's (ADR-0039 R11).
     "replay/save",
     // Naming a replay is the person's (ADR-0039 R21); an agent says what

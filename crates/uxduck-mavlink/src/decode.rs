@@ -451,6 +451,13 @@ pub enum Message {
         lat: i32,
         lon: i32,
     },
+    /// `SETUP_SIGNING`: a ground station gives the vehicle the key to sign
+    /// with, or all zeros to stop (ADR-0004 G5, G7); the fake vehicle keeps
+    /// it.
+    SetupSigning {
+        target_system: u8,
+        secret_key: [u8; 32],
+    },
     /// `TERRAIN_DATA`: one group of a block's heights, from a ground
     /// station; the fake vehicle keeps it (S118).
     TerrainData {
@@ -788,6 +795,10 @@ pub fn decode(bytes: &[u8]) -> Option<Decoded> {
         Ok(Ardupilotmega::TerrainCheck(m)) => Message::TerrainCheck {
             lat: m.lat,
             lon: m.lon,
+        },
+        Ok(Ardupilotmega::SetupSigning(m)) => Message::SetupSigning {
+            target_system: m.target_system,
+            secret_key: m.secret_key,
         },
         Ok(Ardupilotmega::TerrainData(m)) => Message::TerrainData {
             lat: m.lat,

@@ -1,0 +1,16 @@
+{
+  "id": "lk3c4d5e6f7a8b9c0d",
+  "name": "Radio",
+  "kind": {
+    "type": "udp-listen",
+    "host": "0.0.0.0",
+    "port": 15010
+  },
+  "policy": "read-write",
+  "topology": "auto",
+  "status": "up",
+  "createdAtUs": 1790668800000000,
+  "keepAlive": false,
+  "signingSeen": "other-key",
+  "version": 3
+}

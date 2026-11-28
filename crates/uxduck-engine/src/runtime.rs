@@ -155,6 +155,13 @@ pub trait Credentials: Send {
     /// When the store cannot be written; the message is shown to the operator.
     fn set(&mut self, name: &str, value: &str) -> Result<(), String>;
     fn has(&self, name: &str) -> bool;
+    /// A secret the daemon gives back to the person, such as a link's
+    /// MAVLink signing key (ADR-0004 G8). A store that keeps nothing it
+    /// can give back has none.
+    fn get(&self, name: &str) -> Option<String> {
+        let _ = name;
+        None
+    }
 }
 
 /// No agent: turns are dropped. For tests and hosts without one.
@@ -181,6 +188,9 @@ impl Credentials for MemoryCredentials {
     }
     fn has(&self, name: &str) -> bool {
         self.0.contains_key(name)
+    }
+    fn get(&self, name: &str) -> Option<String> {
+        self.0.get(name).cloned()
     }
 }
 
@@ -263,6 +273,13 @@ pub trait LinkPort: Send {
     }
     fn gcs_system_id(&mut self, id: u8) {
         let _ = id;
+    }
+    /// Sends a vehicle the MAVLink 2 key it signs with from now on, or all
+    /// zeros to stop (`SETUP_SIGNING`, ADR-0004 G5, G7), signed with its
+    /// link's key as it is before this. A data plane that cannot sign sends
+    /// nothing.
+    fn setup_signing(&mut self, vehicle_id: &str, key: [u8; 32]) {
+        let _ = (vehicle_id, key);
     }
     /// Whether someone is looking at where a vehicle's gimbals point: a
     /// Camera tab or the 3D map's Drone camera (S406). While one is, the

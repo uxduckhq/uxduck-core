@@ -597,6 +597,7 @@ fn start_engine(
         data_dir.join("tlogs"),
         plugin_feed,
         simulators,
+        credentials.clone(),
         options.onboard,
     );
     agent::start(

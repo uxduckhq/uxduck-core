@@ -195,6 +195,9 @@ impl Credentials for FileCredentials {
     fn has(&self, name: &str) -> bool {
         self.get(name).is_some()
     }
+    fn get(&self, name: &str) -> Option<String> {
+        Self::get(self, name)
+    }
 }
 
 /// Makes a new file at `path` that only the account UXDuck runs as may

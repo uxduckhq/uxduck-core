@@ -52,6 +52,7 @@ pub mod px4_metadata;
 mod rc_input;
 pub mod router;
 pub mod session;
+pub mod signing;
 pub mod sim;
 pub mod terrain;
 pub mod tlog;

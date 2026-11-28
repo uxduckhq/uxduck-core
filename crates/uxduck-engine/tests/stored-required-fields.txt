@@ -478,6 +478,8 @@ LinkKind::UdpForward.host
 LinkKind::UdpForward.port
 LinkKind::UdpListen.host
 LinkKind::UdpListen.port
+LinkSigning.fingerprint
+LinkSigning.set_at_us
 Marker.created_at_us
 Marker.id
 Marker.latitude_deg

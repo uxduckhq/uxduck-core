@@ -594,6 +594,15 @@ impl From<&core_link::Link> for link::Link {
                 latitude_e7: hit.latitude_e7,
                 longitude_e7: hit.longitude_e7,
             }),
+            signing: l.signing.as_ref().map(|s| link::LinkSigning {
+                fingerprint: s.fingerprint.clone(),
+                set_at_us: s.set_at_us,
+            }),
+            signing_seen: l.signing_seen.map(|seen| match seen {
+                core_link::SigningSeen::Unsigned => link::SigningSeen::Unsigned,
+                core_link::SigningSeen::ThisKey => link::SigningSeen::ThisKey,
+                core_link::SigningSeen::OtherKey => link::SigningSeen::OtherKey,
+            }),
             faults: l.faults.iter().copied().map(Into::into).collect(),
             version: l.version,
         }

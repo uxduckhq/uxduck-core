@@ -943,6 +943,30 @@ pub enum DevCommand {
         #[arg(long, default_value_t = 0)]
         pace_ms: u64,
     },
+    /// ArduPilot SITL from an installed build, outside the daemon, sending
+    /// to a UDP link like a vehicle on a radio: for what simulations don't
+    /// do, such as MAVLink signing (S461). Add a UDP link listening on
+    /// `--udp` first. It keeps its storage, a signing key too, in the data
+    /// folder's `simulators/dev-sitl-<instance>` until `--wipe`.
+    Sitl {
+        /// Where SERIAL1 sends: the UDP link's address.
+        #[arg(long, default_value = "127.0.0.1:14560")]
+        udp: String,
+        /// The build's program, such as `arducopter` or `arduplane`;
+        /// the first ArduPilot build found otherwise.
+        #[arg(long)]
+        program: Option<String>,
+        /// Its frame; the build's default otherwise.
+        #[arg(long)]
+        frame: Option<String>,
+        /// SITL's instance: SERIAL0 listens on TCP 5760 + 10 × instance,
+        /// and the system id is instance + 1.
+        #[arg(long, default_value_t = 5)]
+        instance: u8,
+        /// Start from defaults: parameters and the signing key are erased.
+        #[arg(long)]
+        wipe: bool,
+    },
     /// A gimbal device alone on component 154, with no autopilot and no
     /// manager of its own. Whoever speaks as component 1 of its
     /// system is its autopilot and its manager, and it reports its yaw from
@@ -1474,7 +1498,7 @@ async fn run_command(cli: Cli) -> ExitCode {
             command: DebugCommand::Panic,
         }) => rpc_call(&data_dir, "debug/panic", None).await,
         Some(Command::Wakeups { seconds }) => wakeups(&data_dir, seconds).await,
-        Some(Command::Dev { command }) => dev(command).await,
+        Some(Command::Dev { command }) => dev(&data_dir, command).await,
         Some(Command::Sim { command }) => sim(&data_dir, command).await,
         Some(Command::Params { command }) => params::run(&data_dir, command).await,
         Some(Command::Mavlink { command }) => mavlink::run(&data_dir, command).await,
@@ -1539,8 +1563,29 @@ fn exit_code(result: Result<(), CliError>) -> ExitCode {
 
 /// `uxduck dev`: tools for development and tests.
 #[allow(clippy::too_many_lines, reason = "one arm per command")]
-async fn dev(command: DevCommand) -> Result<(), CliError> {
+async fn dev(data_dir: &std::path::Path, command: DevCommand) -> Result<(), CliError> {
     match command {
+        DevCommand::Sitl {
+            udp,
+            program,
+            frame,
+            instance,
+            wipe,
+        } => {
+            let data_dir = data_dir.to_owned();
+            tokio::task::spawn_blocking(move || {
+                dev_sitl(
+                    &data_dir,
+                    &udp,
+                    program.as_deref(),
+                    frame.as_deref(),
+                    instance,
+                    wipe,
+                )
+            })
+            .await
+            .map_err(|e| CliError::Usage(e.to_string()))?
+        }
         DevCommand::FakeBoard {
             system_id,
             uid,
@@ -3684,6 +3729,47 @@ fn fake_sensors(
     vehicle.accel.fails = accel_fails;
 }
 
+/// `uxduck dev sitl`: SITL in the foreground until it exits or Ctrl-C, in
+/// a folder of its own so its storage (and a signing key) is kept.
+fn dev_sitl(
+    data_dir: &std::path::Path,
+    udp: &str,
+    program: Option<&str>,
+    frame: Option<&str>,
+    instance: u8,
+    wipe: bool,
+) -> Result<(), CliError> {
+    let builds = crate::sim::Simulators::new(data_dir).binaries();
+    let (path, args) =
+        crate::sim::standalone_ardupilot(&builds, program, frame, instance, udp, wipe)
+            .map_err(CliError::Usage)?;
+    let directory = data_dir
+        .join("simulators")
+        .join(format!("dev-sitl-{instance}"));
+    std::fs::create_dir_all(&directory)
+        .map_err(|e| CliError::Usage(format!("cannot make {}: {e}", directory.display())))?;
+    let usb = crate::sim::BASE_PORT + 10 * u16::from(instance);
+    println!(
+        "SITL {path} sending to UDP {udp}: add a UDP link listening there. \
+         SERIAL0, TCP 127.0.0.1:{usb}, stands in for USB and takes unsigned messages. Ctrl-C to stop"
+    );
+    let status = std::process::Command::new(&path)
+        .args(&args)
+        .current_dir(&directory)
+        .status()
+        .map_err(|e| CliError::Usage(format!("cannot start {path}: {e}")))?;
+    match status.code() {
+        Some(0) | None => Ok(()),
+        Some(code) => Err(CliError::Usage(format!("SITL exited with {code}"))),
+    }
+}
+
+/// The wall clock in Unix microseconds, for the fake vehicle's signatures.
+fn now_us() -> u64 {
+    use uxduck_engine::runtime::Clock as _;
+    crate::adapters::system::SystemClock.now_us()
+}
+
 /// How often a fake payload is stepped.
 const PAYLOAD_STEP: std::time::Duration = std::time::Duration::from_millis(20);
 
@@ -3891,25 +3977,26 @@ async fn fake_vehicle(
     loop {
         tokio::select! {
             _ = heartbeat.tick() => {
-                socket.send_to(&vehicle.heartbeat(), target).await.map_err(unsent)?;
+                let frame = vehicle.heartbeat();
+                socket.send_to(&vehicle.sign(frame, now_us()), target).await.map_err(unsent)?;
                 for frame in vehicle.payload_heartbeats() {
-                    socket.send_to(&frame, target).await.map_err(unsent)?;
+                    socket.send_to(&vehicle.sign(frame, now_us()), target).await.map_err(unsent)?;
                 }
             }
             _ = payload.tick(), if vehicle.payload.is_some() => {
                 for frame in vehicle.payload_step(started.elapsed().as_secs_f64()) {
-                    socket.send_to(&frame, target).await.map_err(unsent)?;
+                    socket.send_to(&vehicle.sign(frame, now_us()), target).await.map_err(unsent)?;
                 }
             }
             _ = telemetry.tick() => {
                 let t_s = started.elapsed().as_secs_f64();
                 for frame in vehicle.telemetry(t_s) {
-                    socket.send_to(&frame, target).await.map_err(unsent)?;
+                    socket.send_to(&vehicle.sign(frame, now_us()), target).await.map_err(unsent)?;
                 }
                 // After its first second, so the daemon knows it by then.
                 if t_s > 1.0 {
                     for frame in vehicle.status_texts(t_s) {
-                        socket.send_to(&frame, target).await.map_err(unsent)?;
+                        socket.send_to(&vehicle.sign(frame, now_us()), target).await.map_err(unsent)?;
                     }
                 }
             }
@@ -3925,7 +4012,7 @@ async fn fake_vehicle(
                 };
                 for reply in vehicle.answer(&buffer[..len]) {
                     socket
-                        .send_to(&reply, from)
+                        .send_to(&vehicle.sign(reply, now_us()), from)
                         .await
                         .map_err(|e| CliError::Usage(format!("cannot answer {from}: {e}")))?;
                 }

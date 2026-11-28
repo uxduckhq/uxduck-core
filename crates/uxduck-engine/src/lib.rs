@@ -106,6 +106,7 @@ pub mod firmware {
     };
 }
 mod autotune;
+mod signing;
 pub mod sim;
 mod sim_faults;
 mod snapshots;

@@ -25,6 +25,8 @@ flate2.workspace = true
 base64.workspace = true
 # Dialect files: plugins' (S60) and people's own (S252, custom.rs).
 quick-xml.workspace = true
+# MAVLink 2 signing (ADR-0004 G3).
+sha2.workspace = true
 
 # A serial port's settings, put back after baud detection (FB-286), and who
 # owns a serial device that won't open and this account's groups (FB-287).
@@ -48,3 +50,5 @@ workspace = true
 # limit (ADR-0021 P12).
 lzma-rs.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+# Checks UXDuck's signatures against mavio's (signing.rs).
+mavio = { workspace = true, features = ["sha2"] }

@@ -391,6 +391,14 @@ pub struct Link {
     /// the ground is not reported, until the vehicle has flown clear.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scenery_hit: Option<SceneryHit>,
+    /// The MAVLink 2 signing key it signs with, by fingerprint; never the
+    /// key (ADR-0004 G2). `link/signingKey` gives the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing: Option<LinkSigning>,
+    /// What its vehicles' frames say of signing since it was last up, once
+    /// five in a row agree (ADR-0004 G4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_seen: Option<SigningSeen>,
     /// The faults that are on in a simulated vehicle's camera and gimbal
     /// (`sim/fault`). They last until they are switched off or the
     /// simulation stops.
@@ -398,6 +406,65 @@ pub struct Link {
     pub faults: Vec<SimFault>,
     #[schemars(schema_with = "crate::safe::integer")]
     pub version: u64,
+}
+
+/// The MAVLink 2 signing key a link signs with, told apart without showing
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkSigning {
+    /// The first 8 hexadecimal digits of the key's SHA-256.
+    pub fingerprint: String,
+    #[schemars(schema_with = "crate::safe::integer")]
+    pub set_at_us: u64,
+}
+
+/// What a link's vehicles' frames say of signing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SigningSeen {
+    Unsigned,
+    /// Signed with the link's key.
+    ThisKey,
+    /// Signed with another key, or signed while the link has none.
+    OtherKey,
+}
+
+/// `link/setSigning`: the key a link signs with from now on, as 64
+/// hexadecimal digits (`key`) or a passphrase hashed with SHA-256, as
+/// Mission Planner, MAVProxy and QGroundControl 5.1 do. With `vehicleId`,
+/// the key is first sent to that vehicle (`SETUP_SIGNING`), which must be
+/// online on the link, disarmed, and the link read-write.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkSetSigningParams {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_id: Option<String>,
+}
+
+/// `link/clearSigning`: the link stops signing and forgets its key. With
+/// `vehicleId`, that vehicle is first told to stop signing (an all-zero
+/// `SETUP_SIGNING`, signed with the key), under `link/setSigning`'s rules.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkClearSigningParams {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_id: Option<String>,
+}
+
+/// `link/signingKey`: the key, for another computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkSigningKey {
+    /// 64 lowercase hexadecimal digits.
+    pub key: String,
+    pub fingerprint: String,
 }
 
 /// Where on the ground a simulated vehicle touched the 3D scenery, in

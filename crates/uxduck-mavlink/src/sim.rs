@@ -590,6 +590,26 @@ pub fn status_text_frame(
     frame(system_id, 1, sequence, &message)
 }
 
+/// `SETUP_SIGNING` from the ground station (ADR-0004 G5, G7): the key the
+/// vehicle signs with from now on, or all zeros to stop.
+#[must_use]
+pub fn setup_signing_frame(
+    gcs: u8,
+    (target_system, target_component): (u8, u8),
+    sequence: u8,
+    secret_key: [u8; 32],
+    initial_timestamp: u64,
+) -> Vec<u8> {
+    use mavio::dialects::ardupilotmega::messages::SetupSigning;
+    let message = SetupSigning {
+        target_system,
+        target_component,
+        secret_key,
+        initial_timestamp,
+    };
+    frame(gcs, crate::GCS_COMPONENT_ID, sequence, &message)
+}
+
 /// A `MAG_CAL_REPORT` built from its bytes (S185), so it can carry a
 /// `cal_status` the dialect's enum lacks (8 to 10, from current `MAVLink`).
 #[must_use]
@@ -1312,6 +1332,11 @@ pub struct FakeVehicle {
     /// `ArduCopter` does left armed on the ground past `DISARM_DELAY`.
     pub disarms_before_take_off: bool,
     pub armed: bool,
+    /// The key it signs with and checks what it hears against, once a
+    /// ground station sent one (`SETUP_SIGNING`, ADR-0004 G5), as ArduPilot
+    /// does on a radio: unsigned and wrongly signed frames are ignored.
+    pub signing: Option<crate::signing::Key>,
+    signing_clock: crate::signing::Clock,
     /// `ArduCopter`'s `custom_mode`: 0 is `STABILIZE`.
     pub mode: u32,
     /// Its parameters: name, value, `MAV_PARAM_TYPE`.
@@ -1703,6 +1728,8 @@ impl FakeVehicle {
             ignores_commands: false,
             disarms_before_take_off: false,
             armed: false,
+            signing: None,
+            signing_clock: crate::signing::Clock::default(),
             mode: 0,
             parameters: FAKE_PARAMETERS
                 .iter()
@@ -2819,6 +2846,25 @@ impl FakeVehicle {
     fn converse(&mut self, message: Decoded) -> Vec<Vec<u8>> {
         let mut replies = Vec::new();
         match message {
+            // As ArduPilot's handle_setup_signing: refused while armed, kept
+            // otherwise, all zeros stopping it.
+            Decoded::SetupSigning {
+                target_system,
+                secret_key,
+            } if target_system == 0 || target_system == self.system_id => {
+                if self.armed {
+                    let sequence = self.next();
+                    replies.push(status_text_frame(
+                        self.system_id,
+                        sequence,
+                        4,
+                        "ERROR: Won't setup signing when armed",
+                        (0, 0),
+                    ));
+                } else {
+                    self.signing = (secret_key != [0; 32]).then_some(secret_key);
+                }
+            }
             // As ArduPilot answers: its clock since boot in nanoseconds, the
             // asker's `ts1` echoed, addressed to the asker.
             Decoded::Timesync {
@@ -3129,6 +3175,16 @@ impl FakeVehicle {
             && self.compasses.as_ref().is_none_or(FakeCompasses::in_use)
             && self.accel.in_use()
             && (!self.radio.listed || crate::fake_radio::FakeRadio::calibrated(&self.parameters))
+    }
+
+    /// A frame it sends, signed once it has a key, at a Unix time in
+    /// microseconds.
+    pub fn sign(&mut self, frame: Vec<u8>, unix_us: u64) -> Vec<u8> {
+        let Some(key) = &self.signing else {
+            return frame;
+        };
+        let timestamp = self.signing_clock.next(unix_us);
+        crate::signing::sign(&frame, key, 0, timestamp).unwrap_or(frame)
     }
 
     /// What it says as it refuses to arm for a failed check, before its
@@ -3463,6 +3519,11 @@ impl FakeVehicle {
     pub fn answer(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
         let mut replies = Vec::new();
         for frame in crate::framing::split(bytes).frames {
+            if let Some(key) = &self.signing
+                && crate::signing::check(frame, Some(key)) != Some(crate::signing::Seen::ThisKey)
+            {
+                continue;
+            }
             // What names the camera or the gimbal is theirs alone to answer
             // (S400).
             if let Some(payload) = self.payload.as_mut()

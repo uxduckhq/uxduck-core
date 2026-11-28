@@ -1459,6 +1459,59 @@ fn local_only_args(path: &Path, allow_network: bool) -> Result<Vec<String>, Stri
     }
 }
 
+/// An ArduPilot build started outside the daemon (`uxduck dev sitl`), for
+/// trying what only an ordinary link does, such as MAVLink signing (S461):
+/// SERIAL1 sends to `udp`, where a UDP link listens, and SERIAL0 stays a
+/// TCP port that ArduPilot treats as USB, taking unsigned messages, for
+/// getting back in. Returns the program and its arguments.
+///
+/// # Errors
+/// No ArduPilot build (of `program`, when given), a frame it lacks, or a
+/// build that cannot be kept to this computer.
+pub fn standalone_ardupilot(
+    builds: &[SimBinary],
+    program: Option<&str>,
+    frame: Option<&str>,
+    instance: u8,
+    udp: &str,
+    wipe: bool,
+) -> Result<(String, Vec<String>), String> {
+    let build = builds
+        .iter()
+        .find(|b| b.program != PX4 && program.is_none_or(|p| b.program == p))
+        .ok_or_else(|| {
+            format!(
+                "No {} SITL build. `uxduck sim catalogue` lists the builds for this computer and `uxduck sim download <id>` installs one",
+                program.unwrap_or("ArduPilot")
+            )
+        })?;
+    let frame = frame.unwrap_or(&build.default_frame);
+    if !build.frames.iter().any(|f| f == frame) {
+        return Err(format!(
+            "{} has no frame {frame}; it has {}",
+            build.program,
+            build.frames.join(", ")
+        ));
+    }
+    let (model, defaults) = model_and_defaults(build, frame, None);
+    let mut args = local_only_args(Path::new(&build.path), false)?;
+    args.extend([
+        format!("--model={model}"),
+        format!("--instance={instance}"),
+        format!("--sysid={}", instance + 1),
+        "--serial0=tcp:0".into(),
+        format!("--serial1=udpclient:{udp}"),
+        "--serial2=none".into(),
+    ]);
+    if wipe {
+        args.push("--wipe".into());
+    }
+    if let Some(defaults) = defaults {
+        args.push(format!("--defaults={defaults}"));
+    }
+    Ok((build.path.clone(), args))
+}
+
 /// Starts a build as UXDuck starts it, with `--local-only`, in `directory`,
 /// and checks its MAVLink port listens on this computer only: a
 /// connection from `network`, this computer's own address on its
@@ -3029,6 +3082,69 @@ mod tests {
         assert_eq!(default_frame(SimVehicle::Multicopter, &build), "quadx");
         assert_eq!(default_frame(SimVehicle::Plane, &build), "airplane");
         assert_eq!(default_frame(SimVehicle::Vtol, &build), "standard_vtol");
+    }
+
+    /// `uxduck dev sitl` (S461): SERIAL1 to the UDP link, SERIAL0 still the
+    /// TCP port ArduPilot treats as USB, and kept to this computer.
+    #[cfg(unix)]
+    #[test]
+    fn a_standalone_sitl_sends_serial1_to_the_udp_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("arduplane");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\necho '--model --home --instance --serial0 --local-only'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let plane = SimBinary {
+            path: path.display().to_string(),
+            autopilot: SimAutopilotDto::Ardupilot,
+            program: "arduplane".into(),
+            vehicles: vec![SimVehicleDto::Plane],
+            frames: vec!["plane".into(), "plane-jet".into()],
+            default_frame: "plane".into(),
+            version: None,
+            catalogue_id: None,
+            ardupilot_gimbals: Vec::new(),
+        };
+        let px4 = SimBinary {
+            program: PX4.into(),
+            autopilot: SimAutopilotDto::Px4,
+            ..plane.clone()
+        };
+        let builds = [px4, plane];
+        let (program, args) =
+            standalone_ardupilot(&builds, None, None, 5, "127.0.0.1:14560", false).unwrap();
+        assert_eq!(program, path.display().to_string());
+        assert_eq!(
+            args,
+            [
+                "--local-only",
+                "--model=plane",
+                "--instance=5",
+                "--sysid=6",
+                "--serial0=tcp:0",
+                "--serial1=udpclient:127.0.0.1:14560",
+                "--serial2=none",
+            ]
+        );
+        let (_, wiped) = standalone_ardupilot(
+            &builds,
+            Some("arduplane"),
+            Some("plane-jet"),
+            0,
+            "x:1",
+            true,
+        )
+        .unwrap();
+        assert!(wiped.contains(&"--wipe".to_owned()));
+        assert!(wiped.contains(&"--model=plane-jet".to_owned()));
+        let no_frame = standalone_ardupilot(&builds, None, Some("quad"), 0, "x:1", false);
+        assert!(no_frame.unwrap_err().contains("has no frame quad"));
+        let no_copter = standalone_ardupilot(&builds, Some("arducopter"), None, 0, "x:1", false);
+        assert!(no_copter.unwrap_err().contains("uxduck sim download"));
     }
 
     /// A jet (S143) is `ArduPlane`'s jet frame, whatever the build's own

@@ -268,8 +268,15 @@ fn check(name: &str) {
         ) => {
             round_trip::<Vehicle>(name, &json);
         }
-        ("result", "link_add" | "link_enable" | "link_disable" | "link_update") => {
+        (
+            "result",
+            "link_add" | "link_enable" | "link_disable" | "link_update" | "link_setSigning"
+            | "link_clearSigning",
+        ) => {
             round_trip::<Link>(name, &json);
+        }
+        ("result", "link_signingKey") => {
+            round_trip::<uxduck_contracts::dto::link::LinkSigningKey>(name, &json);
         }
         ("result", "serial_list") => round_trip::<SerialListResult>(name, &json),
         ("result", "serial_detectBaud") => round_trip::<SerialDetectResult>(name, &json),

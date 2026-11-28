@@ -3531,6 +3531,15 @@ export type ClientRequest = {
     method: 'link/update';
     params: LinkUpdateParams;
 } | {
+    method: 'link/setSigning';
+    params: LinkSetSigningParams;
+} | {
+    method: 'link/clearSigning';
+    params: LinkClearSigningParams;
+} | {
+    method: 'link/signingKey';
+    params: IdParams;
+} | {
     method: 'serial/list';
     params: Empty;
 } | {
@@ -10743,6 +10752,16 @@ export type Link = {
      * the ground is not reported, until the vehicle has flown clear.
      */
     sceneryHit?: SceneryHit | null;
+    /**
+     * The MAVLink 2 signing key it signs with, by fingerprint; never the
+     * key (ADR-0004 G2). `link/signingKey` gives the key.
+     */
+    signing?: LinkSigning | null;
+    /**
+     * What its vehicles' frames say of signing since it was last up, once
+     * five in a row agree (ADR-0004 G4).
+     */
+    signingSeen?: SigningSeen | null;
     status: LinkStatus;
     /**
      * Why it is down or refused, such as the bind error, in plain words.
@@ -10802,6 +10821,16 @@ export type LinkAddParams = {
  * a traffic source of its own.
  */
 export type LinkCarries = 'mavlink' | 'sbs' | 'gdl90';
+
+/**
+ * `link/clearSigning`: the link stops signing and forgets its key. With
+ * `vehicleId`, that vehicle is first told to stop signing (an all-zero
+ * `SETUP_SIGNING`, signed with the key), under `link/setSigning`'s rules.
+ */
+export type LinkClearSigningParams = {
+    id: string;
+    vehicleId?: string | null;
+};
 
 export type LinkDiagnoseParams = {
     /**
@@ -11008,6 +11037,43 @@ export type LinkListResult = {
 export type LinkOperation = 'connect' | 'connected' | 'lookup' | 'bind' | 'socket' | 'datagram' | 'device';
 
 export type LinkPolicy = 'read' | 'read-write';
+
+/**
+ * `link/setSigning`: the key a link signs with from now on, as 64
+ * hexadecimal digits (`key`) or a passphrase hashed with SHA-256, as
+ * Mission Planner, MAVProxy and QGroundControl 5.1 do. With `vehicleId`,
+ * the key is first sent to that vehicle (`SETUP_SIGNING`), which must be
+ * online on the link, disarmed, and the link read-write.
+ */
+export type LinkSetSigningParams = {
+    id: string;
+    key?: string | null;
+    passphrase?: string | null;
+    vehicleId?: string | null;
+};
+
+/**
+ * The MAVLink 2 signing key a link signs with, told apart without showing
+ * it.
+ */
+export type LinkSigning = {
+    /**
+     * The first 8 hexadecimal digits of the key's SHA-256.
+     */
+    fingerprint: string;
+    setAtUs: number;
+};
+
+/**
+ * `link/signingKey`: the key, for another computer.
+ */
+export type LinkSigningKey = {
+    fingerprint: string;
+    /**
+     * 64 lowercase hexadecimal digits.
+     */
+    key: string;
+};
 
 export type LinkStatus = 'configured' | 'up' | 'down' | 'port-in-use' | 'disabled-by-loop-detection' | 'disabled' | 'stopped';
 
@@ -17493,6 +17559,11 @@ export type SignInFrom = 'settings' | 'composer';
  * How checking a sign-in code ended.
  */
 export type SignInOutcome = 'signed_in' | 'refused' | 'failed';
+
+/**
+ * What a link's vehicles' frames say of signing.
+ */
+export type SigningSeen = 'unsigned' | 'this-key' | 'other-key';
 
 /**
  * Where a new account heard of UXDuck (S251).

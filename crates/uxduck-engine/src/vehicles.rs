@@ -114,6 +114,8 @@ impl Engine {
         // and its camera and gimbal have no faults when it is back.
         if status != LinkStatus::Up {
             link.paused = false;
+            // What its vehicles' frames said is heard afresh when it is up.
+            link.signing_seen = None;
             if !link.faults.is_empty() {
                 link.faults.clear();
                 self.links.simulation_faults(link_id, &[]);

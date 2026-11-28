@@ -42,7 +42,10 @@ use crate::dto::history::{
 use crate::dto::initialize::InitializeParams;
 use crate::dto::inspect::{MavlinkHistoryParams, MavlinkInspectParams};
 use crate::dto::journal::JournalImportParams;
-use crate::dto::link::{IdParams, LinkAddParams, LinkUpdateParams, SerialDetectParams};
+use crate::dto::link::{
+    IdParams, LinkAddParams, LinkClearSigningParams, LinkSetSigningParams, LinkUpdateParams,
+    SerialDetectParams,
+};
 use crate::dto::location::TrayLocationParams;
 use crate::dto::marker::{MarkerAddParams, MarkerShareParams, MarkerUpdateParams};
 use crate::dto::messages::{VehicleMessage, VehicleMessagesParams};
@@ -458,6 +461,26 @@ pub enum ClientRequest {
     /// topology or filter reopens it. Needs `config`. Result: `Link`.
     #[serde(rename = "link/update")]
     LinkUpdate(LinkUpdateParams),
+    /// The MAVLink 2 key a link signs what UXDuck sends with from now on
+    /// (ADR-0004 G5), from 64 hexadecimal digits or a passphrase. With
+    /// `vehicleId`, it is first sent to that vehicle (`SETUP_SIGNING`,
+    /// signed with the link's old key if it had one): only while the vehicle
+    /// is online on the link and disarmed and the link is read-write. Nothing
+    /// acknowledges it; the link's `signingSeen` says whether the vehicle
+    /// signs with it. The key is kept in the credential store, never on the
+    /// link. Needs `config`, and `control` with `vehicleId`. Result: `Link`.
+    #[serde(rename = "link/setSigning")]
+    LinkSetSigning(LinkSetSigningParams),
+    /// The link stops signing and forgets its key (ADR-0004 G7). With
+    /// `vehicleId`, that vehicle is first told to stop signing, under
+    /// `link/setSigning`'s rules. Needs `config`, and `control` with
+    /// `vehicleId`. Result: `Link`.
+    #[serde(rename = "link/clearSigning")]
+    LinkClearSigning(LinkClearSigningParams),
+    /// A link's signing key as hexadecimal digits, to give to another
+    /// computer (ADR-0004 G8). Needs `config`. Result: `LinkSigningKey`.
+    #[serde(rename = "link/signingKey")]
+    LinkSigningKey(IdParams),
     /// The serial ports on this machine, with USB identities where known.
     /// Needs `config`. Result: `SerialListResult`.
     #[serde(rename = "serial/list")]
@@ -2513,7 +2536,7 @@ pub enum ClientRequest {
 
 impl ClientRequest {
     /// Every method name, for probing and for tests.
-    pub const METHODS: [&'static str; 435] = [
+    pub const METHODS: [&'static str; 438] = [
         "initialize",
         "trace/subscribe",
         "pairing/list",
@@ -2583,6 +2606,9 @@ impl ClientRequest {
         "link/enable",
         "link/disable",
         "link/update",
+        "link/setSigning",
+        "link/clearSigning",
+        "link/signingKey",
         "serial/list",
         "serial/detectBaud",
         "serial/detectCancel",

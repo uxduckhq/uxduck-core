@@ -374,6 +374,14 @@ pub struct Link {
     /// Never set for a real vehicle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scenery_hit: Option<SceneryHit>,
+    /// MAVLink 2 signing (ADR-0004 G1, G2): which key the link signs with,
+    /// never the key, which the credential store keeps. Never synced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing: Option<LinkSigning>,
+    /// What its vehicles' frames say of signing (ADR-0004 G4), since the
+    /// link was last up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_seen: Option<SigningSeen>,
     /// The faults that are on in a simulated vehicle's camera and gimbal
     /// (`sim/fault`, ADR-0063 Y16), one of each kind at most. They last
     /// until they are switched off or the simulation stops. Never set for
@@ -382,6 +390,32 @@ pub struct Link {
     pub faults: Vec<SimFault>,
     pub created_at_us: u64,
     pub version: u64,
+}
+
+/// The key a link signs with, told apart without showing it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkSigning {
+    /// The first 8 hexadecimal digits of the key's SHA-256.
+    pub fingerprint: String,
+    pub set_at_us: u64,
+}
+
+/// What a link's vehicles' frames say of signing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SigningSeen {
+    Unsigned,
+    /// Signed with the link's key.
+    ThisKey,
+    /// Signed with another key, or signed while the link has none.
+    OtherKey,
+}
+
+/// The credential store's name for a link's signing key (ADR-0004 G2).
+#[must_use]
+pub fn signing_credential(link_id: &str) -> String {
+    format!("mavlink-signing:{link_id}")
 }
 
 /// How far from a scenery hit, in metres across the ground, the vehicle

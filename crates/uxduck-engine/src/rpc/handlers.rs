@@ -273,6 +273,9 @@ pub(crate) fn handle(
         | ClientRequest::LinkEnable(_)
         | ClientRequest::LinkDisable(_)
         | ClientRequest::LinkUpdate(_)
+        | ClientRequest::LinkSetSigning(_)
+        | ClientRequest::LinkClearSigning(_)
+        | ClientRequest::LinkSigningKey(_)
         | ClientRequest::SerialList(_)) => {
             super::vehicles::handle(engine, connection, request, &granted)
         }

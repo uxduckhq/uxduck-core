@@ -1,0 +1,8 @@
+{
+  "method": "link/setSigning",
+  "params": {
+    "id": "lk3c4d5e6f7a8b9c0d",
+    "key": "0707070707070707070707070707070707070707070707070707070707070707",
+    "vehicleId": "vh0123456789abcdef"
+  }
+}

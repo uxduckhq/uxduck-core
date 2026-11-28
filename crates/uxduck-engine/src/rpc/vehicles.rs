@@ -68,6 +68,24 @@ pub fn handle(
             require(Capability::Config)?;
             update_link(engine, connection, params)
         }
+        ClientRequest::LinkSetSigning(params) => {
+            require(Capability::Config)?;
+            if params.vehicle_id.is_some() {
+                require(Capability::Control)?;
+            }
+            crate::signing::set(engine, connection, &params)
+        }
+        ClientRequest::LinkClearSigning(params) => {
+            require(Capability::Config)?;
+            if params.vehicle_id.is_some() {
+                require(Capability::Control)?;
+            }
+            crate::signing::clear(engine, connection, &params)
+        }
+        ClientRequest::LinkSigningKey(IdParams { id }) => {
+            require(Capability::Config)?;
+            crate::signing::key(engine, &id)
+        }
         ClientRequest::SerialList(_) => {
             require(Capability::Config)?;
             to_value(&serial_ports(engine))
@@ -503,6 +521,8 @@ fn create_link_inner(
         launch: None,
         paused: false,
         scenery_hit: None,
+        signing: None,
+        signing_seen: None,
         faults: Vec::new(),
         created_at_us: engine.clock.now_us(),
         version: 1,
@@ -1537,6 +1557,7 @@ pub(crate) fn remove_link(
     if !engine.state.links.contains_key(id) {
         return Err(ApiError::new(ErrorKind::NotFound, format!("no link {id}")));
     }
+    engine.forget_signing_key(id)?;
     engine.links.close(id);
     // A simulation's vehicle is gone with it: its flight ends now.
     if engine.state.links[id].kind.is_simulator() {
