@@ -41,19 +41,24 @@ pub struct Unreadable {
 }
 
 impl EventLog {
-    /// Reads every event, removes a torn last line, and opens for appending.
+    /// Reads the events after `after`, removes a torn last line, and opens
+    /// for appending. Events at or below `after` are already restored, so
+    /// their lines are passed over by the `seq` they start with and never
+    /// parsed. Reading all of a 1.2 GB log took 8 seconds and 4 GB of
+    /// memory at every start (the maintainer's laptop, 2026-11-26).
     /// Only a last line without its newline is torn: a whole line that
     /// does not read is kept and reported, never cut off with everything
     /// after it.
     ///
     /// # Errors
     /// When the file cannot be read or opened.
-    pub fn open(path: &Path) -> std::io::Result<(Self, Read)> {
+    pub fn open(path: &Path, after: u64) -> std::io::Result<(Self, Read)> {
         let mut read = Read::default();
         if path.exists() {
             let mut file = OpenOptions::new().read(true).write(true).open(path)?;
             let mut reader = BufReader::new(&mut file);
             let mut good_len = 0u64;
+            let mut lines = 0;
             let mut line = Vec::new();
             loop {
                 line.clear();
@@ -64,6 +69,10 @@ impl EventLog {
                     break;
                 }
                 good_len += n as u64;
+                lines += 1;
+                if leading_seq(&line).is_some_and(|seq| seq <= after) {
+                    continue;
+                }
                 let parsed = std::str::from_utf8(&line)
                     .map_err(|e| e.to_string())
                     .and_then(|text| {
@@ -74,10 +83,7 @@ impl EventLog {
                         read.events.push(event);
                         read.repaired_floats += repaired;
                     }
-                    Err(error) => read.unreadable.push(Unreadable {
-                        line: read.events.len() + read.unreadable.len() + 1,
-                        error,
-                    }),
+                    Err(error) => read.unreadable.push(Unreadable { line: lines, error }),
                 }
             }
             let len = file.seek(SeekFrom::End(0))?;
@@ -137,6 +143,17 @@ impl EventLog {
     }
 }
 
+/// The `seq` a line starts with, as the log writes every event, without
+/// reading the rest of it. `None` for a line that starts any other way.
+fn leading_seq(line: &[u8]) -> Option<u64> {
+    let digits = line.strip_prefix(br#"{"seq":"#)?;
+    let end = digits.iter().position(|b| !b.is_ascii_digit())?;
+    if end == 0 || digits[end] != b',' {
+        return None;
+    }
+    std::str::from_utf8(&digits[..end]).ok()?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use uxduck_core::events::{Actor, Change};
@@ -159,7 +176,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.ndjson");
         {
-            let (mut log, read) = EventLog::open(&path).unwrap();
+            let (mut log, read) = EventLog::open(&path, 0).unwrap();
             assert!(read.events.is_empty());
             log.append(&event(1)).unwrap();
             log.append(&event(2)).unwrap();
@@ -173,7 +190,7 @@ mod tests {
             .write_all(br#"{"seq":3,"tsUs""#)
             .unwrap();
 
-        let (mut log, read) = EventLog::open(&path).unwrap();
+        let (mut log, read) = EventLog::open(&path, 0).unwrap();
         assert_eq!(
             read.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
             [1, 2]
@@ -182,7 +199,7 @@ mod tests {
         log.append(&event(3)).unwrap();
         log.sync().unwrap();
         drop(log);
-        let (_, read) = EventLog::open(&path).unwrap();
+        let (_, read) = EventLog::open(&path, 0).unwrap();
         assert_eq!(
             read.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
             [1, 2, 3]
@@ -207,7 +224,7 @@ mod tests {
         bytes.extend_from_slice(line(4).as_bytes());
         std::fs::write(&path, &bytes).unwrap();
 
-        let (_, read) = EventLog::open(&path).unwrap();
+        let (_, read) = EventLog::open(&path, 0).unwrap();
         assert_eq!(
             read.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
             [1, 4]
@@ -218,5 +235,47 @@ mod tests {
         );
         assert_eq!(read.truncated_bytes, 0);
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    /// What is already restored is passed over unread, even a line this
+    /// build cannot read, and a line after it is still counted from the
+    /// start of the file. A torn last line is still removed.
+    #[test]
+    fn lines_at_or_below_after_are_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.ndjson");
+        let line = |seq| format!("{}\n", serde_json::to_string(&event(seq)).unwrap());
+        let mut bytes = line(1).into_bytes();
+        bytes.extend_from_slice(
+            b"{\"seq\":2,\"tsUs\":2,\"change\":{\"type\":\"fromANewerBuild\"}}\n",
+        );
+        bytes.extend_from_slice(line(3).as_bytes());
+        bytes.extend_from_slice(b"\xff not text\n");
+        bytes.extend_from_slice(line(4).as_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(br#"{"seq":5,"tsUs""#)
+            .unwrap();
+
+        let (_, read) = EventLog::open(&path, 3).unwrap();
+        assert_eq!(read.events.iter().map(|e| e.seq).collect::<Vec<_>>(), [4]);
+        assert_eq!(
+            read.unreadable.iter().map(|u| u.line).collect::<Vec<_>>(),
+            [4]
+        );
+        assert!(read.truncated_bytes > 0);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_line_s_seq_is_read_from_its_start_alone() {
+        assert_eq!(leading_seq(br#"{"seq":931191,"tsUs":1}"#), Some(931_191));
+        assert_eq!(leading_seq(br#"{"seq":,"tsUs":1}"#), None);
+        assert_eq!(leading_seq(br#"{"seq":12}"#), None);
+        assert_eq!(leading_seq(br#"{"tsUs":1,"seq":12,"#), None);
+        assert_eq!(leading_seq(b"\xff not text"), None);
     }
 }

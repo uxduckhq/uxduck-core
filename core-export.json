@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "40c2db8fdf5c129f80c71fead8485e5a093c1d0f",
+  "sourceCommit": "6c2baa4a3f84f28746f9661cf3d82e3247ae8c12",
   "licenseReady": true,
   "files": [
     {
@@ -9331,7 +9331,7 @@
     },
     {
       "path": "crates/uxduck/src/store/event_log.rs",
-      "sha256": "8c9477420906c50ba1e8b8c5aabe75458d5bd47e611d116f10093b6371a751d1",
+      "sha256": "0422ecab9646f6b68073be035f0244a6a68825877d988bf3aeba613d0349a025",
       "executable": false
     },
     {
@@ -9391,7 +9391,7 @@
     },
     {
       "path": "crates/uxduck/src/store/mod.rs",
-      "sha256": "1a59de9749691215fedb35e33bcb3c9e50ab3e984de7e11f4c5a719c0da8d1a0",
+      "sha256": "f9d8e131e6fbc5917ac3efb502c01a5463d90cb9645e825d57d9f326a3907cac",
       "executable": false
     },
     {

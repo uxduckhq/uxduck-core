@@ -121,7 +121,16 @@ pub fn open(data_dir: &Path) -> Result<(Store, Loaded), StoreError> {
         source,
     };
     let mut db = sqlite::open(&data_dir.join("uxduck.db"))?;
-    let (mut log, read) = EventLog::open(&log_path).map_err(log_error)?;
+    let row = sqlite::checkpoint_row(&db)?;
+    let parsed = row.as_ref().map(|(_, text)| sqlite::parse_checkpoint(text));
+    // Replay is since the checkpoint (ADR-0007): what both it and the
+    // projection hold is not read again. An unreadable checkpoint is rebuilt
+    // from the whole log.
+    let after = match &parsed {
+        Some(Ok(state)) => state.seq.min(sqlite::projected_seq(&db)?),
+        _ => 0,
+    };
+    let (mut log, read) = EventLog::open(&log_path, after).map_err(log_error)?;
     if read.repaired_floats > 0 {
         tracing::warn!(
             floats = read.repaired_floats,
@@ -146,15 +155,12 @@ pub fn open(data_dir: &Path) -> Result<(Store, Loaded), StoreError> {
         );
     }
 
-    let checkpoint = match sqlite::checkpoint_row(&db)? {
-        None => None,
-        Some((seq, text)) => match sqlite::parse_checkpoint(&text) {
-            Ok(state) => Some(state),
-            Err(error) => {
-                set_aside_checkpoint(data_dir, seq, &text, error, &read)?;
-                None
-            }
-        },
+    let checkpoint = match (row, parsed) {
+        (Some((seq, text)), Some(Err(error))) => {
+            set_aside_checkpoint(data_dir, seq, &text, error, &read)?;
+            None
+        }
+        (_, parsed) => parsed.and_then(Result::ok),
     };
     let checkpoint_seq = checkpoint.as_ref().map_or(0, |c| c.seq);
     let restored = state::restore(checkpoint, read.events.iter().cloned());
@@ -165,7 +171,9 @@ pub fn open(data_dir: &Path) -> Result<(Store, Loaded), StoreError> {
         drop(log);
         std::fs::rename(&log_path, &damaged).map_err(log_error)?;
         tracing::error!(%gap, damaged = %damaged.display(), code = "event-log-hole", "the event log has a hole; restored up to it");
-        log = EventLog::open(&log_path).map_err(log_error)?.0;
+        log = EventLog::open(&log_path, restored.state.seq)
+            .map_err(log_error)?
+            .0;
     }
     sqlite::project(
         &mut db,
