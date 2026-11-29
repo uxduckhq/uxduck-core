@@ -183,6 +183,11 @@ pub enum ClientRequest {
     /// Stops the turn in progress. Needs `control`. Result: `ThreadCancelResult`.
     #[serde(rename = "thread/cancel")]
     ThreadCancel(ThreadCancelParams),
+    /// Answers the latest message again after a starter allowance refusal,
+    /// once, when its turn ran no tool (FB-289). Needs `control`. Result:
+    /// `Empty`.
+    #[serde(rename = "thread/retry")]
+    ThreadRetry(crate::dto::thread::ThreadRetryParams),
     /// Models and whether the provider is ready. Needs `read`. Result: `AgentConfig`.
     #[serde(rename = "agent/config")]
     AgentConfig(Empty),
@@ -1597,6 +1602,10 @@ pub enum ClientRequest {
     /// Tool metadata credit program. Operator only. Result: `ToolCreditState`.
     #[serde(rename = "account/toolCredits")]
     AccountToolCredits(crate::dto::account::ToolCreditParams),
+    /// Chat-sharing credit program (FB-289). Operator only. Result:
+    /// `ChatCreditState`.
+    #[serde(rename = "account/chatCredits")]
+    AccountChatCredits(crate::dto::account::ChatCreditParams),
     /// Signs out one of the account's sessions; this computer's own forgets
     /// its token. Needs `config`. Result: `AccountState`.
     #[serde(rename = "account/signOutSession")]
@@ -2536,7 +2545,7 @@ pub enum ClientRequest {
 
 impl ClientRequest {
     /// Every method name, for probing and for tests.
-    pub const METHODS: [&'static str; 438] = [
+    pub const METHODS: [&'static str; 440] = [
         "initialize",
         "trace/subscribe",
         "pairing/list",
@@ -2558,6 +2567,7 @@ impl ClientRequest {
         "thread/queue",
         "thread/update",
         "thread/cancel",
+        "thread/retry",
         "agent/config",
         "credentials/set",
         "thread/delete",
@@ -2906,6 +2916,7 @@ impl ClientRequest {
         "account/setSource",
         "account/sessions",
         "account/toolCredits",
+        "account/chatCredits",
         "account/signOutSession",
         "account/signOutOthers",
         "account/requestDeletion",

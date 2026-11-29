@@ -176,7 +176,7 @@ pub(super) fn handle(
                 turn,
                 &item.id,
                 &thread::for_agent(&item.text, &item.attachments),
-                engine.state.settings.share_conversations,
+                item.attachments.is_empty(),
             );
         }
         QueueAction::Resume => unreachable!(),

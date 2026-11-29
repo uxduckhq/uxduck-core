@@ -329,6 +329,45 @@ pub struct ToolCreditObservation {
     pub approval_wait_us: u64,
 }
 
+/// The chat-sharing credit program (FB-289), separate from tool metadata
+/// credits. Only operator clients may call it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatCreditParams {
+    pub action: ChatCreditAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enrollment_id: Option<String>,
+    /// The account the person chose for, so a request refuses rather than
+    /// acting for whoever is signed in by the time it lands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChatCreditAction {
+    Status,
+    Join,
+    Claim,
+    Leave,
+}
+
+/// The account's chat-sharing choice and its shared credit balance.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCreditState {
+    pub active: bool,
+    pub version: String,
+    pub enrollment_id: Option<String>,
+    pub monthly_usd: f64,
+    pub granted_usd: f64,
+    pub available_usd: f64,
+    pub starter_remaining_usd: f64,
+    pub claimed_month: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCreditState {

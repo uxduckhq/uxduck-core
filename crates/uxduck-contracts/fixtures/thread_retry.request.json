@@ -1,0 +1,4 @@
+{
+  "method": "thread/retry",
+  "params": { "threadId": "th9a8b7c6d5e4f3a2b", "itemId": "it0123456789abcdef" }
+}

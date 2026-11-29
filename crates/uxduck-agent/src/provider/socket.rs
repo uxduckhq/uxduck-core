@@ -209,6 +209,8 @@ mod tests {
             effort: None,
             continues: None,
             cache_key: None,
+            input_from: None,
+            turn: None,
         })
     }
     fn terminal(id: &str, output: &[Value]) -> Value {

@@ -250,6 +250,9 @@ pub fn event(value: &Value) -> Result<Option<ProviderEvent>, ProviderError> {
                 "the answer was cut off ({why})"
             )));
         }
+        "uxduck.turn" => value["turn"]
+            .as_str()
+            .map(|turn| ProviderEvent::Turn(turn.to_owned())),
         "response.failed" | "error" => {
             let code = value
                 .pointer("/response/error/code")
@@ -265,7 +268,7 @@ pub fn event(value: &Value) -> Result<Option<ProviderEvent>, ProviderError> {
             {
                 ProviderError::Account(super::TOO_LARGE.into())
             } else if hosted {
-                ProviderError::Account(message(value))
+                ProviderError::hosted((!code.is_empty()).then_some(code), message(value))
             } else if matches!(
                 code,
                 "rate_limit_exceeded" | "server_error" | "server_is_overloaded"
@@ -294,6 +297,10 @@ impl Provider for OpenAiProvider {
                 HeaderName::from_static("x-uxduck-share"),
                 HeaderValue::from_static("none"),
             );
+            provider.headers.insert(
+                HeaderName::from_static(super::INPUT_FROM),
+                HeaderValue::from_static("none"),
+            );
         }
         provider.respond(request)
     }
@@ -308,6 +315,14 @@ impl Provider for OpenAiProvider {
             provider.headers.insert(
                 HeaderName::from_static("x-uxduck-share"),
                 HeaderValue::from_static("none"),
+            );
+            provider.headers.insert(
+                HeaderName::from_static(super::INPUT_FROM),
+                HeaderValue::from_static("none"),
+            );
+            provider.headers.insert(
+                HeaderName::from_static(super::KEEP),
+                HeaderValue::from_static("no"),
             );
         }
         // Camera frames go over HTTP, which takes a larger request than a
@@ -330,6 +345,25 @@ impl Provider for OpenAiProvider {
         self.hosted.then_some(super::HOSTED_MAX_REQUEST_BYTES)
     }
 
+    fn keep_turn(
+        &self,
+        turn: String,
+        commit: bool,
+        rounds: usize,
+    ) -> futures::future::BoxFuture<'static, ()> {
+        if !self.hosted {
+            return Box::pin(futures::future::ready(()));
+        }
+        http::keep_turn(
+            &self.client,
+            &self.api_base,
+            self.headers.clone(),
+            &turn,
+            commit,
+            rounds,
+        )
+    }
+
     fn max_image_request_bytes(&self) -> Option<usize> {
         self.hosted.then_some(super::HOSTED_MAX_IMAGE_REQUEST_BYTES)
     }
@@ -347,6 +381,20 @@ impl Provider for OpenAiProvider {
                 .and_then(|id| HeaderValue::from_str(id).ok())
         {
             headers.insert(HeaderName::from_static("x-uxduck-continues"), previous);
+        }
+        if self.hosted
+            && let Some(turn) = request
+                .turn
+                .as_deref()
+                .and_then(|turn| HeaderValue::from_str(turn).ok())
+        {
+            headers.insert(HeaderName::from_static(super::TURN), turn);
+        }
+        if self.hosted
+            && !headers.contains_key(super::INPUT_FROM)
+            && let Ok(value) = HeaderValue::from_str(&super::input_from(&request, true))
+        {
+            headers.insert(HeaderName::from_static(super::INPUT_FROM), value);
         }
         let url = format!("{}/responses", self.api_base);
         let body = if self.hosted {
@@ -401,6 +449,8 @@ mod tests {
             effort: None,
             continues: Some("resp_1".into()),
             cache_key: Some("chat-1".into()),
+            input_from: None,
+            turn: None,
         };
         let body = body(&request);
         assert_eq!(body["store"], false);
@@ -429,6 +479,8 @@ mod tests {
             effort: None,
             continues: None,
             cache_key: None,
+            input_from: None,
+            turn: None,
         };
         for model in ["gpt-6.2-sol", "gpt-6.2-astra"] {
             let direct = direct_body(&request(model));
@@ -564,7 +616,13 @@ mod tests {
             "error": { "message": message, "type": "uxduck", "code": "daily-cap" }
         });
         let error = event(&refused).unwrap_err();
-        assert_eq!(error, ProviderError::Account(message.into()));
+        assert_eq!(
+            error,
+            ProviderError::Hosted {
+                code: "daily-cap".into(),
+                message: message.into()
+            }
+        );
         assert_eq!(error.to_string(), message);
         let provider = json!({
             "type": "error",

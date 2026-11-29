@@ -255,6 +255,7 @@ enum Call {
     Turn(TurnRequest),
     CancelTurn(String),
     SteerTurn(String, u64, String, String, bool),
+    StopSharing,
     Definitions(DefinitionsOrder),
     Terrain(uxduck_terrain::Order),
     Places(uxduck_engine::places::Order),
@@ -407,6 +408,9 @@ impl AgentPort for Agent {
     }
     fn cancel_turn(&mut self, thread_id: &str) {
         push(&self.0, Call::CancelTurn(thread_id.to_owned()));
+    }
+    fn stop_sharing(&mut self) {
+        push(&self.0, Call::StopSharing);
     }
 }
 
@@ -1262,14 +1266,16 @@ impl Browser {
         outputs
     }
 
-    /// One provider event, EOF, or a bounded transport failure.
+    /// One provider event, EOF, or a bounded transport failure, with the
+    /// hosted service's code when it refused (FB-289).
     pub fn agent_event(
         &mut self,
         request: u64,
         json: Option<&str>,
         error: Option<&str>,
+        code: Option<&str>,
     ) -> Vec<Output> {
-        self.agents.event(request, json, error);
+        self.agents.event(request, json, error, code);
         self.drain()
     }
 
@@ -1753,6 +1759,7 @@ impl Browser {
         outputs
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm for each call a port makes")]
     fn call(&mut self, call: Call, outputs: &mut Vec<Output>) {
         let now = self.clock.now_us();
         match call {
@@ -1816,6 +1823,7 @@ impl Browser {
             Call::SteerTurn(thread, turn, item, text, share) => {
                 self.agents.steer(&thread, turn, item, text, share);
             }
+            Call::StopSharing => self.agents.stop_sharing(),
             Call::CancelTurn(thread) => {
                 let mut agent_outputs = Vec::new();
                 self.agents

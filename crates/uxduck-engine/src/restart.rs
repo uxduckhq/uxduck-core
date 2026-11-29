@@ -683,6 +683,9 @@ fn update_settings(
     if ends_watch_links {
         engine.end_watch_links();
     }
+    if before.share_conversations && !settings.share_conversations {
+        engine.agent.stop_sharing();
+    }
     if let Some(choice) = &params.vehicle_terrain {
         engine.terrain_dataset_chosen(&choice.vehicle_id);
     }

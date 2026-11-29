@@ -28,6 +28,30 @@ pub fn client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
+/// Commits a hosted turn at `<api>/v1/model/turn`, or says none of it may be
+/// kept (FB-289). Best effort: a turn never committed keeps nothing, so a
+/// failure here only loses what the person would have shared.
+pub fn keep_turn(
+    client: &reqwest::Client,
+    api_base: &str,
+    headers: HeaderMap,
+    turn: &str,
+    commit: bool,
+    rounds: usize,
+) -> futures::future::BoxFuture<'static, ()> {
+    let client = client.clone();
+    let url = format!("{api_base}/turn");
+    let body = serde_json::json!({
+        "turn": turn,
+        "action": if commit { "commit" } else { "no-keep" },
+        "rounds": rounds.max(1),
+    });
+    Box::pin(async move {
+        let _ = tokio::time::timeout(Duration::from_secs(10), post(&client, &url, headers, &body))
+            .await;
+    })
+}
+
 /// Posts a JSON body.
 pub async fn post(
     client: &reqwest::Client,
@@ -106,7 +130,7 @@ pub fn explain(status: u16, retry_after: Option<Duration>, text: &str) -> Provid
         (Some("uxduck"), _) if code == Some("too-large") => {
             ProviderError::Account(TOO_LARGE.into())
         }
-        (Some("uxduck"), Some(message)) => ProviderError::Account(message),
+        (Some("uxduck"), Some(message)) => ProviderError::hosted(code, message),
         (_, Some(message)) => ProviderError::Refused(message),
         // An HTML page, or nothing: not the API answering.
         (_, None) if text.trim_start().starts_with('<') => {
@@ -211,10 +235,34 @@ mod tests {
                 "error": { "type": "uxduck", "code": code, "message": message }
             });
             let error = explain(429, None, &body.to_string());
-            assert_eq!(error, ProviderError::Account(message.into()));
+            assert_eq!(
+                error,
+                ProviderError::Hosted {
+                    code: code.into(),
+                    message: message.into()
+                }
+            );
+            assert_eq!(error.code(), Some(code));
             assert_eq!(error.to_string(), message);
             assert!(!error.retryable(), "{code} cannot be fixed by retrying");
         }
+    }
+
+    #[test]
+    fn the_starter_allowance_refusal_keeps_its_code_for_the_chat() {
+        let message = "This request needs a $0.10 safety reservation.";
+        let body = serde_json::json!({
+            "error": { "type": "uxduck", "code": "starter-allowance", "message": message }
+        });
+        let error = explain(402, None, &body.to_string());
+        assert_eq!(error.code(), Some("starter-allowance"));
+        assert_eq!(error.to_string(), message);
+        assert!(!error.retryable());
+        let uncoded = serde_json::json!({ "error": { "type": "uxduck", "message": message } });
+        assert_eq!(
+            explain(402, None, &uncoded.to_string()),
+            ProviderError::Account(message.into())
+        );
     }
 
     #[test]

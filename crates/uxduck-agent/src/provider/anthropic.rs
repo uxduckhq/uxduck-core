@@ -338,6 +338,12 @@ pub fn event(value: &Value, answer: &mut Answer) -> Result<Vec<ProviderEvent>, P
         .unwrap_or_default()
     {
         "message_start" => started(&value["message"], answer),
+        "uxduck.turn" => {
+            return Ok(value["turn"]
+                .as_str()
+                .map(|turn| vec![ProviderEvent::Turn(turn.to_owned())])
+                .unwrap_or_default());
+        }
         "content_block_start" => {
             if let (Some(index), Some(block)) = (block_index(value), value.get("content_block")) {
                 answer.blocks.insert(index, block.clone());
@@ -430,6 +436,10 @@ impl Provider for AnthropicProvider {
                 HeaderName::from_static("x-uxduck-share"),
                 HeaderValue::from_static("none"),
             );
+            provider.headers.insert(
+                HeaderName::from_static(super::INPUT_FROM),
+                HeaderValue::from_static("none"),
+            );
         }
         provider.respond(request)
     }
@@ -445,6 +455,14 @@ impl Provider for AnthropicProvider {
                 HeaderName::from_static("x-uxduck-share"),
                 HeaderValue::from_static("none"),
             );
+            provider.headers.insert(
+                HeaderName::from_static(super::INPUT_FROM),
+                HeaderValue::from_static("none"),
+            );
+            provider.headers.insert(
+                HeaderName::from_static(super::KEEP),
+                HeaderValue::from_static("no"),
+            );
         }
         provider.respond(request)
     }
@@ -454,6 +472,25 @@ impl Provider for AnthropicProvider {
 
     fn max_request_bytes(&self) -> Option<usize> {
         self.hosted.then_some(super::HOSTED_MAX_REQUEST_BYTES)
+    }
+
+    fn keep_turn(
+        &self,
+        turn: String,
+        commit: bool,
+        rounds: usize,
+    ) -> futures::future::BoxFuture<'static, ()> {
+        if !self.hosted {
+            return Box::pin(futures::future::ready(()));
+        }
+        http::keep_turn(
+            &self.client,
+            &self.api_base,
+            self.headers.clone(),
+            &turn,
+            commit,
+            rounds,
+        )
     }
 
     fn max_image_request_bytes(&self) -> Option<usize> {
@@ -473,6 +510,20 @@ impl Provider for AnthropicProvider {
                 .and_then(|id| HeaderValue::from_str(id).ok())
         {
             headers.insert(HeaderName::from_static("x-uxduck-continues"), previous);
+        }
+        if self.hosted
+            && let Some(turn) = request
+                .turn
+                .as_deref()
+                .and_then(|turn| HeaderValue::from_str(turn).ok())
+        {
+            headers.insert(HeaderName::from_static(super::TURN), turn);
+        }
+        if self.hosted
+            && !headers.contains_key(super::INPUT_FROM)
+            && let Ok(value) = HeaderValue::from_str(&super::input_from(&request, true))
+        {
+            headers.insert(HeaderName::from_static(super::INPUT_FROM), value);
         }
         let url = format!("{}/messages", self.api_base);
         let mut body = body(&request);
@@ -541,6 +592,8 @@ mod tests {
             effort: Some("medium".into()),
             continues: None,
             cache_key: None,
+            input_from: None,
+            turn: None,
         }
     }
 
@@ -569,6 +622,19 @@ mod tests {
         let haiku = super::body(&request("claude-haiku-4-5"));
         assert!(haiku.get("thinking").is_none());
         assert!(haiku.get("fallbacks").is_none());
+    }
+
+    #[test]
+    fn the_hosted_models_turn_id_is_read_before_the_message() {
+        let mut answer = Answer::default();
+        assert_eq!(
+            event(
+                &json!({ "type": "uxduck.turn", "turn": "issued-turn-1" }),
+                &mut answer
+            )
+            .unwrap(),
+            [ProviderEvent::Turn("issued-turn-1".into())]
+        );
     }
 
     #[test]

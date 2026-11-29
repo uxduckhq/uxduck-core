@@ -1461,7 +1461,18 @@ impl Engine {
             self.take_plan(actor, plan);
             return true;
         }
-        self.commit_as(actor.clone(), change.change.clone());
+        let mut taken = change.change.clone();
+        // Only this computer's own record lets it answer a refusal again, and
+        // a message answered again here stays answered (FB-289).
+        if let Change::ItemUpserted { item } = &mut taken {
+            item.retry_of = None;
+            item.retried |= self
+                .state
+                .items
+                .get(&item.id)
+                .is_some_and(|local| local.retried);
+        }
+        self.commit_as(actor.clone(), taken);
         if let Change::PluginPublished { plugin } = &change.change {
             self.published_taken(&actor, plugin);
         }

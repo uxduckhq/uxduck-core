@@ -65,14 +65,47 @@ pub enum ProviderChoice {
 
 enum Command {
     Connection(uxduck_contracts::dto::thread::AgentConnectionParams),
-    Start(Box<TurnRequest>),
+    Start(Box<TurnRequest>, uxduck_agent::input::Inputs),
     Cancel(String),
     Steer(String, u64, uxduck_agent::input::Input),
 }
 
+/// Each thread's latest turn's inputs, shared by both ends, so turning sharing off withholds a
+/// running turn before `settings/update` answers, not when the host gets to it (FB-289).
+#[derive(Clone, Debug, Default)]
+struct Turns(Arc<Mutex<HashMap<String, uxduck_agent::input::Inputs>>>);
+
+impl Turns {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, uxduck_agent::input::Inputs>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    fn open(&self, thread: &str, attached: bool) -> uxduck_agent::input::Inputs {
+        let inputs = uxduck_agent::input::Inputs::default();
+        if attached {
+            inputs.withhold();
+        }
+        self.lock().insert(thread.to_owned(), inputs.clone());
+        inputs
+    }
+    /// A cancelled turn keeps nothing more of itself, withheld now, since its task may still run
+    /// until the host gets to the cancellation.
+    fn close(&self, thread: &str) {
+        if let Some(inputs) = self.lock().remove(thread) {
+            inputs.withhold();
+        }
+    }
+    fn stop_sharing(&self) {
+        for inputs in self.lock().values() {
+            inputs.withhold();
+        }
+    }
+}
+
 /// The engine's end: never blocks.
 #[derive(Debug)]
-pub struct AgentChannel(mpsc::UnboundedSender<Command>);
+pub struct AgentChannel(mpsc::UnboundedSender<Command>, Turns);
 
 impl AgentPort for AgentChannel {
     fn connection(
@@ -98,10 +131,15 @@ impl AgentPort for AgentChannel {
         ));
     }
     fn start_turn(&mut self, turn: TurnRequest) {
-        let _ = self.0.send(Command::Start(Box::new(turn)));
+        let inputs = self.1.open(&turn.thread_id, turn.attached);
+        let _ = self.0.send(Command::Start(Box::new(turn), inputs));
     }
     fn cancel_turn(&mut self, thread_id: &str) {
+        self.1.close(thread_id);
         let _ = self.0.send(Command::Cancel(thread_id.to_owned()));
+    }
+    fn stop_sharing(&mut self) {
+        self.1.stop_sharing();
     }
 }
 
@@ -113,7 +151,7 @@ pub struct AgentInbox(mpsc::UnboundedReceiver<Command>);
 #[must_use]
 pub fn channel() -> (AgentChannel, AgentInbox) {
     let (tx, rx) = mpsc::unbounded_channel();
-    (AgentChannel(tx), AgentInbox(rx))
+    (AgentChannel(tx, Turns::default()), AgentInbox(rx))
 }
 
 /// JSON-RPC over an in-process engine connection.
@@ -433,10 +471,9 @@ pub fn start(
                         inputs.push(input);
                     }
                 }
-                Command::Start(request) => {
+                Command::Start(request, inputs) => {
                     running.retain(|_, (_, handle, _)| !handle.is_aborted());
                     let (handle, registration) = AbortHandle::new_pair();
-                    let inputs = uxduck_agent::input::Inputs::default();
                     running.insert(
                         request.thread_id.clone(),
                         (request.turn, handle, inputs.clone()),
@@ -785,6 +822,7 @@ async fn run(
         cache_key: cache_key.clone(),
         cannot_see,
         frames_within_budget,
+        key: Some(request.key.clone()),
     };
     let began = std::time::Instant::now();
     let outcome = run_turn(&provider, &host, turn).await;
@@ -854,7 +892,7 @@ async fn run(
             match result {
                 Ok(()) => e.agent_turn_finish(&finished_thread, turn_id, response_id),
                 Err(error) => {
-                    e.agent_error(None, &finished_thread, &error.to_string());
+                    e.agent_refusal(None, &finished_thread, &error.to_string(), error.code());
                     e.agent_turn_finish(&finished_thread, turn_id, None);
                 }
             }
@@ -1084,6 +1122,33 @@ fn entries(items: &[Item]) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turning_sharing_off_withholds_a_running_turn_before_the_host_runs() {
+        let turns = Turns::default();
+        let running = turns.open("thread-1", false);
+        let other = turns.open("thread-2", false);
+        turns.stop_sharing();
+        assert!(!running.sharing(), "withheld as stop_sharing returns");
+        assert!(!other.sharing());
+        assert!(
+            turns.open("thread-1", false).sharing(),
+            "a turn started after is not withheld by it"
+        );
+        assert!(
+            !turns.open("thread-3", true).sharing(),
+            "attachments withhold"
+        );
+    }
+
+    #[test]
+    fn a_turn_cancelled_before_the_host_gets_to_it_is_still_withheld() {
+        let turns = Turns::default();
+        let cancelled = turns.open("thread-1", false);
+        turns.close("thread-1");
+        turns.stop_sharing();
+        assert!(!cancelled.sharing());
+    }
     use uxduck_core::domain::thread::{ItemStatus, ToolCall};
 
     fn item(id: &str, kind: ItemKind, text: &str) -> Item {
@@ -1101,6 +1166,9 @@ mod tests {
             feedback: None,
             attachments: Vec::new(),
             spoken: None,
+            error_code: None,
+            retry_of: None,
+            retried: false,
         }
     }
 

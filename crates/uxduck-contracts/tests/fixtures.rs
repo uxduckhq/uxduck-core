@@ -834,6 +834,9 @@ fn check(name: &str) {
         ("result", "account_toolCredits") => {
             round_trip::<uxduck_contracts::dto::account::ToolCreditState>(name, &json);
         }
+        ("result", "account_chatCredits") => {
+            round_trip::<uxduck_contracts::dto::account::ChatCreditState>(name, &json);
+        }
         ("result", "account_sessions") => {
             round_trip::<uxduck_contracts::dto::account::AccountSessions>(name, &json);
         }
@@ -997,6 +1000,7 @@ fn check(name: &str) {
             | "client_setOperator"
             | "operator_switch"
             | "thread_queue"
+            | "thread_retry"
             | "agent_connection"
             | "credentials_set"
             | "thread_delete"

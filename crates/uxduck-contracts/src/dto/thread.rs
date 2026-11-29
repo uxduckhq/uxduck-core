@@ -215,6 +215,14 @@ pub struct Item {
     /// The operator said it aloud in talk mode (ADR-0012 V4).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spoken: bool,
+    /// For an error, the hosted service's code, such as
+    /// `starter-allowance`, so the chat can offer what lifts it (FB-289).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    /// For a starter allowance refusal, the message `thread/retry` answers
+    /// again, once (FB-289). None when it may not be retried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_of: Option<String>,
 }
 
 /// Something handed to the agent with a message, from an info popover's
@@ -651,6 +659,17 @@ pub struct ThreadCancelParams {
     /// moments ago. It leaves the chat for the operator to change and send.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub take_back: bool,
+}
+
+/// Answers a message refused for the starter allowance again, once, after
+/// the operator chose to share chats for credit (FB-289).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadRetryParams {
+    pub thread_id: String,
+    /// The refusal: the latest item in the chat, after a turn that ran no
+    /// tool.
+    pub item_id: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

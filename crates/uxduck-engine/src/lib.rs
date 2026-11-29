@@ -576,6 +576,9 @@ pub struct Engine {
     /// What the operator had open when they sent a follow-up still waiting,
     /// for its turn. Not journaled, like `pending_origins`.
     pending_views: HashMap<String, uxduck_contracts::dto::thread::ChatView>,
+    /// The message each thread's latest turn answers, so a refusal can name
+    /// it for `thread/retry` (FB-289). Not journaled.
+    turn_roots: HashMap<String, String>,
     /// Text streamed into agent messages still in progress. Not journaled;
     /// merged into snapshots so a late subscriber sees what has streamed.
     streaming: HashMap<String, String>,
@@ -768,6 +771,7 @@ impl Engine {
             next_turn: 0,
             pending_origins: HashMap::new(),
             pending_views: HashMap::new(),
+            turn_roots: HashMap::new(),
             streaming: HashMap::new(),
             next_connection: 0,
             connections: BTreeMap::new(),

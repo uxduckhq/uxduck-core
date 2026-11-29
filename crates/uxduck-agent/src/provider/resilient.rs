@@ -122,6 +122,13 @@ async fn within(
     }
 }
 
+/// Whether an event shows nothing of the answer yet, so a failure after it can still be sent again:
+/// a response starting, or the hosted model's ID for the turn (FB-289). A retried first request
+/// closes that turn on the hosted model, so nothing of it is kept.
+const fn hidden(event: &ProviderEvent) -> bool {
+    matches!(event, ProviderEvent::Started | ProviderEvent::Turn(_))
+}
+
 async fn step(
     shared: Arc<Shared>,
     state: State,
@@ -137,7 +144,7 @@ async fn step(
         } => {
             let error = match within(&shared.sleep, shared.idle, &mut stream).await {
                 Some(Some(Ok(event))) => {
-                    let shown = shown || !matches!(event, ProviderEvent::Started);
+                    let shown = shown || !hidden(&event);
                     return Some((
                         Ok(event),
                         State::Streaming {
@@ -169,7 +176,7 @@ async fn step(
                 .respond_with_input(request.clone(), shared.inputs.clone());
             let error = match within(&shared.sleep, shared.first_event, &mut stream).await {
                 Some(Some(Ok(event))) => {
-                    let shown = !matches!(event, ProviderEvent::Started);
+                    let shown = !hidden(&event);
                     return Some((
                         Ok(event),
                         State::Streaming {
@@ -252,6 +259,15 @@ impl Provider for Resilient {
 
     fn cached_for_ms(&self, model: &str) -> u64 {
         self.inner.cached_for_ms(model)
+    }
+
+    fn keep_turn(
+        &self,
+        turn: String,
+        commit: bool,
+        rounds: usize,
+    ) -> futures::future::BoxFuture<'static, ()> {
+        self.inner.keep_turn(turn, commit, rounds)
     }
 
     fn respond(

@@ -103,6 +103,14 @@ pub struct TurnRequest {
     /// Whether the hosted model may keep this chat's turns: the
     /// conversations switch (ADR-0013 P12, S29).
     pub share: bool,
+    /// The message carries attachments, so nothing of this turn may be kept
+    /// (FB-289).
+    pub attached: bool,
+    /// Names the turn to the hosted model, which keeps it only once the
+    /// finished turn is committed under this name (FB-289). A digest of the
+    /// message, the turn and the time: unique to the turn, and it says nothing
+    /// about the thread. It leaves the engine's random source to tokens.
+    pub key: String,
     /// What the operator had open when they sent the message, if their
     /// client said. Never journaled: it describes that moment.
     pub view: Option<uxduck_contracts::dto::thread::ChatView>,
@@ -144,6 +152,9 @@ pub trait AgentPort: Send {
     /// Add context to the active turn; hosts apply it at a safe boundary.
     fn steer_turn(&mut self, _thread_id: &str, _turn: u64, _item: &str, _text: &str, _share: bool) {
     }
+    /// This computer's Share chats with UXDuck switch was turned off: a turn already running keeps
+    /// nothing more of itself and is never committed (FB-289).
+    fn stop_sharing(&mut self) {}
 }
 
 /// The daemon's secrets (ADR-0009: the key lives in the daemon, never in the

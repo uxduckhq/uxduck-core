@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use uxduck_contracts::dto::thread::{
     AgentConfig, BulkAction, ChatView, DeleteParams, FollowUpBehavior, Item as ItemDto,
     ModelEfforts, Thread as ThreadDto, ThreadBulkParams, ThreadBulkResult, ThreadCancelResult,
-    ThreadCreateParams, ThreadEditParams, ThreadSendParams, ThreadUpdateParams,
+    ThreadCreateParams, ThreadEditParams, ThreadRetryParams, ThreadSendParams, ThreadUpdateParams,
 };
 use uxduck_contracts::dto::trace::Transport;
 use uxduck_contracts::errors::{ApiError, ErrorKind};
@@ -60,6 +60,10 @@ pub fn handle(
         ClientRequest::ThreadEdit(params) => {
             require(Capability::Control)?;
             edit(engine, connection, params)
+        }
+        ClientRequest::ThreadRetry(params) => {
+            require(Capability::Control)?;
+            retry(engine, connection, &params)
         }
         ClientRequest::ThreadQueue(params) => {
             require(Capability::Control)?;
@@ -562,6 +566,78 @@ fn edit(
     send(engine, connection, &message, Some(&replaced))
 }
 
+/// Answers a message refused for the starter allowance, once, after the
+/// operator chose to share chats for credit (FB-289). Only the latest
+/// refusal of a turn that ran no tool, so nothing runs twice.
+fn retry(
+    engine: &mut Engine,
+    connection: ConnectionId,
+    params: &ThreadRetryParams,
+) -> Result<Value, ApiError> {
+    let found = own_thread(engine, connection, &params.thread_id)?;
+    if engine.turns.contains_key(&found.id) {
+        return Err(ApiError::new(
+            ErrorKind::Busy,
+            "Wait for the reply in progress, then send your message again.",
+        ));
+    }
+    let gone = || {
+        ApiError::new(
+            ErrorKind::NotFound,
+            "This message can no longer be retried. Send it again.",
+        )
+    };
+    let items = engine.state.items_of(&found.id);
+    let at = items
+        .iter()
+        .position(|item| item.id == params.item_id)
+        .ok_or_else(gone)?;
+    let refusal = items[at];
+    if refusal.kind != ItemKind::Error
+        || refusal.status == ItemStatus::Superseded
+        || refusal.error_code.as_deref() != Some(crate::agent::STARTER_ALLOWANCE)
+    {
+        return Err(gone());
+    }
+    // Named when the refusal was recorded: the turn's own message, when that turn ran no tool and
+    // took no other message, and it was never answered again (FB-289).
+    let Some(root) = refusal.retry_of.clone() else {
+        return Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            "This message cannot be retried, because its turn ran tools, took another message or was retried before. Send it again.",
+        ));
+    };
+    if items[at + 1..]
+        .iter()
+        .any(|item| item.status != ItemStatus::Superseded)
+    {
+        return Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            "Newer messages follow this one. Send it again.",
+        ));
+    }
+    let asked = items[..at]
+        .iter()
+        .find(|item| {
+            item.id == root
+                && item.kind == ItemKind::UserMessage
+                && item.in_history()
+                && !item.retried
+        })
+        .ok_or_else(gone)?;
+    let mut answered = (*asked).clone();
+    let text = thread::for_agent(&asked.text, &asked.attachments);
+    let mut claimed = refusal.clone();
+    answered.retried = true;
+    answered.version += 1;
+    claimed.status = ItemStatus::Superseded;
+    claimed.version += 1;
+    engine.commit(connection, Change::ItemUpserted { item: answered });
+    engine.commit(connection, Change::ItemUpserted { item: claimed });
+    start_item(engine, connection, &found.id, &root, text, None)?;
+    Ok(json!({}))
+}
+
 /// The longest message, in bytes: a quarter of the 256 KB the hosted model
 /// takes in one request, which also carries UXDuck's instructions, its tools
 /// and the chat so far. A longer one is refused with its measured size, and
@@ -704,6 +780,7 @@ pub fn send(
     }
     let actor = engine.actor(connection);
     let for_agent = thread::for_agent(&text, &attachments);
+    let attached = !attachments.is_empty();
     let item_id = engine.add_message(
         actor,
         &found.id,
@@ -715,6 +792,8 @@ pub fn send(
         params.spoken.map(|spoken| thread::Spoken {
             units: spoken.units.into(),
         }),
+        None,
+        None,
     );
     let item = engine.state.items.get(&item_id).map(ItemDto::from);
 
@@ -730,7 +809,7 @@ pub fn send(
             engine.turns[&found.id],
             &item_id,
             &for_agent,
-            engine.state.settings.share_conversations,
+            !attached,
         );
     } else {
         start_item(
@@ -756,6 +835,9 @@ pub(super) fn start_item(
     engine.next_turn += 1;
     let turn = engine.next_turn;
     engine.turns.insert(thread_id.to_owned(), turn);
+    engine
+        .turn_roots
+        .insert(thread_id.to_owned(), item_id.to_owned());
     engine.turn_began(turn);
     let current = thread(engine, thread_id)?;
     let title = if current.title_state == thread::TitleState::Automatic {
@@ -808,6 +890,16 @@ pub(super) fn start_item(
         item_id: item_id.to_owned(),
         text,
         share: engine.state.settings.share_conversations,
+        key: format!(
+            "tn{}",
+            &crate::pairing::token_hash(&format!("{item_id}:{turn}:{}", engine.clock.now_us()))
+                [..24]
+        ),
+        attached: engine
+            .state
+            .items
+            .get(item_id)
+            .is_some_and(|item| !item.attachments.is_empty()),
         model,
         title,
         effort,

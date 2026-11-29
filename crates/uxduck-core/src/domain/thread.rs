@@ -172,6 +172,20 @@ pub struct Item {
     /// turn is a spoken one (V5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken: Option<Spoken>,
+    /// The hosted service's code for an error, such as `starter-allowance`,
+    /// so the chat can offer what lifts it (FB-289).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    /// For a starter allowance refusal, the message that started the turn it
+    /// refused, when that turn ran no tool and took no other message and the
+    /// message was never answered again, so the chat may answer it again once
+    /// (FB-289).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_of: Option<String>,
+    /// A message already answered again after a refusal (FB-289), so it never
+    /// is twice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retried: bool,
 }
 
 /// How an operator's message was said in talk mode (ADR-0012 V4, V5).

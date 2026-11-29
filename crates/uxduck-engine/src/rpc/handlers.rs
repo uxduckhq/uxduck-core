@@ -65,6 +65,25 @@ pub(crate) fn handle(
     if let Some(refused) = crate::terminals::refusal(engine, connection, &request) {
         return Err(refused);
     }
+    // Sharing chats, often paid for with credit, and answering a refused message again are the
+    // operator's own choices, so no approval lets another client make them (FB-289).
+    if !operator {
+        match &request {
+            ClientRequest::SettingsUpdate(params) if params.share_conversations.is_some() => {
+                return Err(ApiError::new(
+                    ErrorKind::CapabilityDenied,
+                    "Only the operator can turn Share chats with UXDuck on or off, in Settings → Privacy.",
+                ));
+            }
+            ClientRequest::ThreadRetry(_) => {
+                return Err(ApiError::new(
+                    ErrorKind::CapabilityDenied,
+                    "only an operator client may retry a refused message",
+                ));
+            }
+            _ => {}
+        }
+    }
     let granted = engine.granted(connection);
     // Escalation instead of rejection (ADR-0005): held, answered later.
     if !operator && engine.escalate(connection, &request, &granted) {
@@ -414,6 +433,10 @@ pub(crate) fn handle(
             ErrorKind::CapabilityDenied,
             "only an operator client may manage tool metadata credits",
         )),
+        ClientRequest::AccountChatCredits(_) if !operator => Err(ApiError::new(
+            ErrorKind::CapabilityDenied,
+            "only an operator client may manage chat sharing credits",
+        )),
         ClientRequest::AccountSetEnvironment(_) if !operator => Err(ApiError::new(
             ErrorKind::CapabilityDenied,
             "only an operator client may change the daemon's server",
@@ -434,6 +457,7 @@ pub(crate) fn handle(
         | ClientRequest::AccountSetSource(_)
         | ClientRequest::AccountSessions(_)
         | ClientRequest::AccountToolCredits(_)
+        | ClientRequest::AccountChatCredits(_)
         | ClientRequest::AccountSignOutSession(_)
         | ClientRequest::AccountSignOutOthers(_)
         | ClientRequest::AccountRequestDeletion(_)
@@ -897,6 +921,7 @@ pub(crate) fn handle(
         | ClientRequest::ThreadCreate(_)
         | ClientRequest::ThreadSend(_)
         | ClientRequest::ThreadEdit(_)
+        | ClientRequest::ThreadRetry(_)
         | ClientRequest::ThreadQueue(_)
         | ClientRequest::ThreadUpdate(_)
         | ClientRequest::ThreadCancel(_)

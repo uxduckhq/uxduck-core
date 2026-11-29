@@ -76,6 +76,16 @@ pub enum Output {
         account_id: String,
         chat: String,
         share: bool,
+        /// Where this request's own input starts, or `none` when nothing of
+        /// it may be kept (FB-289).
+        #[serde(rename = "inputFrom")]
+        input_from: String,
+        /// The turn this request belongs to, whose rounds the hosted model
+        /// keeps only once the turn is committed (FB-289). None for a title.
+        turn: Option<String>,
+        /// False once nothing of the turn may be kept, as after the agent
+        /// read an attachment (FB-289).
+        keep: bool,
         continues: Option<String>,
         /// The hosted model's API for this model: `responses` or `messages`.
         path: &'static str,
@@ -88,6 +98,17 @@ pub enum Output {
     },
     Abort {
         request: u64,
+    },
+    /// Commits a finished turn to the hosted model, or says none of it may
+    /// be kept (FB-289).
+    Keep {
+        #[serde(rename = "accountId")]
+        account_id: String,
+        /// The ID the hosted model issued for the turn.
+        turn: String,
+        commit: bool,
+        /// How many of the turn's rounds finished.
+        rounds: usize,
     },
 }
 
@@ -119,6 +140,7 @@ enum Action {
         uxduck_agent::input::Inputs,
         bool,
     ),
+    Keep(String, bool, usize),
     Finished(TurnOutcome, String),
     TitleFinished(u64, uxduck_agent::turn::TitleOutcome),
 }
@@ -251,6 +273,15 @@ impl Provider for BrowserProvider {
     }
     fn max_request_bytes(&self) -> Option<usize> {
         Some(uxduck_agent::provider::HOSTED_MAX_REQUEST_BYTES)
+    }
+    fn keep_turn(
+        &self,
+        turn: String,
+        commit: bool,
+        rounds: usize,
+    ) -> futures::future::BoxFuture<'static, ()> {
+        push(&self.queue, &self.scope, Action::Keep(turn, commit, rounds));
+        Box::pin(futures::future::ready(()))
     }
     fn respond(
         &self,
@@ -453,8 +484,12 @@ impl Runtime {
             // The browser's daemon has no video (ADR-0017).
             cannot_see: Some("Camera images need UXDuck Desktop.".into()),
             frames_within_budget: None,
+            key: Some(request.key.clone()),
         };
         let inputs = uxduck_agent::input::Inputs::default();
+        if request.attached {
+            inputs.withhold();
+        }
         let host = BrowserHost {
             inputs: inputs.clone(),
             scope: scope.clone(),
@@ -500,6 +535,12 @@ impl Runtime {
         {
             run.inputs
                 .push(uxduck_agent::input::Input { id, text, share });
+        }
+    }
+    /// This computer stopped sharing chats: no turn already running keeps more of itself (FB-289).
+    pub fn stop_sharing(&self) {
+        for run in self.running.values() {
+            run.inputs.withhold();
         }
     }
     pub fn cancel(&mut self, engine: &mut Engine, thread: &str, outputs: &mut Vec<Output>) {
@@ -569,7 +610,13 @@ impl Runtime {
     pub fn forget_account(&mut self, account: &Account) {
         self.saved.retain(|_, saved| &saved.account != account);
     }
-    pub fn event(&mut self, request: u64, data: Option<&str>, error: Option<&str>) {
+    pub fn event(
+        &mut self,
+        request: u64,
+        data: Option<&str>,
+        error: Option<&str>,
+        code: Option<&str>,
+    ) {
         let Some(stream) = self.streams.get_mut(&request) else {
             return;
         };
@@ -621,7 +668,8 @@ impl Runtime {
             return;
         }
         let results = if let Some(error) = error {
-            vec![Err(ProviderError::Account(
+            vec![Err(ProviderError::hosted(
+                code,
                 error.chars().take(1000).collect(),
             ))]
         } else if let Some(data) = data {
@@ -785,6 +833,12 @@ impl Runtime {
             Action::Model(request, args, tx, inputs, private) => {
                 let websocket = !private && args.model.starts_with("gpt-6");
                 let share = !private && scope.share && inputs.sharing();
+                let keep = private || inputs.sharing();
+                let input_from = if private {
+                    "none".to_owned()
+                } else {
+                    uxduck_agent::provider::input_from(&args, inputs.sharing())
+                };
                 let (path, mut body, answer) = match Wire::for_model(&args.model) {
                     Wire::OpenAi => ("responses", openai::body(&args), None),
                     Wire::Anthropic => (
@@ -812,12 +866,21 @@ impl Runtime {
                     account_id: scope.account.account_id.clone().unwrap_or_default(),
                     chat: format!("web-{}", scope.thread),
                     share,
+                    input_from,
+                    keep,
+                    turn: args.turn.clone(),
                     continues: args.continues.clone(),
                     path,
                     body,
                     websocket,
                 });
             }
+            Action::Keep(turn, commit, rounds) => outputs.push(Output::Keep {
+                account_id: scope.account.account_id.clone().unwrap_or_default(),
+                turn,
+                commit,
+                rounds,
+            }),
             Action::Finished(outcome, model) => self.finish(engine, scope, outcome, model),
             Action::TitleFinished(id, outcome) => self.finish_title(engine, id, outcome, outputs),
         }
@@ -864,7 +927,7 @@ impl Runtime {
         }
         engine.agent_turn_stats(scope.turn, stats(&outcome.stats));
         if let Err(error) = &outcome.result {
-            engine.agent_error(None, &scope.thread, &error.to_string());
+            engine.agent_refusal(None, &scope.thread, &error.to_string(), error.code());
         }
         let response = if outcome.result.is_ok() {
             outcome.response_id

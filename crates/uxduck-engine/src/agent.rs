@@ -12,6 +12,10 @@ use uxduck_core::events::{Actor, Change};
 
 use crate::{ConnectionId, Engine, rpc};
 
+/// The hosted model's refusal once the starter allowance is used up
+/// (FB-289).
+pub(crate) const STARTER_ALLOWANCE: &str = "starter-allowance";
+
 /// How a tool call ended, as JSON text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToolOutcome {
@@ -78,6 +82,8 @@ impl Engine {
             tool_call,
             Vec::new(),
             None,
+            None,
+            None,
         )
     }
 
@@ -94,6 +100,8 @@ impl Engine {
         tool_call: Option<ToolCall>,
         attachments: Vec<Attachment>,
         spoken: Option<Spoken>,
+        error_code: Option<String>,
+        retry_of: Option<String>,
     ) -> String {
         let index = self
             .state
@@ -114,6 +122,9 @@ impl Engine {
             feedback: None,
             attachments,
             spoken,
+            error_code,
+            retry_of,
+            retried: false,
         };
         let id = item.id.clone();
         self.commit_as(actor, Change::ItemUpserted { item });
@@ -291,8 +302,36 @@ impl Engine {
 
     /// Records why a turn could not run, such as a missing key.
     pub fn agent_error(&mut self, agent: Option<ConnectionId>, thread_id: &str, message: &str) {
+        self.agent_refusal(agent, thread_id, message, None);
+    }
+
+    /// As `agent_error`, keeping the hosted service's code, such as
+    /// `starter-allowance`, for the chat to act on (FB-289).
+    pub fn agent_refusal(
+        &mut self,
+        agent: Option<ConnectionId>,
+        thread_id: &str,
+        message: &str,
+        code: Option<&str>,
+    ) {
         self.end_open_items(thread_id, ItemStatus::Failed);
         let actor = self.agent_actor(agent);
+        // The message this turn answers may be answered again once, when the turn ran no tool and
+        // took no other message, so nothing runs twice (FB-289).
+        let retry_of = self
+            .turn_roots
+            .get(thread_id)
+            .filter(|_| code == Some(STARTER_ALLOWANCE) && self.turns.contains_key(thread_id))
+            .and_then(|root| {
+                let items = self.state.items_of(thread_id);
+                let asked = items.iter().find(|item| &item.id == root)?;
+                let alone = items.iter().all(|item| {
+                    item.index <= asked.index
+                        || item.status == ItemStatus::Superseded
+                        || !matches!(item.kind, ItemKind::ToolCall | ItemKind::UserMessage)
+                });
+                (alone && asked.in_history() && !asked.retried).then(|| root.clone())
+            });
         let mut completed: Vec<_> = self
             .state
             .items_of(thread_id)
@@ -312,13 +351,17 @@ impl Engine {
                 completed.join(", ")
             )
         };
-        self.add_item(
+        self.add_message(
             actor,
             thread_id,
             ItemKind::Error,
             ItemStatus::Failed,
             text,
             None,
+            Vec::new(),
+            None,
+            code.map(str::to_owned),
+            retry_of,
         );
     }
 

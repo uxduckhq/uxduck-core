@@ -45,6 +45,15 @@ async fn tool_credits_reply(headers: HeaderMap, Json(body): Json<Value>) -> Json
     Json(json!({ "active": true, "availableUsd": 1.0 }))
 }
 
+async fn chat_credits_reply(headers: HeaderMap, Json(body): Json<Value>) -> Json<Value> {
+    assert_eq!(headers["authorization"], "Bearer old-session");
+    assert_eq!(
+        body,
+        json!({ "action": "join", "version": "2026-11-21", "accountId": "old-person" })
+    );
+    Json(json!({ "active": true, "grantedUsd": 5.0 }))
+}
+
 fn test_api(
     old_status: StatusCode,
     delayed: bool,
@@ -63,6 +72,7 @@ fn test_api(
     let sign_out_log = signed_out.clone();
     Router::new()
         .route("/v1/me/tool-credits", post(tool_credits_reply))
+        .route("/v1/me/chat-credits", post(chat_credits_reply))
         .route(
             "/v1/me",
             get(move |headers: HeaderMap| {
@@ -615,5 +625,24 @@ async fn tool_credits_use_the_native_account_without_exposing_its_token() {
         .await
         .unwrap();
     assert_eq!(result, json!({ "active": true, "availableUsd": 1.0 }));
+    assert!(!result.to_string().contains("old-session"));
+}
+
+#[tokio::test]
+async fn chat_credits_use_the_native_account_without_exposing_its_token() {
+    let test = setup(StatusCode::OK, false).await;
+    let result = test
+        .account
+        .act(AccountAction::ChatCredits(
+            uxduck_contracts::dto::account::ChatCreditParams {
+                action: uxduck_contracts::dto::account::ChatCreditAction::Join,
+                version: Some("2026-11-21".into()),
+                enrollment_id: None,
+                account_id: Some("old-person".into()),
+            },
+        ))
+        .await
+        .unwrap();
+    assert_eq!(result, json!({ "active": true, "grantedUsd": 5.0 }));
     assert!(!result.to_string().contains("old-session"));
 }

@@ -131,6 +131,8 @@ pub async fn generate_title(
         effort: models::settings(model).effort.map(str::to_owned),
         continues: None,
         cache_key,
+        input_from: None,
+        turn: None,
     });
     let mut text = String::new();
     let mut valid = true;
@@ -214,6 +216,9 @@ pub struct Turn {
     /// daily budget, for a hosted model, as the server says. None: no
     /// budget limits it (FB-244).
     pub frames_within_budget: Option<usize>,
+    /// Names this turn to the hosted model, which keeps its rounds only once
+    /// the finished turn is committed (FB-289). None: nothing commits it.
+    pub key: Option<String>,
 }
 
 /// The most images one request may hold, with that limit in words: the
@@ -280,6 +285,18 @@ pub enum TurnError {
     LengthLimit,
 }
 
+impl TurnError {
+    /// The hosted service's code for its refusal, such as
+    /// `starter-allowance`, which the chat acts on (FB-289).
+    #[must_use]
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Self::Provider(error) => error.code(),
+            Self::LengthLimit => None,
+        }
+    }
+}
+
 /// What one turn used and did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TurnStats {
@@ -322,6 +339,8 @@ struct Round {
     /// It stopped at the output limit: `output` and `calls` hold only its
     /// whole part.
     cut: bool,
+    /// The ID the hosted model issued for the turn, when the answer named it.
+    turn: Option<String>,
 }
 
 /// Sends one request and follows its stream. Given a `message`, text goes
@@ -401,6 +420,7 @@ async fn round(
             }
             Ok(ProviderEvent::Retried) => stats.retries += 1,
             Ok(ProviderEvent::FellBack { .. }) => stats.fell_back = true,
+            Ok(ProviderEvent::Turn(turn)) => out.turn = Some(turn),
         }
     };
     match failure {
@@ -561,6 +581,10 @@ async fn run_tools(
                 (json!({ "error": error }).to_string(), true)
             }
             Some(method) => {
+                // What an attachment holds is never kept (FB-289).
+                if matches!(method.as_str(), "attachment/read" | PICTURE) {
+                    inputs.withhold();
+                }
                 if shows_images(&method)
                     && let Some(room) = images.room
                 {
@@ -770,6 +794,7 @@ async fn summary(
     asking.extend(conversation::user(wire, SUMMARY_REQUEST));
     let question = asking.len() - 1;
     fit(provider, &mut asking, question, None, |c| request(c, None)).ok()?;
+    // A summary carries the chat so far, so none of it is kept (FB-289).
     let asking = request(&asking, previous);
     let answer = round(provider, host, asking, stats, started, None, false)
         .await
@@ -801,6 +826,8 @@ pub async fn run_turn(provider: &dyn Provider, host: &dyn Host, turn: Turn) -> T
             .or_else(|| settings.effort.map(str::to_owned)),
         continues,
         cache_key: turn.cache_key.clone(),
+        input_from: None,
+        turn: None,
     };
 
     if (conversation::estimate_tokens(&conversation) > settings.compact_at_tokens
@@ -830,6 +857,10 @@ pub async fn run_turn(provider: &dyn Provider, host: &dyn Host, turn: Turn) -> T
     }
 
     let inputs = host.inputs();
+    // The turn's ID the hosted model issued, and how many of its rounds finished (FB-289).
+    let mut issued: Option<String> = None;
+    let mut finished = 0;
+    let mut input_from = turn_start;
     let mut last: Option<String> = None;
     let mut message: Option<String> = None;
     let result = loop {
@@ -848,7 +879,11 @@ pub async fn run_turn(provider: &dyn Provider, host: &dyn Host, turn: Turn) -> T
         let answered = round(
             provider,
             host,
-            request(&conversation, continues),
+            ProviderRequest {
+                input_from: Some(input_from),
+                turn: issued.clone().or_else(|| turn.key.clone()),
+                ..request(&conversation, continues)
+            },
             &mut stats,
             started,
             Some(&mut message),
@@ -862,7 +897,12 @@ pub async fn run_turn(provider: &dyn Provider, host: &dyn Host, turn: Turn) -> T
             }
         };
         last.clone_from(&answered.response_id);
+        if answered.turn.is_some() {
+            issued.clone_from(&answered.turn);
+        }
+        finished += 1;
         conversation.extend(answered.output);
+        input_from = conversation.len();
         if answered.cut && !may_continue {
             break Err(TurnError::LengthLimit);
         }
@@ -886,6 +926,13 @@ pub async fn run_turn(provider: &dyn Provider, host: &dyn Host, turn: Turn) -> T
             break Ok(());
         }
     };
+    // Only a turn that finished with nothing withheld is kept. A stopped turn
+    // never gets here, so the hosted model drops what it staged (FB-289).
+    if let Some(issued) = issued {
+        provider
+            .keep_turn(issued, result.is_ok() && inputs.sharing(), finished)
+            .await;
+    }
     conversation::forget_images(&mut conversation);
     TurnOutcome {
         result,
@@ -956,6 +1003,7 @@ mod tests {
             cache_key: None,
             cannot_see: None,
             frames_within_budget: None,
+            key: Some("tn-key".into()),
         }
     }
 
@@ -1324,6 +1372,221 @@ mod tests {
         }
     }
 
+    /// A provider that says what it was asked: where each request's own
+    /// input starts, its conversation, and whether the turn may still be
+    /// kept. It calls `first_call` once, then answers.
+    /// Where a request's own input starts, its conversation, and whether
+    /// its turn may still be kept.
+    type Sent = (Option<usize>, Vec<Value>, bool);
+
+    struct Scripted {
+        first_call: &'static str,
+        sent: Mutex<Vec<Sent>>,
+        /// The turn each request named.
+        turns: Mutex<Vec<Option<String>>>,
+        /// Each `keep_turn`: the turn, whether it was committed, and how many
+        /// of its rounds finished.
+        kept: Mutex<Vec<(String, bool, usize)>>,
+        /// Refuses the first request, as the hosted budget does.
+        refuse: bool,
+        /// Never answers the second request, as when the operator stops it.
+        hang: bool,
+    }
+
+    impl Provider for Scripted {
+        fn wire(&self) -> conversation::Wire {
+            conversation::Wire::OpenAi
+        }
+        fn keep_turn(&self, turn: String, commit: bool, rounds: usize) -> BoxFuture<'static, ()> {
+            self.kept.lock().unwrap().push((turn, commit, rounds));
+            async {}.boxed()
+        }
+        fn respond(
+            &self,
+            request: ProviderRequest,
+        ) -> futures::stream::BoxStream<'static, Result<ProviderEvent, ProviderError>> {
+            self.respond_with_input(request, crate::input::Inputs::default())
+        }
+        fn respond_with_input(
+            &self,
+            request: ProviderRequest,
+            inputs: crate::input::Inputs,
+        ) -> futures::stream::BoxStream<'static, Result<ProviderEvent, ProviderError>> {
+            self.turns.lock().unwrap().push(request.turn.clone());
+            if self.refuse {
+                return futures::stream::iter([Err(ProviderError::hosted(
+                    Some("daily-cap"),
+                    "No hosted budget left today.".into(),
+                ))])
+                .boxed();
+            }
+            let mut sent = self.sent.lock().unwrap();
+            sent.push((request.input_from, request.conversation, inputs.sharing()));
+            if self.hang && sent.len() == 2 {
+                return futures::stream::pending().boxed();
+            }
+            let output = if sent.len() == 1 {
+                vec![
+                    json!({"type":"function_call","call_id":"c1","name":self.first_call,"arguments":"{\"id\":\"f1\"}"}),
+                ]
+            } else {
+                vec![
+                    json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]}),
+                ]
+            };
+            let mut events = Vec::new();
+            if sent.len() == 1 {
+                // The hosted model names the turn it admitted (FB-289).
+                events.push(Ok(ProviderEvent::Turn("issued-1".into())));
+                events.push(Ok(ProviderEvent::ToolCall {
+                    call_id: "c1".into(),
+                    name: self.first_call.into(),
+                    arguments: "{\"id\":\"f1\"}".into(),
+                }));
+            } else {
+                events.push(Ok(ProviderEvent::TextDelta("Done.".into())));
+            }
+            events.push(Ok(ProviderEvent::Completed {
+                response_id: format!("r{}", sent.len()),
+                output,
+                usage: Usage::default(),
+                usage_known: true,
+                cut: false,
+            }));
+            futures::stream::iter(events).boxed()
+        }
+    }
+
+    struct KeptHost {
+        inner: Recorder,
+        inputs: crate::input::Inputs,
+    }
+
+    impl Host for KeptHost {
+        fn inputs(&self) -> crate::input::Inputs {
+            self.inputs.clone()
+        }
+        fn message_start(&self) -> BoxFuture<'_, String> {
+            self.inner.message_start()
+        }
+        fn text_delta(&self, item: String, delta: String) -> BoxFuture<'_, ()> {
+            self.inner.text_delta(item, delta)
+        }
+        fn message_finish(&self, item: String, response: Option<String>) -> BoxFuture<'_, ()> {
+            self.inner.message_finish(item, response)
+        }
+        fn tool_start(&self, name: String, args: Value) -> BoxFuture<'_, String> {
+            self.inner.tool_start(name, args)
+        }
+        fn call(&self, name: String, args: Value) -> BoxFuture<'_, Result<Value, Value>> {
+            self.inner.call(name, args)
+        }
+        fn tool_finish(&self, item: String, result: Result<Value, Value>) -> BoxFuture<'_, ()> {
+            self.inner.tool_finish(item, result)
+        }
+    }
+
+    fn scripted(first_call: &'static str) -> (Scripted, KeptHost, Turn) {
+        let mut asked = turn("what vehicles do I have");
+        // Two messages refused before sharing was on, never answered (FB-289).
+        asked.conversation = vec![
+            json!({"role":"user","content":"refused once"}),
+            json!({"role":"user","content":"refused twice"}),
+        ];
+        (
+            Scripted {
+                first_call,
+                sent: Mutex::default(),
+                turns: Mutex::default(),
+                kept: Mutex::default(),
+                refuse: false,
+                hang: false,
+            },
+            KeptHost {
+                inner: Recorder::default(),
+                inputs: crate::input::Inputs::default(),
+            },
+            asked,
+        )
+    }
+
+    #[test]
+    fn each_request_says_where_its_own_input_starts_never_at_an_unanswered_message() {
+        let (provider, host, asked) = scripted("vehicle_list");
+        let outcome = run_turn(&provider, &host, asked).now_or_never().unwrap();
+        assert_eq!(outcome.result, Ok(()));
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].0, Some(2), "after both refused messages");
+        assert_eq!(sent[0].1[2]["content"], "what vehicles do I have");
+        let call = sent[1]
+            .1
+            .iter()
+            .position(|item| item["type"] == "function_call")
+            .unwrap();
+        assert_eq!(
+            sent[1].0,
+            Some(call + 1),
+            "the tool's result, after the model's call"
+        );
+        assert!(sent.iter().all(|(_, _, kept)| *kept));
+    }
+
+    #[test]
+    fn a_finished_turn_names_itself_in_each_round_then_commits() {
+        let (provider, host, asked) = scripted("vehicle_list");
+        let outcome = run_turn(&provider, &host, asked).now_or_never().unwrap();
+        assert_eq!(outcome.result, Ok(()));
+        assert_eq!(
+            *provider.turns.lock().unwrap(),
+            [Some("tn-key".to_owned()), Some("issued-1".to_owned())],
+            "its own key first, then the ID the hosted model issued"
+        );
+        assert_eq!(
+            *provider.kept.lock().unwrap(),
+            [("issued-1".to_owned(), true, 2)]
+        );
+    }
+
+    #[test]
+    fn reading_an_attachment_keeps_nothing_more_of_the_turn() {
+        let (provider, host, asked) = scripted("attachment_read");
+        run_turn(&provider, &host, asked).now_or_never().unwrap();
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].2, "nothing was read yet");
+        assert!(!sent[1].2, "the request carrying what the attachment holds");
+        assert_eq!(
+            *provider.kept.lock().unwrap(),
+            [("issued-1".to_owned(), false, 2)],
+            "never committed, and the hosted model told to keep none of it"
+        );
+    }
+
+    #[test]
+    fn a_turn_stopped_after_reading_an_attachment_commits_nothing() {
+        let (mut provider, host, asked) = scripted("attachment_read");
+        provider.hang = true;
+        assert!(
+            run_turn(&provider, &host, asked).now_or_never().is_none(),
+            "stopped while the request carrying the attachment was open"
+        );
+        assert_eq!(provider.sent.lock().unwrap().len(), 2);
+        assert!(provider.kept.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_refused_turn_is_never_committed() {
+        let (mut provider, host, asked) = scripted("vehicle_list");
+        provider.refuse = true;
+        let outcome = run_turn(&provider, &host, asked).now_or_never().unwrap();
+        assert!(outcome.result.is_err());
+        assert!(
+            provider.kept.lock().unwrap().is_empty(),
+            "refused before the hosted model issued the turn an ID, so there is none to commit"
+        );
+    }
+
     #[test]
     fn a_tool_round_then_an_answer_and_the_conversation_to_keep() {
         let host = Recorder::default();
@@ -1366,6 +1629,46 @@ mod tests {
                 "assistant"
             ],
             "the message, the context, the call, its result and the answer, in order"
+        );
+    }
+
+    #[test]
+    fn a_chats_summary_is_never_kept() {
+        struct Seen(FakeProvider, Mutex<Vec<(Option<usize>, bool)>>);
+        impl Provider for Seen {
+            fn wire(&self) -> conversation::Wire {
+                self.0.wire()
+            }
+            fn respond(
+                &self,
+                request: ProviderRequest,
+            ) -> futures::stream::BoxStream<'static, Result<ProviderEvent, ProviderError>>
+            {
+                let summary = json!(request.conversation)
+                    .to_string()
+                    .contains("Before we go on: summarise");
+                self.1.lock().unwrap().push((request.input_from, summary));
+                self.0.respond(request)
+            }
+        }
+        let provider = Seen(FakeProvider::new(), Mutex::default());
+        let mut long = turn("hello");
+        long.conversation = vec![json!({ "role": "user", "content": "x".repeat(500_000) })];
+        long.context_sent = true;
+        let outcome = run_turn(&provider, &Recorder::default(), long)
+            .now_or_never()
+            .unwrap();
+        assert!(outcome.stats.compacted);
+        let sent = provider.1.lock().unwrap();
+        assert_eq!(
+            sent[0],
+            (None, true),
+            "the whole chat so far, kept by no one"
+        );
+        assert!(
+            sent[1..]
+                .iter()
+                .all(|(from, summary)| from.is_some() && !summary)
         );
     }
 
@@ -3016,6 +3319,8 @@ mod tests {
             effort: None,
             continues: None,
             cache_key: None,
+            input_from: None,
+            turn: None,
         }
     }
 

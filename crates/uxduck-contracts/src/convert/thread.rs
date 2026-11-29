@@ -94,6 +94,8 @@ impl From<&core::Item> for dto::Item {
             }),
             attachments: value.attachments.iter().map(Into::into).collect(),
             spoken: value.spoken.is_some(),
+            error_code: value.error_code.clone(),
+            retry_of: value.retry_of.clone(),
         }
     }
 }

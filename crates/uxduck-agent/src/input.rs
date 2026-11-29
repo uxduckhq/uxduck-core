@@ -48,6 +48,13 @@ impl Inputs {
             .drain(..)
             .collect()
     }
+    /// Nothing more of this turn may be kept, as when the agent reads an
+    /// attachment (FB-289).
+    pub fn withhold(&self) {
+        self.0
+            .sharing
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
     #[must_use]
     pub fn sharing(&self) -> bool {
         self.0.sharing.load(std::sync::atomic::Ordering::SeqCst)

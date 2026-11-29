@@ -44,6 +44,29 @@ pub const TOO_LARGE: &str =
 /// Waits, with the host's timer; the loop and providers have none.
 pub type Sleep = Arc<dyn Fn(Duration) -> BoxFuture<'static, ()> + Send + Sync>;
 
+/// Says where a hosted request's own input starts (`ProviderRequest::input_from`),
+/// or `none` when none of it may be kept (FB-289).
+pub const INPUT_FROM: &str = "x-uxduck-input-from";
+/// Names the turn a hosted request belongs to (`ProviderRequest::turn`): the agent's
+/// own key on the turn's first request, then the ID the hosted model issued for it
+/// (`ProviderEvent::Turn`). Its rounds are staged until the agent commits it (FB-289).
+pub const TURN: &str = "x-uxduck-turn";
+/// `no` once nothing of the request's turn may be kept, as after the agent
+/// read an attachment. The hosted model holds it even when it refuses the
+/// request (FB-289).
+pub const KEEP: &str = "x-uxduck-keep";
+
+/// The `INPUT_FROM` value for a request: `none` once its turn may keep
+/// nothing, else where its own input starts, or `none`.
+#[must_use]
+pub fn input_from(request: &ProviderRequest, sharing: bool) -> String {
+    match request.input_from {
+        _ if !sharing => "none".into(),
+        Some(at) => at.to_string(),
+        None => "none".into(),
+    }
+}
+
 /// One request: the whole conversation, as the provider's own items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProviderRequest {
@@ -61,6 +84,16 @@ pub struct ProviderRequest {
     pub continues: Option<String>,
     /// Groups requests that share a prefix, for OpenAI's cache.
     pub cache_key: Option<String>,
+    /// Where this request's own input starts in `conversation`: the
+    /// message, or the tool results and updates since the last answer. The
+    /// hosted model keeps only that much of a shared chat (FB-289), never an
+    /// earlier message that went unanswered. None keeps nothing, as for a
+    /// chat's summary or title, which carry the chat so far.
+    pub input_from: Option<usize>,
+    /// The turn this request belongs to (`TURN`): the agent's key on the
+    /// turn's first request, then the ID the hosted model issued. None for a
+    /// request kept apart from any turn, such as a chat's summary or title.
+    pub turn: Option<String>,
 }
 
 /// Tokens one response used. `input_tokens` is the part read at full price;
@@ -118,6 +151,9 @@ pub enum ProviderEvent {
     FellBack {
         model: String,
     },
+    /// The hosted model's ID for the request's turn, issued when the turn's first request was
+    /// admitted. Each later round and the commit present it (FB-289).
+    Turn(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -129,6 +165,10 @@ pub enum ProviderError {
     /// The hosted model's own answer, such as a trial used up (S29).
     #[error("{0}")]
     Account(String),
+    /// A hosted refusal with the service's code, such as
+    /// `starter-allowance`, which the chat acts on (FB-289).
+    #[error("{message}")]
+    Hosted { code: String, message: String },
     /// Overloaded or rate-limited: worth sending again, after `retry_after`
     /// when the provider says.
     #[error("the model is busy: {message}")]
@@ -150,6 +190,28 @@ impl ProviderError {
     #[must_use]
     pub const fn retryable(&self) -> bool {
         matches!(self, Self::Busy { .. } | Self::Transport(_))
+    }
+
+    /// The hosted service's code for its refusal, such as
+    /// `starter-allowance`.
+    #[must_use]
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Self::Hosted { code, .. } => Some(code),
+            _ => None,
+        }
+    }
+
+    /// UXDuck's own refusal: with its code when the service sent one.
+    #[must_use]
+    pub fn hosted(code: Option<&str>, message: String) -> Self {
+        match code {
+            Some(code) => Self::Hosted {
+                code: code.to_owned(),
+                message,
+            },
+            None => Self::Account(message),
+        }
     }
 }
 
@@ -197,4 +259,44 @@ pub trait Provider: Send + Sync {
         &self,
         request: ProviderRequest,
     ) -> BoxStream<'static, Result<ProviderEvent, ProviderError>>;
+
+    /// Commits a finished turn by the ID the hosted model issued, with how many
+    /// of its rounds finished, so the hosted model may keep the rounds it
+    /// staged, or says none of it may be kept (FB-289). Only the hosted model
+    /// keeps anything, so other providers do nothing. A failure keeps nothing.
+    fn keep_turn(&self, _turn: String, _commit: bool, _rounds: usize) -> BoxFuture<'static, ()> {
+        Box::pin(futures::future::ready(()))
+    }
+}
+
+#[cfg(test)]
+mod input_from_tests {
+    use super::*;
+
+    #[test]
+    fn a_request_says_what_of_it_may_be_kept() {
+        let request = |input_from| ProviderRequest {
+            model: "gpt-6-sol".into(),
+            instructions: String::new(),
+            conversation: Vec::new(),
+            tools: Vec::new(),
+            max_output_tokens: 100,
+            effort: None,
+            continues: None,
+            cache_key: None,
+            input_from,
+            turn: None,
+        };
+        assert_eq!(input_from(&request(Some(3)), true), "3");
+        assert_eq!(
+            input_from(&request(None), true),
+            "none",
+            "a summary or a title"
+        );
+        assert_eq!(
+            input_from(&request(Some(3)), false),
+            "none",
+            "once the turn read an attachment"
+        );
+    }
 }

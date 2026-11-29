@@ -47,6 +47,8 @@ pub fn respond(
                 json!({"type":"uxduck.start", "token":headers.get("authorization").and_then(|v|v.to_str().ok()).unwrap_or_default().trim_start_matches("Bearer "),
                     "chat":headers.get("x-uxduck-thread").and_then(|v|v.to_str().ok()).unwrap_or_default(),
                     "share":headers.get("x-uxduck-share").and_then(|v|v.to_str().ok()) == Some("conversations"),
+                    "inputFrom":headers.get(super::INPUT_FROM).and_then(|v| v.to_str().ok()).map_or_else(|| super::input_from(&request, true), str::to_owned),
+                    "turn":request.turn, "keep":headers.get(super::KEEP).and_then(|v| v.to_str().ok()) != Some("no"),
                     "continues":request.continues, "body":super::openai::body(&request)})
             } else {
                 state.start()
@@ -156,6 +158,8 @@ mod tests {
                 effort: None,
                 continues: None,
                 cache_key: None,
+                input_from: None,
+                turn: None,
             },
             inputs.clone(),
         );

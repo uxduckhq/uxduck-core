@@ -591,26 +591,12 @@ impl Account {
                 Ok(json!({}))
             }
             AccountAction::ToolCredits(params) => {
-                let token = session.signed_in()?;
-                let answer = client
-                    .post(format!("{api}/v1/me/tool-credits"))
-                    .bearer_auth(&token)
-                    .json(&params)
-                    .send()
+                self.credits(api, client, session, "tool-credits", &params)
                     .await
-                    .map_err(|_| unreachable())?;
-                let answer = refused_or(answer).await?;
-                let value = answer
-                    .json::<Value>()
+            }
+            AccountAction::ChatCredits(params) => {
+                self.credits(api, client, session, "chat-credits", &params)
                     .await
-                    .map_err(|_| unreadable_reply())?;
-                if self.token().as_deref() != Some(token.as_str()) {
-                    return Err(ApiError::new(
-                        ErrorKind::InvalidValue,
-                        "The signed-in account changed. Refresh your credits.",
-                    ));
-                }
-                Ok(value)
             }
             AccountAction::SetSource { source, other } => {
                 let token = session.signed_in()?;
@@ -648,6 +634,38 @@ impl Account {
             }
             action => self.learning(api, client, action, session).await,
         }
+    }
+
+    /// An optional credit program's choice and balance, under this computer's
+    /// sign-in. The token never leaves this process.
+    async fn credits(
+        &self,
+        api: &str,
+        client: &reqwest::Client,
+        session: &SessionSnapshot,
+        program: &str,
+        params: &impl serde::Serialize,
+    ) -> Result<Value, ApiError> {
+        let token = session.signed_in()?;
+        let answer = client
+            .post(format!("{api}/v1/me/{program}"))
+            .bearer_auth(&token)
+            .json(params)
+            .send()
+            .await
+            .map_err(|_| unreachable())?;
+        let answer = refused_or(answer).await?;
+        let value = answer
+            .json::<Value>()
+            .await
+            .map_err(|_| unreadable_reply())?;
+        if self.token().as_deref() != Some(token.as_str()) {
+            return Err(ApiError::new(
+                ErrorKind::InvalidValue,
+                "The signed-in account changed. Refresh your credits.",
+            ));
+        }
+        Ok(value)
     }
 
     /// The account's feedback from any computer, and keeping reports sent

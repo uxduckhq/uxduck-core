@@ -2763,6 +2763,37 @@ export type ChartSpec = {
     spanS?: number | null;
 };
 
+export type ChatCreditAction = 'status' | 'join' | 'claim' | 'leave';
+
+/**
+ * The chat-sharing credit program (FB-289), separate from tool metadata
+ * credits. Only operator clients may call it.
+ */
+export type ChatCreditParams = {
+    /**
+     * The account the person chose for, so a request refuses rather than
+     * acting for whoever is signed in by the time it lands.
+     */
+    accountId?: string | null;
+    action: ChatCreditAction;
+    enrollmentId?: string | null;
+    version?: string | null;
+};
+
+/**
+ * The account's chat-sharing choice and its shared credit balance.
+ */
+export type ChatCreditState = {
+    active: boolean;
+    availableUsd: number;
+    claimedMonth?: string | null;
+    enrollmentId?: string | null;
+    grantedUsd: number;
+    monthlyUsd: number;
+    starterRemainingUsd: number;
+    version: string;
+};
+
 /**
  * What the operator has open in the app as they send a message, for the
  * agent: it describes that moment, so it is never kept.
@@ -3383,6 +3414,9 @@ export type ClientRequest = {
 } | {
     method: 'thread/cancel';
     params: ThreadCancelParams;
+} | {
+    method: 'thread/retry';
+    params: ThreadRetryParams;
 } | {
     method: 'agent/config';
     params: Empty;
@@ -4184,6 +4218,9 @@ export type ClientRequest = {
 } | {
     method: 'account/toolCredits';
     params: ToolCreditParams;
+} | {
+    method: 'account/chatCredits';
+    params: ChatCreditParams;
 } | {
     method: 'account/signOutSession';
     params: AccountSessionParams;
@@ -10311,6 +10348,11 @@ export type Item = {
     attachments?: Array<Attachment>;
     createdAtUs: number;
     /**
+     * For an error, the hosted service's code, such as
+     * `starter-allowance`, so the chat can offer what lifts it (FB-289).
+     */
+    errorCode?: string | null;
+    /**
      * Thumbs up or down on an agent message (S29).
      */
     feedback?: Feedback | null;
@@ -10320,6 +10362,11 @@ export type Item = {
      */
     index: number;
     kind: ItemKind;
+    /**
+     * For a starter allowance refusal, the message `thread/retry` answers
+     * again, once (FB-289). None when it may not be retried.
+     */
+    retryOf?: string | null;
     /**
      * The operator said it aloud in talk mode (ADR-0012 V4).
      */
@@ -19855,6 +19902,19 @@ export type ThreadQueueParams = ({
     expectedVersion: number;
     itemId: string;
 }) & {
+    threadId: string;
+};
+
+/**
+ * Answers a message refused for the starter allowance again, once, after
+ * the operator chose to share chats for credit (FB-289).
+ */
+export type ThreadRetryParams = {
+    /**
+     * The refusal: the latest item in the chat, after a turn that ran no
+     * tool.
+     */
+    itemId: string;
     threadId: string;
 };
 

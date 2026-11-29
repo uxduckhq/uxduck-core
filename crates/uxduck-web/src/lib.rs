@@ -319,10 +319,19 @@ mod web {
             clippy::needless_pass_by_value,
             reason = "wasm-bindgen passes optional strings by value"
         )]
-        pub fn agent_event(&mut self, request: u64, json: Option<String>, error: Option<String>) {
-            let outputs = self
-                .browser
-                .agent_event(request, json.as_deref(), error.as_deref());
+        pub fn agent_event(
+            &mut self,
+            request: u64,
+            json: Option<String>,
+            error: Option<String>,
+            code: Option<String>,
+        ) {
+            let outputs = self.browser.agent_event(
+                request,
+                json.as_deref(),
+                error.as_deref(),
+                code.as_deref(),
+            );
             self.hand(outputs);
         }
 
