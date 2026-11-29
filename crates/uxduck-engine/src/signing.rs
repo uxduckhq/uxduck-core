@@ -121,9 +121,18 @@ pub(crate) fn set(
     link.signing_seen = None;
     link.version += 1;
     engine.commit(connection, Change::LinkUpserted { link: link.clone() });
-    engine.links.update(&link);
+    resign(engine, &link);
     engine.resolve(&trouble(&link.id));
     to_value(&LinkDto::from(&link))
+}
+
+/// An open link signs with its new key, or none, at once. A switched-off
+/// link stays closed and holds nothing: `link/enable` opens it with the
+/// key the credential store has then, as `link/update` leaves it closed.
+fn resign(engine: &mut Engine, link: &Link) {
+    if !link.status.is_off() {
+        engine.links.update(link);
+    }
 }
 
 /// `link/clearSigning` (G7).
@@ -153,7 +162,7 @@ pub(crate) fn clear(
     link.signing_seen = None;
     link.version += 1;
     engine.commit(connection, Change::LinkUpserted { link: link.clone() });
-    engine.links.update(&link);
+    resign(engine, &link);
     engine.resolve(&trouble(&link.id));
     to_value(&LinkDto::from(&link))
 }

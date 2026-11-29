@@ -368,6 +368,52 @@ fn removing_a_link_removes_its_key() {
 }
 
 #[test]
+fn a_switched_off_link_takes_a_key_without_opening_and_signs_once_turned_on() {
+    let (mut engine, mut ui, plane, store, id) = radio();
+    ok(&mut engine, &mut ui, "link/disable", json!({ "id": id }));
+    plane.take();
+    let link = ok(
+        &mut engine,
+        &mut ui,
+        "link/setSigning",
+        json!({ "id": id, "key": KEY }),
+    );
+    assert_eq!(link["status"], "disabled", "{link}");
+    assert_eq!(plane.take(), Vec::<String>::new());
+    let link = ok(
+        &mut engine,
+        &mut ui,
+        "link/clearSigning",
+        json!({ "id": id }),
+    );
+    assert_eq!(link["status"], "disabled", "{link}");
+    assert!(link.get("signing").is_none(), "{link}");
+    assert_eq!(plane.take(), Vec::<String>::new());
+    ok(
+        &mut engine,
+        &mut ui,
+        "link/setSigning",
+        json!({ "id": id, "key": KEY }),
+    );
+    assert_eq!(plane.take(), Vec::<String>::new());
+    assert_eq!(engine.state().links[&id].status, LinkStatus::Disabled);
+    // Turned on, it opens once, with the key the data plane reads from the store.
+    ok(&mut engine, &mut ui, "link/enable", json!({ "id": id }));
+    assert_eq!(plane.take(), [format!("open {id}")]);
+    assert_eq!(
+        store.get(&format!("mavlink-signing:{id}")).as_deref(),
+        Some(KEY)
+    );
+    assert_eq!(
+        engine.state().links[&id]
+            .signing
+            .as_ref()
+            .map(|s| s.fingerprint.clone()),
+        Some(signing::fingerprint(&[7; 32]))
+    );
+}
+
+#[test]
 fn what_the_vehicle_signs_with_shows_on_the_link_until_it_goes_down() {
     let (mut engine, _, _, _, id) = radio();
     engine.link_status(&id, LinkStatus::Up, None);

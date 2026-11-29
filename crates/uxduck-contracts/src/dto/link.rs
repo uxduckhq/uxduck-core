@@ -343,6 +343,10 @@ pub enum LinkStatus {
     Stopped,
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent link flags in the wire contract"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Link {
@@ -404,6 +408,11 @@ pub struct Link {
     /// simulation stops.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<SimFault>,
+    /// Added on this computer from the person's account, so it is another
+    /// computer's connection, and its vehicle may sign with that computer's
+    /// key (FB-318).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_account: bool,
     #[schemars(schema_with = "crate::safe::integer")]
     pub version: u64,
 }

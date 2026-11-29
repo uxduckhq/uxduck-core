@@ -10778,6 +10778,12 @@ export type Link = {
      */
     faults?: Array<SimFault>;
     /**
+     * Added on this computer from the person's account, so it is another
+     * computer's connection, and its vehicle may sign with that computer's
+     * key (FB-318).
+     */
+    fromAccount?: boolean;
+    /**
      * For a forward a simulation start made: the simulated vehicle's link,
      * whose traffic alone it carries. It is removed with that link.
      */
