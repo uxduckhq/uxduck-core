@@ -281,6 +281,14 @@ pub struct Settings {
     /// while this computer's connection is metered. On until switched off.
     #[serde(default = "on")]
     pub wait_for_unmetered: bool,
+    /// "Add connections and cameras from your other computers" (FB-318,
+    /// maintainer, 2026-11-24: "should be auto synced for users please.
+    /// can be disabled though"): on, a connection or camera another
+    /// computer of the account shares is added here when it first
+    /// arrives. Off, it waits under From your account for Use here. On
+    /// until switched off.
+    #[serde(default = "on")]
+    pub use_account_connections: bool,
     /// The answer to the Logbook's "Keep your flights in your account?"
     /// (ADR-0046 B16), asked once on this computer: unset until someone
     /// answers it there, in onboarding or by turning B8's switch.
@@ -535,6 +543,7 @@ impl Default for Settings {
             upload_video_while_flying: false,
             sync_content: SyncContent::default(),
             wait_for_unmetered: true,
+            use_account_connections: true,
             sync_chosen: None,
             sync_simulated: false,
             sync_merged: true,

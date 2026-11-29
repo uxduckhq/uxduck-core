@@ -2767,10 +2767,9 @@ impl Engine {
             return Ok(());
         }
         let invalid = |why: String| ApiError::new(ErrorKind::InvalidValue, why);
-        let vehicle_id = camera
-            .vehicle_id
-            .clone()
-            .filter(|id| self.state.vehicles.contains_key(id));
+        // Its vehicle, kept when that vehicle is not here yet, so the
+        // camera is on its page once it is (FB-318).
+        let vehicle_id = camera.vehicle_id.clone();
         let name = camera.named_by_hand.then(|| camera.name.clone());
         let mut source = if let Some(port) = camera.udp_port {
             self.add_video_port(port)?;
@@ -2979,8 +2978,9 @@ impl Engine {
             self.listen_video_ports(&before, &after);
             // One another computer shares in the account leaves this
             // computer alone (FB-229).
-            if let Some(waiting) = self.state.video_sources.get(&waiting_id(port)) {
+            if let Some(waiting) = self.state.video_sources.get(&waiting_id(port)).cloned() {
                 let here_only = waiting.from_account;
+                self.camera_removed_here(&waiting);
                 self.commit_as(
                     actor(),
                     Change::VideoSourceRemoved {
@@ -3045,6 +3045,7 @@ impl Engine {
             // One another computer shares in the account leaves this
             // computer alone (FB-229).
             let here_only = source.from_account;
+            self.camera_removed_here(&source.clone());
             self.commit_as(
                 actor(),
                 Change::VideoSourceRemoved {

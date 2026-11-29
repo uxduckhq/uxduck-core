@@ -619,7 +619,7 @@ impl Engine {
                 Change::LinkUpserted { link } => {
                     &link.id == link_id && (link.paused || link.status != LinkStatus::Up)
                 }
-                Change::LinkRemoved { id } => id == link_id,
+                Change::LinkRemoved { id, .. } => id == link_id,
                 _ => false,
             };
             if invalid {

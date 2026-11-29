@@ -190,6 +190,11 @@ pub struct Settings {
     /// while the connection is metered.
     #[serde(default = "on")]
     pub wait_for_unmetered: bool,
+    /// "Add connections and cameras from your other computers" (FB-318): a
+    /// connection or camera another computer of the account shares is added
+    /// here when it first arrives. Off, it waits under From your account.
+    #[serde(default = "on")]
+    pub use_account_connections: bool,
     /// The answer to the Logbook's "Keep your flights in your account?"
     /// (B16), once on this computer; absent until answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -373,6 +378,8 @@ pub struct SettingsUpdateParams {
     pub sync_content: Option<SyncContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_for_unmetered: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_account_connections: Option<bool>,
     /// The Logbook's question answered (ADR-0046 B16), by onboarding, an
     /// agent or MCP too: `automatic` turns on "Sync real flights
     /// automatically" (B8), `each` and `local` turn it off.

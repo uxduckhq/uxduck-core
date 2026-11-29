@@ -363,6 +363,93 @@ fn shared_link(link: &Link) -> bool {
         && !matches!(link.kind, LinkKind::UsbReceiver {})
 }
 
+/// Whether a connection from the account starts turned on when it adds
+/// itself on another computer (FB-318). Off, it is added turned off and
+/// someone turns it on there, so a second computer never reaches for a
+/// vehicle's telemetry unasked.
+const ADDED_LINKS_START_ENABLED: bool = false;
+
+/// Where a connection reaches out to its vehicles, for one that is added
+/// by itself from the account (FB-318); none for one a person chooses on
+/// each computer. This computer is one address however it is written
+/// (localhost, 127/8, `::1`).
+fn reaches(kind: &LinkKind) -> Option<(&'static str, String, u16)> {
+    let address = |host: &str| {
+        let host = bare_host(host);
+        if loopback(&host) {
+            "localhost".to_owned()
+        } else {
+            host
+        }
+    };
+    match kind {
+        LinkKind::TcpClient { host, port } => Some(("tcp", address(host), *port)),
+        LinkKind::UdpClient { host, port } => Some(("udp", address(host), *port)),
+        LinkKind::UdpListen { port, .. } => Some(("udp-listen", String::new(), *port)),
+        _ => None,
+    }
+}
+
+fn bare_host(host: &str) -> String {
+    host.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_lowercase()
+}
+
+/// An IP address as written, an IPv4 one written as IPv6
+/// (`::ffff:127.0.0.1`) read as IPv4.
+fn ip(host: &str) -> Option<std::net::IpAddr> {
+    host.parse::<std::net::IpAddr>()
+        .ok()
+        .map(|ip| ip.to_canonical())
+}
+
+fn loopback(host: &str) -> bool {
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || ip(host).is_some_and(|ip| ip.is_loopback())
+}
+
+/// Whether an address, set on another computer, names something else
+/// here (FB-318): that computer itself (localhost, 127/8, `::1`), any of its
+/// addresses (0.0.0.0, `::`) or a link-local one (169.254/16, `fe80::/10`). A
+/// port listened on any address is the same port on every computer.
+fn names_its_own_computer(host: &str, listening: bool) -> bool {
+    let host = bare_host(host);
+    if loopback(&host) {
+        return true;
+    }
+    match ip(&host) {
+        Some(std::net::IpAddr::V4(ip)) => ip.is_link_local() || (!listening && ip.is_unspecified()),
+        Some(std::net::IpAddr::V6(ip)) => {
+            ip.segments()[0] & 0xffc0 == 0xfe80 || (!listening && ip.is_unspecified())
+        }
+        None => false,
+    }
+}
+
+fn means_its_own_computer(kind: &LinkKind) -> bool {
+    match kind {
+        LinkKind::TcpClient { host, .. } | LinkKind::UdpClient { host, .. } => {
+            names_its_own_computer(host, false)
+        }
+        LinkKind::UdpListen { host, .. } => names_its_own_computer(host, true),
+        _ => false,
+    }
+}
+
+/// Whether a camera's addresses, set on another computer, name something
+/// else here (FB-318), as a connection's do. A camera on a UDP port is that
+/// port on every computer.
+fn camera_on_its_own_computer(camera: &SharedCamera) -> bool {
+    camera
+        .urls
+        .iter()
+        .any(|url| names_its_own_computer(uxduck_core::domain::video::url_host(url), false))
+}
+
 /// What a connection is in the account: how to reach its vehicles, not
 /// whether it is up.
 fn recipe(link: &Link) -> Link {
@@ -379,6 +466,7 @@ fn recipe(link: &Link) -> Link {
         signing: None,
         signing_seen: None,
         faults: Vec::new(),
+        from_account: false,
         version: 0,
         ..link.clone()
     }
@@ -539,12 +627,12 @@ fn shared_plan(plan: &Plan) -> Change {
 }
 
 /// What a vehicle is in the account: its profile, not where it was last
-/// heard, the connections added for it here or its companion computers,
-/// which are signed in to from this computer (FB-278).
+/// heard or its companion computers, which are signed in to from this
+/// computer (FB-278). The connections added for it go by id (FB-318), so
+/// a computer that uses them lists them on its page.
 fn profile(vehicle: &Vehicle) -> Vehicle {
     Vehicle {
         aliases: Vec::new(),
-        added_links: Vec::new(),
         companions: Vec::new(),
         link_id: String::new(),
         peer: String::new(),
@@ -603,7 +691,7 @@ fn identify(change: &Change) -> Option<(&'static str, &str, Option<u64>)> {
         Change::PlanRemoved { id } => ("plan", id, None),
         // A connection's version is when it changed here, as a vehicle's (C2).
         Change::LinkUpserted { link } => ("link", &link.id, None),
-        Change::LinkRemoved { id } => ("link", id, None),
+        Change::LinkRemoved { id, .. } => ("link", id, None),
         // A camera someone added, ordered by when it changed (FB-229).
         Change::CameraShared { camera } => ("camera", &camera.id, None),
         Change::VideoSourceRemoved { id, .. } => ("camera", id, None),
@@ -669,6 +757,23 @@ pub fn outgoing(event: &Event) -> Outgoing {
         // A vehicle kept here keeps its history here (ADR-0022 H1).
         Change::HistoryUpserted { entry } if entry.local => return Outgoing::Ignore,
         Change::LinkUpserted { link } if !shared_link(link) => return Outgoing::Ignore,
+        // Whether it is up is this computer's, not the account's (FB-318):
+        // sent, another computer's copy would come back as a newer recipe.
+        Change::LinkUpserted { .. }
+            if event.actor.client_id == crate::vehicles::data_plane().client_id =>
+        {
+            return Outgoing::Ignore;
+        }
+        // Removed here alone: the account and its other computers keep it.
+        Change::LinkRemoved {
+            id,
+            here_only: true,
+        } => {
+            return Outgoing::Withdraw {
+                entity: "link".into(),
+                id: id.clone(),
+            };
+        }
         // A vehicle's copy of its mission stays on this computer (ADR-0029 P17).
         Change::PlanSaved { plan, .. } if plan.vehicle_copy.is_some() => return Outgoing::Ignore,
         Change::PlanSaved { plan, .. } => shared_plan(plan),
@@ -822,8 +927,7 @@ pub(crate) fn handle(
                 for entry in waiting {
                     engine.activate(connection, &entry);
                 }
-                engine.use_waiting_links(connection);
-                engine.use_waiting_cameras(connection);
+                engine.use_account_connections(engine.actor(connection).operator_id);
             }
             engine.wake_sync();
         }
@@ -845,7 +949,8 @@ pub(crate) fn handle(
                 operator_id: engine.actor(connection).operator_id,
                 identity: None,
             };
-            engine.use_link_as(actor, &entry)?;
+            engine.use_link_as(actor, &entry, true)?;
+            engine.removed_here(&entry.id, false);
         }
         ClientRequest::SyncActivate(params) if params.entity == SyncEntity::Camera => {
             let entry = engine
@@ -866,6 +971,7 @@ pub(crate) fn handle(
                 .as_ref()
                 .map(|l| (l.user.as_str(), l.password.as_str()));
             engine.use_camera_as(actor, &entry.camera, login)?;
+            engine.removed_here(&entry.camera.id, false);
         }
         ClientRequest::SyncActivate(params) => {
             let entry = engine
@@ -1202,6 +1308,7 @@ impl Engine {
     /// Each is taken if it wins against the copy here; then the cursor
     /// moves.
     pub fn sync_pulled(&mut self, changes: Vec<Pulled>, cursor: u64) {
+        self.add_what_waited();
         let mut taken = 0;
         for pulled in changes {
             if self.take(&pulled) {
@@ -1417,7 +1524,7 @@ impl Engine {
             Change::LinkUpserted { link } => {
                 return self.take_link(actor, &pulled.device, link, change.version);
             }
-            Change::LinkRemoved { id } => {
+            Change::LinkRemoved { id, .. } => {
                 if !self.state.link_library.contains_key(id) {
                     return false;
                 }
@@ -1602,6 +1709,7 @@ impl Engine {
             colour: vehicle.colour,
             definitions: vehicle.definitions.clone(),
             dialects: vehicle.dialects.clone(),
+            added_links: vehicle.added_links.clone(),
             device: device.to_owned(),
             updated_at_us: at,
         };
@@ -1631,15 +1739,16 @@ impl Engine {
                 here.dialects.clone_from(&entry.dialects);
                 here.version += 1;
                 let id = here.id.clone();
-                self.commit_as(actor, Change::VehicleUpserted { vehicle: here });
+                self.commit_as(actor.clone(), Change::VehicleUpserted { vehicle: here });
                 self.choose_definitions(&id);
             }
             Some(here) if here.saved => {}
             _ if self.state.sync.activation == Activation::MirrorAll => {
-                self.activate_as(actor, &entry);
+                self.activate_as(actor.clone(), &entry);
             }
             _ => {}
         }
+        self.list_added_links(actor, &entry.id);
         true
     }
 
@@ -1726,18 +1835,28 @@ impl Engine {
 
     /// A connection from the account: into the library if newer. One used
     /// here takes its new name only: an address is never changed under a
-    /// live link from another computer. "Use them all" uses a network link
-    /// as it arrives; a serial port is chosen here, on the computer it is
-    /// plugged into.
+    /// live link from another computer. One that reaches out to a vehicle
+    /// is added as it first arrives (FB-318), unless that is switched off.
+    /// A later copy never adds it again, so
+    /// one removed here stays removed.
     fn take_link(&mut self, actor: Actor, device: &str, link: &Link, at: u64) -> bool {
-        if self
-            .state
-            .link_library
-            .get(&link.id)
-            .is_some_and(|entry| entry.updated_at_us >= at)
-        {
+        // This computer's own, sent by another that uses it: its name
+        // follows, and it is never the account's here (FB-318).
+        if let Some(here) = self.state.links.get(&link.id).filter(|l| !l.from_account) {
+            if here.name == link.name {
+                return false;
+            }
+            let mut here = here.clone();
+            here.name.clone_from(&link.name);
+            here.version += 1;
+            self.commit_as(actor, Change::LinkUpserted { link: here });
+            return true;
+        }
+        let known = self.state.link_library.get(&link.id);
+        if known.is_some_and(|entry| entry.updated_at_us >= at) {
             return false;
         }
+        let first = known.is_none();
         let entry = LibraryLink {
             id: link.id.clone(),
             name: link.name.clone(),
@@ -1762,42 +1881,236 @@ impl Engine {
                 here.version += 1;
                 self.commit_as(actor, Change::LinkUpserted { link: here });
             }
-            None if self.state.sync.activation == Activation::MirrorAll
-                && !matches!(entry.kind, LinkKind::Serial { .. }) =>
-            {
+            None if first && self.adds_by_itself() && self.adds_itself(&entry) => {
                 // A port in use here says so on the next look; nothing is lost.
-                let _ = self.use_link_as(actor, &entry);
+                if self
+                    .use_link_as(actor.clone(), &entry, ADDED_LINKS_START_ENABLED)
+                    .is_ok()
+                {
+                    self.list_link_on_vehicles(&actor, &entry.id);
+                }
             }
             Some(_) | None => {}
         }
         true
     }
 
-    /// "Use them all" for connections: every network one waiting in the
-    /// library; a serial port is chosen where it is plugged in. A port in
-    /// use here leaves it in the library to use by hand.
-    fn use_waiting_links(&mut self, connection: ConnectionId) {
+    /// Whether connections and cameras from the account are added here
+    /// without anyone choosing them: the setting (FB-318), or "Use them
+    /// all".
+    fn adds_by_itself(&self) -> bool {
+        self.state.settings.use_account_connections
+            || self.state.sync.activation == Activation::MirrorAll
+    }
+
+    /// Whether a connection from the account is one to add by itself
+    /// (FB-318): one that reaches out to a vehicle, a TCP or UDP client or
+    /// a UDP port listened on, and not one to an address a connection here
+    /// already uses, so no vehicle gets a second connection to one port. A
+    /// serial port is chosen on the computer it is plugged into. A forward
+    /// sends this computer's vehicles to another program, and a TCP server
+    /// lets other programs in, so a person chooses either here. One to the
+    /// other computer itself (a simulator, MAVProxy) would reach this one's,
+    /// and one removed here stays removed.
+    fn adds_itself(&self, entry: &LibraryLink) -> bool {
+        let Some(address) = reaches(&entry.kind) else {
+            return false;
+        };
+        !means_its_own_computer(&entry.kind)
+            && !self.state.sync.removed_here.contains(&entry.id)
+            && !self
+                .state
+                .links
+                .values()
+                .any(|here| reaches(&here.kind) == Some(address.clone()))
+    }
+
+    /// Whether a camera from the account is one to add by itself (FB-318):
+    /// one with no login to type, not at the other computer's own address,
+    /// not removed here.
+    fn camera_adds_itself(&self, camera: &SharedCamera) -> bool {
+        !camera.needs_login()
+            && !camera_on_its_own_computer(camera)
+            && !self.state.sync.removed_here.contains(&camera.id)
+    }
+
+    /// Notes a connection from the account removed on this computer, so it
+    /// is not added here by itself again (FB-318).
+    pub(crate) fn link_removed_here(&mut self, link: &Link) {
+        if shared_link(link) {
+            self.removed_here(&link.id, true);
+        }
+    }
+
+    /// Notes a camera from the account removed on this computer, by its id
+    /// in the account, so it is not added here by itself again (FB-318).
+    pub(crate) fn camera_removed_here(&mut self, source: &VideoSource) {
+        if !source.added_by_hand {
+            return;
+        }
+        let id = self
+            .state
+            .camera_library
+            .keys()
+            .find(|id| {
+                self.camera_here(id)
+                    .is_some_and(|here| here.id == source.id)
+            })
+            .cloned()
+            .unwrap_or_else(|| source.id.clone());
+        self.removed_here(&id, true);
+    }
+
+    fn removed_here(&mut self, id: &str, removed: bool) {
+        if self.state.sync.removed_here.iter().any(|r| r == id) == removed {
+            return;
+        }
+        let mut sync = self.state.sync.clone();
+        if removed {
+            sync.removed_here.push(id.to_owned());
+        } else {
+            sync.removed_here.retain(|r| r != id);
+        }
+        sync.version += 1;
+        self.commit_as(sync_actor("removed-here"), Change::SyncChanged { sync });
+    }
+
+    /// Adds what waits in the library that adds itself (FB-318): when the
+    /// setting is switched on, "Use them all" is chosen, and once for what
+    /// waited before connections and cameras added themselves. A camera
+    /// from the account that lost its vehicle, because that vehicle was not
+    /// here yet, gets it back.
+    pub(crate) fn use_account_connections(&mut self, operator_id: Option<String>) {
+        let actor = Actor {
+            client_id: format!("{FROM_ACCOUNT}library"),
+            operator_id,
+            identity: None,
+        };
         let links: Vec<LibraryLink> = self
             .state
             .link_library
             .values()
-            .filter(|l| {
-                !self.state.links.contains_key(&l.id) && !matches!(l.kind, LinkKind::Serial { .. })
-            })
+            .filter(|l| !self.state.links.contains_key(&l.id))
             .cloned()
             .collect();
         for entry in links {
-            let actor = Actor {
-                client_id: format!("{FROM_ACCOUNT}library"),
-                operator_id: self.actor(connection).operator_id,
-                identity: None,
-            };
-            let _ = self.use_link_as(actor, &entry);
+            if self.adds_itself(&entry)
+                && self
+                    .use_link_as(actor.clone(), &entry, ADDED_LINKS_START_ENABLED)
+                    .is_ok()
+            {
+                self.list_link_on_vehicles(&actor, &entry.id);
+            }
+        }
+        let cameras: Vec<SharedCamera> = self
+            .state
+            .camera_library
+            .values()
+            .filter(|c| {
+                self.camera_adds_itself(&c.camera) && self.camera_here(&c.camera.id).is_none()
+            })
+            .map(|c| c.camera.clone())
+            .collect();
+        for camera in cameras {
+            let _ = self.use_camera_as(actor.clone(), &camera, None);
         }
     }
 
-    /// Uses a connection from the account here, under its own id.
-    fn use_link_as(&mut self, actor: Actor, entry: &LibraryLink) -> Result<(), ApiError> {
+    /// Once, for a computer whose library filled while connections and
+    /// cameras waited to be chosen (FB-318). A camera from the account
+    /// that lost its vehicle, because that vehicle was not here yet, gets
+    /// it back, unless someone here chose its vehicle.
+    fn add_what_waited(&mut self) {
+        if self.state.sync.waiting_added || !self.adds_by_itself() {
+            return;
+        }
+        self.use_account_connections(None);
+        let lost: Vec<VideoSource> = self
+            .state
+            .video_sources
+            .values()
+            .filter(|s| s.from_account && s.vehicle_id.is_none() && !s.assigned_by_hand)
+            .filter_map(|s| {
+                let vehicle_id = self
+                    .state
+                    .camera_library
+                    .get(&s.id)?
+                    .camera
+                    .vehicle_id
+                    .clone()?;
+                Some(VideoSource {
+                    vehicle_id: Some(vehicle_id),
+                    assigned_by_hand: true,
+                    version: s.version + 1,
+                    ..s.clone()
+                })
+            })
+            .collect();
+        let restored = !lost.is_empty();
+        for source in lost {
+            self.commit_as(
+                sync_actor("library"),
+                Change::VideoSourceUpserted { source },
+            );
+        }
+        if restored {
+            self.review_recordings();
+        }
+        let mut sync = self.state.sync.clone();
+        sync.waiting_added = true;
+        sync.version += 1;
+        self.commit_as(sync_actor("pull"), Change::SyncChanged { sync });
+    }
+
+    /// Lists a connection from the account on the page of each vehicle
+    /// here whose copy in the account had it added (FB-318). Listed, it
+    /// waits there until it hears the vehicle, and is never a route before.
+    fn list_link_on_vehicles(&mut self, actor: &Actor, link_id: &str) {
+        let ids: Vec<String> = self
+            .state
+            .library
+            .values()
+            .filter(|v| v.added_links.iter().any(|l| l == link_id))
+            .map(|v| v.id.clone())
+            .collect();
+        for id in ids {
+            self.list_added_links(actor.clone(), &id);
+        }
+    }
+
+    /// Lists on a saved vehicle's page here the connections its copy in the
+    /// account had added that are in use here (FB-318). Only adds: one
+    /// taken off the page here stays off until the account's copy changes.
+    fn list_added_links(&mut self, actor: Actor, vehicle_id: &str) {
+        let Some(entry) = self.state.library.get(vehicle_id) else {
+            return;
+        };
+        let Some(here) = self.state.vehicles.get(vehicle_id).filter(|v| v.saved) else {
+            return;
+        };
+        let missing: Vec<String> = entry
+            .added_links
+            .iter()
+            .filter(|l| self.state.links.contains_key(*l) && !here.added_links.contains(l))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let mut vehicle = here.clone();
+        vehicle.added_links.extend(missing);
+        vehicle.version += 1;
+        self.commit_as(actor, Change::VehicleUpserted { vehicle });
+    }
+
+    /// Uses a connection from the account here, under its own id, turned on
+    /// or off.
+    fn use_link_as(
+        &mut self,
+        actor: Actor,
+        entry: &LibraryLink,
+        open: bool,
+    ) -> Result<(), ApiError> {
         if self.state.links.contains_key(&entry.id) {
             return Ok(());
         }
@@ -1812,13 +2125,14 @@ impl Engine {
             carries: entry.carries.into(),
             for_vehicle: None,
         };
-        crate::rpc::vehicles::create_link_as(self, actor, params, entry.id.clone()).map(|_| ())
+        crate::rpc::vehicles::create_link_as(self, actor, params, &entry.id, open).map(|_| ())
     }
 
     /// A camera from the account: into the library if newer. One used here
     /// takes its new name only: its addresses and login are this
-    /// computer's. "Use them all" uses one that needs no login as it
-    /// arrives.
+    /// computer's. One that needs no login is added as it first arrives
+    /// (FB-318), unless that is switched off. A later copy never adds it
+    /// again, so one removed here stays removed.
     fn take_camera(
         &mut self,
         actor: Actor,
@@ -1827,14 +2141,11 @@ impl Engine {
         version: u64,
         ts_us: u64,
     ) -> bool {
-        if self
-            .state
-            .camera_library
-            .get(&camera.id)
-            .is_some_and(|entry| entry.version >= version)
-        {
+        let known = self.state.camera_library.get(&camera.id);
+        if known.is_some_and(|entry| entry.version >= version) {
             return false;
         }
+        let first = known.is_none();
         self.commit_as(
             actor.clone(),
             Change::CameraLibraryUpserted {
@@ -1853,35 +2164,13 @@ impl Engine {
                 here.version += 1;
                 self.commit_as(actor, Change::VideoSourceUpserted { source: here });
             }
-            None if self.state.sync.activation == Activation::MirrorAll
-                && !camera.needs_login() =>
-            {
+            None if first && self.adds_by_itself() && self.camera_adds_itself(camera) => {
                 // An address in use here says so on the next look.
                 let _ = self.use_camera_as(actor, camera, None);
             }
             Some(_) | None => {}
         }
         true
-    }
-
-    /// "Use them all" for cameras: every one waiting in the library that
-    /// needs no login. One that does waits for its login to be typed here.
-    fn use_waiting_cameras(&mut self, connection: ConnectionId) {
-        let cameras: Vec<SharedCamera> = self
-            .state
-            .camera_library
-            .values()
-            .filter(|c| !c.camera.needs_login() && self.camera_here(&c.camera.id).is_none())
-            .map(|c| c.camera.clone())
-            .collect();
-        for camera in cameras {
-            let actor = Actor {
-                client_id: format!("{FROM_ACCOUNT}library"),
-                operator_id: self.actor(connection).operator_id,
-                identity: None,
-            };
-            let _ = self.use_camera_as(actor, &camera, None);
-        }
     }
 
     fn used_here(&self, id: &str) -> bool {
@@ -1960,8 +2249,9 @@ impl Engine {
             },
         };
         let id = vehicle.id.clone();
-        self.commit_as(actor, Change::VehicleUpserted { vehicle });
+        self.commit_as(actor.clone(), Change::VehicleUpserted { vehicle });
         self.choose_definitions(&id);
+        self.list_added_links(actor, &id);
     }
 
     /// Tells the root's sync task to look for something to send.
@@ -2143,5 +2433,207 @@ fn sync_actor(what: &str) -> Actor {
         client_id: format!("{FROM_ACCOUNT}{what}"),
         operator_id: None,
         identity: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use futures::channel::mpsc::unbounded;
+    use serde_json::{Value, json};
+    use uxduck_contracts::dto::initialize::DaemonCapabilities;
+    use uxduck_contracts::dto::trace::Transport;
+    use uxduck_core::domain::link::{LinkCarries, LinkPolicy, Topology};
+    use uxduck_core::policy::admission::Trust;
+
+    use super::*;
+    use crate::runtime::{
+        Clock, CommandOrder, Forget, LinkPort, MemoryCredentials, NoAgent, NoPlugins, NoSystem,
+        Ports, Random,
+    };
+    use crate::{EngineConfig, Loaded};
+
+    struct Time;
+    impl Clock for Time {
+        fn now_us(&self) -> u64 {
+            1_000
+        }
+    }
+    struct Counter(u8);
+    impl Random for Counter {
+        fn fill(&mut self, bytes: &mut [u8]) {
+            for byte in bytes {
+                self.0 = self.0.wrapping_add(37);
+                *byte = self.0;
+            }
+        }
+    }
+    #[derive(Clone, Default)]
+    struct Opened(Arc<Mutex<Vec<String>>>);
+    impl LinkPort for Opened {
+        fn open(&mut self, link: &Link) {
+            self.0.lock().expect("opened").push(link.id.clone());
+        }
+        fn close(&mut self, _: &str) {}
+        fn command(&mut self, _: CommandOrder) {}
+    }
+
+    fn new_engine() -> (Engine, Opened) {
+        let opened = Opened::default();
+        let engine = Engine::new(
+            EngineConfig {
+                daemon_version: "test".into(),
+                capabilities: DaemonCapabilities::default(),
+                ui_url: String::new(),
+                checkpoint_every: 1_000,
+                models: Vec::new(),
+                agent_provider: "fake".into(),
+                about: crate::HostAbout::default(),
+            },
+            Box::new(Time),
+            Box::new(Counter(0)),
+            Ports {
+                persistence: Box::new(Forget),
+                agent: Box::new(NoAgent),
+                credentials: Box::new(MemoryCredentials::default()),
+                links: Box::new(opened.clone()),
+                system: Box::new(NoSystem::default()),
+                plugins: Box::new(NoPlugins),
+            },
+            Loaded::default(),
+        );
+        (engine, opened)
+    }
+
+    fn radio(id: &str) -> LibraryLink {
+        LibraryLink {
+            id: id.into(),
+            name: "Plane telemetry".into(),
+            kind: LinkKind::TcpClient {
+                host: "192.168.50.30".into(),
+                port: 5760,
+            },
+            policy: LinkPolicy::ReadWrite,
+            topology: Topology::Auto,
+            vehicle_filter: Vec::new(),
+            carries: LinkCarries::Mavlink,
+            device: "windows".into(),
+            updated_at_us: 1,
+        }
+    }
+
+    fn call(engine: &mut Engine, method: &str, params: Value) -> Value {
+        let (outbox, mut inbox) = unbounded();
+        let id = engine.connect(Transport::Socket, Trust::LocalUser, outbox);
+        for (n, (method, params)) in [
+            (
+                "initialize",
+                json!({
+                    "clientInfo": { "name": "ui", "version": "0.1.0", "kind": "operator-ui" },
+                    "capabilities": { "protocolVersion": 1 },
+                }),
+            ),
+            (method, params),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            engine.receive(
+                id,
+                &json!({ "jsonrpc": "2.0", "id": n + 1, "method": method, "params": params })
+                    .to_string(),
+            );
+        }
+        std::iter::from_fn(|| inbox.try_recv().ok())
+            .map(|text| serde_json::from_str::<Value>(&text).expect("JSON"))
+            .find(|frame| frame["id"] == 2)
+            .expect("a reply")
+    }
+
+    /// FB-318: whether a connection from the account starts turned on is
+    /// one choice. On, it is added and opened. Off, it is added turned off,
+    /// never opened, and turning it on opens it.
+    #[test]
+    fn a_connection_from_the_account_starts_as_the_one_choice_says() {
+        let (mut engine, opened) = new_engine();
+        engine
+            .use_link_as(sync_actor("library"), &radio("li-on"), true)
+            .expect("added");
+        assert_eq!(engine.state.links["li-on"].status, LinkStatus::Configured);
+        assert!(engine.state.links["li-on"].from_account);
+        assert_eq!(*opened.0.lock().unwrap(), ["li-on"]);
+
+        let (mut engine, opened) = new_engine();
+        engine
+            .use_link_as(sync_actor("library"), &radio("li-off"), false)
+            .expect("added");
+        assert_eq!(engine.state.links["li-off"].status, LinkStatus::Disabled);
+        assert!(opened.0.lock().unwrap().is_empty(), "never opened");
+        let enabled = call(&mut engine, "link/enable", json!({ "id": "li-off" }));
+        assert_eq!(enabled["result"]["status"], "configured", "{enabled}");
+        assert_eq!(*opened.0.lock().unwrap(), ["li-off"]);
+
+        let (mut engine, _) = new_engine();
+        engine
+            .state
+            .link_library
+            .insert("li-radio".into(), radio("li-radio"));
+        engine.use_account_connections(None);
+        assert_eq!(
+            engine.state.links["li-radio"].status == LinkStatus::Configured,
+            ADDED_LINKS_START_ENABLED,
+            "added as ADDED_LINKS_START_ENABLED says"
+        );
+    }
+
+    /// FB-318: an address that names the other computer itself waits, an
+    /// IPv4 one written as IPv6 included, for links and cameras alike.
+    #[test]
+    fn its_own_computer_however_it_is_written() {
+        for host in [
+            "127.0.0.1",
+            "127.1.2.3",
+            "localhost",
+            "LOCALHOST.",
+            "::1",
+            "[::1]",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.1.1",
+            "169.254.10.20",
+            "fe80::1",
+            "0.0.0.0",
+            "::",
+        ] {
+            assert!(names_its_own_computer(host, false), "{host}");
+        }
+        for host in [
+            "192.168.50.30",
+            "plane-pi.local",
+            "10.0.0.5",
+            "::ffff:10.0.0.5",
+        ] {
+            assert!(!names_its_own_computer(host, false), "{host}");
+        }
+        assert!(
+            !names_its_own_computer("0.0.0.0", true),
+            "any address, listening"
+        );
+        let camera = |url: &str| -> SharedCamera {
+            serde_json::from_value(json!({ "id": "c", "name": "Front", "urls": [url] }))
+                .expect("camera")
+        };
+        assert!(camera_on_its_own_computer(&camera(
+            "rtsp://127.0.0.1:8554/front"
+        )));
+        assert!(camera_on_its_own_computer(&camera(
+            "rtsp://[::ffff:127.0.0.1]:8554/front"
+        )));
+        assert!(camera_on_its_own_computer(&camera(
+            "rtsp://user@localhost/front"
+        )));
+        assert!(!camera_on_its_own_computer(&camera(
+            "rtsp://192.168.50.31:8554/front"
+        )));
     }
 }

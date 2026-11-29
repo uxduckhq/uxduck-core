@@ -1054,7 +1054,7 @@ impl Engine {
                 .links
                 .get(&link.id)
                 .is_none_or(|before| before.kind != link.kind),
-            Change::LinkRemoved { id } => self.state.links.contains_key(id),
+            Change::LinkRemoved { id, .. } => self.state.links.contains_key(id),
             _ => false,
         };
         // Built with `seq + 1`, so it always applies.
@@ -1569,7 +1569,7 @@ fn entity_changes(change: &Change) -> Vec<EntityChange> {
             link: Some(LinkDto::from(link)),
             ..upsert(EntityType::Link, &link.id)
         }],
-        Change::LinkRemoved { id } => {
+        Change::LinkRemoved { id, .. } => {
             vec![EntityChange {
                 op: ChangeOp::Remove,
                 ..upsert(EntityType::Link, id)

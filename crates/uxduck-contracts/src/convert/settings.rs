@@ -248,6 +248,7 @@ pub fn settings_dto(settings: &s::Settings, default_close: s::ClosePolicy) -> dt
         upload_video_while_flying: settings.upload_video_while_flying,
         sync_content: settings.sync_content.into(),
         wait_for_unmetered: settings.wait_for_unmetered,
+        use_account_connections: settings.use_account_connections,
         sync_chosen: settings.sync_chosen.map(Into::into),
         sync_simulated: settings.sync_simulated,
         start_at_login: settings.start_at_login,

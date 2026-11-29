@@ -17056,6 +17056,12 @@ export type Settings = {
      */
     usageAnalytics: boolean;
     /**
+     * "Add connections and cameras from your other computers" (FB-318): a
+     * connection or camera another computer of the account shares is added
+     * here when it first arrives. Off, it waits under From your account.
+     */
+    useAccountConnections?: boolean;
+    /**
      * Datasets chosen for single vehicles (S119); the rest use the default.
      */
     vehicleTerrainDatasets?: Array<VehicleTerrainDataset>;
@@ -17197,6 +17203,7 @@ export type SettingsUpdateParams = {
     uploadVideoWhileFlying?: boolean | null;
     uploadWhileArmed?: boolean | null;
     usageAnalytics?: boolean | null;
+    useAccountConnections?: boolean | null;
     /**
      * Chooses one vehicle's dataset, or gives it back to the default.
      */

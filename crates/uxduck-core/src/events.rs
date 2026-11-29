@@ -75,6 +75,11 @@ pub enum Change {
     },
     LinkRemoved {
         id: String,
+        /// A connection another computer shares in the account, removed
+        /// here alone: its removal stays on this computer (FB-318), as a
+        /// camera's does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        here_only: bool,
     },
     VehicleUpserted {
         vehicle: Vehicle,

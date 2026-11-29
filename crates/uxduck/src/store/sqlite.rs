@@ -706,7 +706,7 @@ fn project_vehicles(
                 ],
             )?;
         }
-        Change::LinkRemoved { id } => {
+        Change::LinkRemoved { id, .. } => {
             tx.execute("DELETE FROM links WHERE id = ?1", params![id])?;
         }
         Change::VehicleUpserted { vehicle } => {

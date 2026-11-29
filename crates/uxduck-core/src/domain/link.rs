@@ -322,6 +322,10 @@ pub enum LinkStatus {
     Stopped,
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent flags a link keeps, each with its own meaning"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Link {
@@ -388,6 +392,10 @@ pub struct Link {
     /// a real vehicle.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<SimFault>,
+    /// Added on this computer from the person's account (FB-318), so it is
+    /// another computer's, and removing it here leaves the account alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_account: bool,
     pub created_at_us: u64,
     pub version: u64,
 }

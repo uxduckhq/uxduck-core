@@ -95,6 +95,15 @@ pub struct SyncState {
     /// stays on this computer, said to the person, until it fits.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub too_large: Vec<TooLarge>,
+    /// The connections and cameras that waited in the library before they
+    /// were added by themselves (FB-318) have been added here, once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_added: bool,
+    /// The connections and cameras in the account removed on this computer
+    /// (FB-318). None of them is added here by itself again. Use here takes
+    /// one off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_here: Vec<String>,
     #[serde(default)]
     pub version: u64,
 }
@@ -169,6 +178,8 @@ impl Default for SyncState {
             last_synced_at_us: None,
             account_id: String::new(),
             too_large: Vec::new(),
+            waiting_added: false,
+            removed_here: Vec::new(),
             version: 0,
         }
     }
@@ -223,6 +234,11 @@ pub struct LibraryVehicle {
         skip_serializing_if = "crate::domain::dialect::DialectChoice::is_automatic"
     )]
     pub dialects: crate::domain::dialect::DialectChoice,
+    /// The connections added for it on its page (S261), by link id, so a
+    /// computer that uses those connections lists them on its page too
+    /// (FB-318).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_links: Vec<String>,
     /// The computer that published this copy.
     pub device: String,
     /// When that computer changed it.

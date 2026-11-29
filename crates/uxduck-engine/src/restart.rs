@@ -354,6 +354,9 @@ fn flights_and_supervision(
     if let Some(on) = params.wait_for_unmetered {
         settings.wait_for_unmetered = on;
     }
+    if let Some(on) = params.use_account_connections {
+        settings.use_account_connections = on;
+    }
     if let Some(grace) = params.supervision_grace_s {
         if !(5..=120).contains(&grace) {
             return Err(ApiError::new(
@@ -679,6 +682,10 @@ fn update_settings(
     }
     if before.video_recording != settings.video_recording {
         engine.review_recordings();
+    }
+    // Switched on: what waits in the library is added now (FB-318).
+    if !before.use_account_connections && settings.use_account_connections {
+        engine.use_account_connections(engine.actor(connection).operator_id);
     }
     if ends_watch_links {
         engine.end_watch_links();

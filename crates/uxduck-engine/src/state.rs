@@ -255,7 +255,7 @@ impl State {
             Change::LinkUpserted { link } => {
                 self.links.insert(link.id.clone(), link.clone());
             }
-            Change::LinkRemoved { id } => {
+            Change::LinkRemoved { id, .. } => {
                 self.links.remove(id);
             }
             Change::VehicleUpserted { vehicle } => {

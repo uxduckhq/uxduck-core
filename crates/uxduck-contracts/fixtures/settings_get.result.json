@@ -3,6 +3,7 @@
   "closePolicySet": true,
   "launchAction": "window",
   "usageAnalytics": true,
+  "useAccountConnections": true,
   "shareConversations": true,
   "shareFlightData": false,
   "agentCameras": "ask",

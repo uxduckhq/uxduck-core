@@ -410,14 +410,17 @@ pub(crate) fn create_link(
 }
 
 /// [`create_link`] under a given id: a connection from the account (C2)
-/// keeps its id on every computer that uses it.
+/// keeps its id on every computer that uses it, and is marked as the
+/// account's (FB-318). Not opened, it is added turned off, as
+/// `link/disable` leaves one.
 pub(crate) fn create_link_as(
     engine: &mut Engine,
     actor: uxduck_core::events::Actor,
     params: LinkAddParams,
-    id: String,
+    id: &str,
+    open: bool,
 ) -> Result<LinkDto, ApiError> {
-    create_link_inner(engine, actor, params, None, Some(id))
+    create_link_inner(engine, actor, params, None, Some((id, open)))
 }
 
 /// [`create_link`], for a forward that carries only `from_link`'s traffic
@@ -431,12 +434,16 @@ pub(crate) fn create_link_from(
     create_link_inner(engine, actor, params, from_link, None)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one checked path from what was asked to a link, opened or not"
+)]
 fn create_link_inner(
     engine: &mut Engine,
     actor: uxduck_core::events::Actor,
     params: LinkAddParams,
     from_link: Option<String>,
-    id: Option<String>,
+    from_account: Option<(&str, bool)>,
 ) -> Result<LinkDto, ApiError> {
     let kind: LinkKind = params.kind.into();
     if let Some(source) = &from_link {
@@ -503,13 +510,21 @@ fn create_link_inner(
     } else {
         uxduck_core::domain::link::LinkPolicy::Read
     };
+    let open = from_account.is_none_or(|(_, open)| open);
     let link = Link {
-        id: id.unwrap_or_else(|| format!("li{}", &engine.random.token()[..16])),
+        id: from_account.map_or_else(
+            || format!("li{}", &engine.random.token()[..16]),
+            |(id, _)| id.to_owned(),
+        ),
         name,
         kind,
         policy,
         topology: params.topology.map(Into::into).unwrap_or_default(),
-        status: LinkStatus::Configured,
+        status: if open {
+            LinkStatus::Configured
+        } else {
+            LinkStatus::Disabled
+        },
         status_detail: None,
         status_error: None,
         down_since_monotonic_us: None,
@@ -524,15 +539,18 @@ fn create_link_inner(
         signing: None,
         signing_seen: None,
         faults: Vec::new(),
+        from_account: from_account.is_some(),
         created_at_us: engine.clock.now_us(),
         version: 1,
     };
     engine.commit_as(actor, Change::LinkUpserted { link: link.clone() });
-    engine.stop_detecting_for_link(&link.kind);
-    engine.links.open(&link);
-    engine.begin_launch(&link.id);
-    if link.kind.is_forward() {
-        engine.suggest_start_at_login();
+    if open {
+        engine.stop_detecting_for_link(&link.kind);
+        engine.links.open(&link);
+        engine.begin_launch(&link.id);
+        if link.kind.is_forward() {
+            engine.suggest_start_at_login();
+        }
     }
     let link = engine.state.links.get(&link.id).unwrap_or(&link);
     Ok(LinkDto::from(link))
@@ -1616,7 +1634,18 @@ pub(crate) fn remove_link(
             engine.commit(connection, Change::VehicleRemoved { id: vehicle.id });
         }
     }
-    engine.commit(connection, Change::LinkRemoved { id: id.to_owned() });
+    // One added here from the account leaves it in use on the other
+    // computers and in the account (FB-318).
+    let removed = engine.state.links[id].clone();
+    let here_only = removed.from_account;
+    engine.link_removed_here(&removed);
+    engine.commit(
+        connection,
+        Change::LinkRemoved {
+            id: id.to_owned(),
+            here_only,
+        },
+    );
     engine.removed_links.insert(id.to_owned());
     engine.drop_launch(id);
     engine.drop_plan_run(id);

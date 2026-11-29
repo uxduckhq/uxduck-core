@@ -26,6 +26,7 @@
           "syncSimulated": false,
           "waitForUnmetered": true,
           "usageAnalytics": true,
+          "useAccountConnections": true,
           "shareConversations": true,
           "shareFlightData": false,
           "agentCameras": "ask",
