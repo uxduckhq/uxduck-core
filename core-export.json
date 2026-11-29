@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "f9b8ff3064b29d06175026d7b457ab8848bda52d",
+  "sourceCommit": "96b0254a27e0d66c952bdaa1578e8c04265a2e4d",
   "licenseReady": true,
   "files": [
     {
@@ -9796,7 +9796,7 @@
     },
     {
       "path": "docs/site/connect-a-vehicle.md",
-      "sha256": "567778153798dd7f9f717df652ca0624a19aa22ec1a43c91ed4dc079c4913b61",
+      "sha256": "d1a3739337bae0edcdd2cde2b577342c08142cc4ebf9b48dbc593195667f2765",
       "executable": false
     },
     {

@@ -6,7 +6,7 @@ group: Get started
 summary: Connect an ArduPilot flight controller over USB, a telemetry radio, UDP or TCP, or a SITL simulator, and choose the right vehicle.
 ---
 
-A link is how UXDuck reaches a vehicle: a USB cable, a telemetry radio or the network.
+A link is how UXDuck reaches a vehicle: a USB cable, a telemetry radio or the network. Pilots also call it the C2 link, the command and control link.
 
 ## Found by itself
 
