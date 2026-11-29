@@ -850,6 +850,15 @@ pub struct LayoutOpenParams {
     /// person edits or hides it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_id: Option<String>,
+    /// The view a `map-3d` opens in, as its View menu: `behind` is Chase,
+    /// `tail` Locked chase, `rear` Rear view, `below` Looking down,
+    /// `camera` Drone camera, `home` From home, and `cockpit`, `orbit` and
+    /// `above` are named as they are (FB-329).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewpoint: Option<MapViewpoint>,
+    /// How a `camera` tab shows the vehicle's cameras (FB-329).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_view: Option<CameraView>,
     /// The chat asking; the agent's turns fill it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
@@ -877,6 +886,10 @@ pub struct LayoutOpenResult {
     /// The plan shown on the map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewpoint: Option<MapViewpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_view: Option<CameraView>,
 }
 
 /// Which operator this connection acts as; journal entries name it.

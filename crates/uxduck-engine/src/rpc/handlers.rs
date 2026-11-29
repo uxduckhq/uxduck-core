@@ -1519,6 +1519,8 @@ fn layout_open(
         item: tab.item.clone(),
         section: tab.section.map(Into::into),
         plan_id: plan_id.clone(),
+        viewpoint: params.viewpoint,
+        camera_view: params.camera_view,
     };
     let from_thread = params
         .thread_id
@@ -1590,6 +1592,17 @@ fn given_tab(
     }
     if params.section.is_some() && kind != operator::TabKind::Tuning {
         return Err(invalid("a section is only for a tuning tab"));
+    }
+    // The window that sees the call chooses the view as its menu does (FB-329).
+    if params.viewpoint.is_some() && kind != operator::TabKind::Map3d {
+        return Err(invalid(
+            "a viewpoint is only for a map-3d tab. A camera tab takes cameraView: single, focus or grid",
+        ));
+    }
+    if params.camera_view.is_some() && kind != operator::TabKind::Camera {
+        return Err(invalid(
+            "a camera view is only for a camera tab. A map-3d tab takes viewpoint: cockpit, rear, tail, orbit, behind, below, camera, home or above",
+        ));
     }
     let vehicle = params
         .vehicle_id

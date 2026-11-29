@@ -152,6 +152,7 @@ impl FakeProvider {
             Self::instruments,
             Self::survey,
             Self::chart,
+            Self::view,
             Self::suggestion,
             Self::filing,
         ] {
@@ -827,6 +828,47 @@ impl FakeProvider {
                 }]
             }))
     }
+
+    /// Asked for the chase view (FB-329): the 3D map in Chase, or the
+    /// Camera tab when that is asked for, which has no Chase and is
+    /// refused. Asked for the cameras in a grid: the Camera tab in Grid.
+    /// Says what opened only when it did.
+    fn view(input: &[Input]) -> Result<Option<Vec<ProviderEvent>>, String> {
+        for item in input.iter().rev() {
+            let Input::ToolOutput { call_id, output } = item else {
+                continue;
+            };
+            if call_id == VIEW_OPEN {
+                let answer: Value = serde_json::from_str(output).map_err(|e| e.to_string())?;
+                let text = answer["message"].as_str().map_or_else(
+                    || "It is open in the view you asked for.".to_owned(),
+                    |why| format!("I could not open it: {why}"),
+                );
+                return Ok(Some(vec![ProviderEvent::TextDelta(text)]));
+            }
+        }
+        let asked = input.iter().rev().find_map(|item| match item {
+            Input::UserText(text) => Some(text.to_lowercase()),
+            Input::ToolOutput { .. } => None,
+        });
+        let Some(asked) = asked else {
+            return Ok(None);
+        };
+        let params = if asked.contains("chase") && asked.contains("camera tab") {
+            json!({ "kind": "camera", "viewpoint": "behind" })
+        } else if asked.contains("chase") {
+            json!({ "kind": "map-3d", "viewpoint": "behind" })
+        } else if asked.contains("cameras") && asked.contains("grid") {
+            json!({ "kind": "camera", "cameraView": "grid" })
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(vec![ProviderEvent::ToolCall {
+            call_id: VIEW_OPEN.into(),
+            name: "layout_open".into(),
+            arguments: params.to_string(),
+        }]))
+    }
 }
 
 impl FakeProvider {
@@ -1069,6 +1111,8 @@ const INSTRUMENTS: &str = "call_instruments";
 
 /// The tool call id of a request to chart vibration.
 const CHART_OPEN: &str = "call_chart_open";
+/// The tool call id of a tab asked for in a view (FB-329).
+const VIEW_OPEN: &str = "call_view_open";
 /// A named area's outline, and the survey planned from it (FB-177).
 const SURVEY_AREA: &str = "call_survey_area";
 const SURVEY_PLAN: &str = "call_survey_plan";

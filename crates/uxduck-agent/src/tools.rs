@@ -1362,6 +1362,67 @@ mod tests {
         }
     }
 
+    /// FB-329: the agent could open the 3D map and the Camera tab but not
+    /// choose Chase. `layout_open` lists every view of each, by the names
+    /// their menus show, and MCP's tool is the same one.
+    #[test]
+    fn layout_open_lists_every_view_of_the_3d_map_and_the_camera_tab() {
+        let open = tools()
+            .into_iter()
+            .find(|t| t.name == "layout_open")
+            .unwrap();
+        let resolved = |property: &str| {
+            let schema = &open.parameters["properties"][property];
+            let reference = schema
+                .pointer("/anyOf/0/$ref")
+                .or_else(|| schema.get("$ref"))
+                .and_then(Value::as_str)
+                .map(|r| r.rsplit('/').next().unwrap().to_owned());
+            let values = match reference {
+                Some(name) => open.parameters["$defs"][&name].clone(),
+                None => schema.clone(),
+            };
+            let found: Vec<String> = values.to_string().split('"').map(str::to_owned).collect();
+            (
+                schema["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                found,
+            )
+        };
+        let (viewpoint, values) = resolved("viewpoint");
+        for value in [
+            "cockpit", "rear", "tail", "orbit", "behind", "below", "camera", "home", "above",
+        ] {
+            assert!(
+                values.iter().any(|v| v == value),
+                "{value}: {}",
+                open.parameters
+            );
+        }
+        let viewpoint = viewpoint.split_whitespace().collect::<Vec<_>>().join(" ");
+        for words in [
+            "`behind` is Chase",
+            "`tail` Locked chase",
+            "`rear` Rear view",
+            "`below` Looking down",
+            "`camera` Drone camera",
+            "`home` From home",
+        ] {
+            assert!(viewpoint.contains(words), "{words}: {viewpoint}");
+        }
+        let (_, values) = resolved("cameraView");
+        for value in ["single", "focus", "grid"] {
+            assert!(
+                values.iter().any(|v| v == value),
+                "{value}: {}",
+                open.parameters
+            );
+        }
+        assert!(AGENT_METHODS.contains(&"layout/open"));
+    }
+
     /// FB-217: a parameter's value is the vehicle's and its default the
     /// firmware's as the vehicle reported it. The definition set only
     /// describes, so the agent never credits it with a value or a default.

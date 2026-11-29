@@ -10581,6 +10581,10 @@ export type LayoutChange = 'added' | 'removed';
  */
 export type LayoutOpenParams = {
     /**
+     * How a `camera` tab shows the vehicle's cameras (FB-329).
+     */
+    cameraView?: CameraView | null;
+    /**
      * What a `chart` (any number) or a `readout` (one) shows: `telemetry_get`
      * keys, such as `vibration.x_mps2`. Without them it opens empty.
      */
@@ -10603,6 +10607,13 @@ export type LayoutOpenParams = {
      * Leave it out: the tab then follows the selected vehicle, the chat's.
      */
     vehicleId?: string | null;
+    /**
+     * The view a `map-3d` opens in, as its View menu: `behind` is Chase,
+     * `tail` Locked chase, `rear` Rear view, `below` Looking down,
+     * `camera` Drone camera, `home` From home, and `cockpit`, `orbit` and
+     * `above` are named as they are (FB-329).
+     */
+    viewpoint?: MapViewpoint | null;
 };
 
 /**
@@ -10610,6 +10621,7 @@ export type LayoutOpenParams = {
  * window opens it in its own.
  */
 export type LayoutOpenResult = {
+    cameraView?: CameraView | null;
     chart?: ChartSpec | null;
     item?: string | null;
     kind: TabKind;
@@ -10623,6 +10635,7 @@ export type LayoutOpenResult = {
      * What the new tab was given, as it will show it.
      */
     vehicleId?: string | null;
+    viewpoint?: MapViewpoint | null;
 };
 
 /**
