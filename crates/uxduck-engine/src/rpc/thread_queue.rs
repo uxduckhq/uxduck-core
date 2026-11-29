@@ -53,7 +53,7 @@ pub(crate) fn start_next(engine: &mut Engine, thread: &str, resume: Option<Conne
             a.granted
                 .contains(&uxduck_core::domain::client::Capability::Control)
         })
-    }) && super::threads::own_thread(engine, connection, thread).is_ok();
+    }) && super::threads::continuable(engine, connection, thread).is_ok();
     if !allowed {
         return;
     }
@@ -87,6 +87,7 @@ pub(super) fn handle(
     params: ThreadQueueParams,
 ) -> Result<Value, ApiError> {
     if params.action == QueueAction::Resume {
+        super::threads::continuable(engine, connection, &params.thread_id)?;
         if engine.turn_in_progress(&params.thread_id) {
             return Err(ApiError::new(
                 ErrorKind::Busy,
@@ -156,6 +157,7 @@ pub(super) fn handle(
             )?;
         }
         QueueAction::Steer { .. } => {
+            super::threads::continuable(engine, connection, &params.thread_id)?;
             if item.spoken.is_some() {
                 return Err(ApiError::new(
                     ErrorKind::InvalidValue,

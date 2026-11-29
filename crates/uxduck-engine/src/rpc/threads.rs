@@ -428,6 +428,24 @@ pub(super) fn own_thread(
     })
 }
 
+/// A thread of this connection's that can be continued. An archived chat is
+/// read-only until it is unarchived (FB-309), so sending, retrying and the
+/// queue's Resume, Steer and advancement all go through here.
+pub(super) fn continuable(
+    engine: &Engine,
+    connection: ConnectionId,
+    id: &str,
+) -> Result<Thread, ApiError> {
+    let found = own_thread(engine, connection, id)?;
+    if found.archived {
+        return Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            "This chat is archived, so it can't be continued. Unarchive it to send a message.",
+        ));
+    }
+    Ok(found)
+}
+
 /// A live thread; a tombstone is as good as gone.
 fn thread(engine: &Engine, id: &str) -> Result<Thread, ApiError> {
     engine
@@ -574,7 +592,7 @@ fn retry(
     connection: ConnectionId,
     params: &ThreadRetryParams,
 ) -> Result<Value, ApiError> {
-    let found = own_thread(engine, connection, &params.thread_id)?;
+    let found = continuable(engine, connection, &params.thread_id)?;
     if engine.turns.contains_key(&found.id) {
         return Err(ApiError::new(
             ErrorKind::Busy,
@@ -692,7 +710,7 @@ pub fn send(
     params: &ThreadSendParams,
     replaced: Option<&Item>,
 ) -> Result<Value, ApiError> {
-    let found = own_thread(engine, connection, &params.thread_id)?;
+    let found = continuable(engine, connection, &params.thread_id)?;
     if params.spoken.is_some()
         && params.behavior == FollowUpBehavior::Steer
         && engine.turns.contains_key(&found.id)
@@ -1021,10 +1039,22 @@ pub fn bulk(
                 let siblings = thread_siblings(engine, folder_id.as_deref(), &found.id);
                 found.sort_key = super::folders::place(&siblings, None)?;
             }
-            BulkAction::Archive => found.archived = true,
-            BulkAction::Unarchive => found.archived = false,
-            BulkAction::Pin => found.pinned = true,
-            BulkAction::Unpin => found.pinned = false,
+            BulkAction::Archive | BulkAction::Unarchive => {
+                let archived = matches!(params.action, BulkAction::Archive);
+                if found.archived == archived {
+                    result.skipped.push(id);
+                    continue;
+                }
+                found.archived = archived;
+            }
+            BulkAction::Pin | BulkAction::Unpin => {
+                let pinned = matches!(params.action, BulkAction::Pin);
+                if found.pinned == pinned {
+                    result.skipped.push(id);
+                    continue;
+                }
+                found.pinned = pinned;
+            }
             BulkAction::Delete => {
                 cancel(engine, &found.id)?;
                 found.deleted_at_us = Some(engine.clock.now_us());

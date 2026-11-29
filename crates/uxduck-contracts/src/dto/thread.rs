@@ -140,7 +140,8 @@ pub struct ThreadBulkParams {
 pub struct ThreadBulkResult {
     /// The threads changed.
     pub changed: Vec<String>,
-    /// Ids that were unknown or already deleted.
+    /// Ids that were unknown or already deleted, or that the action would not
+    /// change, such as archiving a chat already archived.
     pub skipped: Vec<String>,
 }
 

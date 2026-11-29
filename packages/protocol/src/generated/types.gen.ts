@@ -19793,7 +19793,8 @@ export type ThreadBulkResult = {
      */
     changed: Array<string>;
     /**
-     * Ids that were unknown or already deleted.
+     * Ids that were unknown or already deleted, or that the action would not
+     * change, such as archiving a chat already archived.
      */
     skipped: Array<string>;
 };
