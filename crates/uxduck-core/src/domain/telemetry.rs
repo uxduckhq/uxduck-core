@@ -211,6 +211,14 @@ pub const RC_RECEIVING: &str = "Receiving";
 pub const RC_LOST: &str = "Signal lost";
 pub const RC_NOT_SEEN: &str = "Not seen";
 
+/// `airspeed.sensor` (FB-322): the airspeed sensor as
+/// `MAV_SYS_STATUS_SENSOR_DIFFERENTIAL_PRESSURE` in `SYS_STATUS` says it is.
+/// Anything but healthy marks the airspeed, which still shows its number.
+pub const AIRSPEED_HEALTHY: &str = "Healthy";
+pub const AIRSPEED_UNHEALTHY: &str = "Unhealthy";
+pub const AIRSPEED_NOT_IN_USE: &str = "Not in use";
+pub const AIRSPEED_NOT_FITTED: &str = "Not fitted";
+
 /// A named value for panels.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -3163,11 +3163,19 @@ impl FakeVehicle {
             voltage_battery: (12_600.0 - 12.0 * (100.0 - remaining)) as u16,
             current_battery: 1450,
             battery_remaining: remaining as i8,
-            onboard_control_sensors_present: rc_receiver(),
-            onboard_control_sensors_enabled: prearm(reports) | rc_receiver(),
-            onboard_control_sensors_health: prearm(reports && self.ready()) | rc_receiver(),
+            onboard_control_sensors_present: rc_receiver() | self.pitot(),
+            onboard_control_sensors_enabled: prearm(reports) | rc_receiver() | self.pitot(),
+            onboard_control_sensors_health: prearm(reports && self.ready())
+                | rc_receiver()
+                | self.pitot(),
             ..SysStatus::default()
         }
+    }
+
+    /// Its airspeed sensor in `SYS_STATUS` (FB-322): present, used and
+    /// healthy on a plane that has one, as `ArduPlane` says of its own.
+    fn pitot(&self) -> MavSysStatusSensor {
+        MavSysStatusSensor::from_bits_truncate(if self.airspeed.listed { 0x10 } else { 0 })
     }
 
     fn ready(&self) -> bool {

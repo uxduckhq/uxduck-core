@@ -138,6 +138,11 @@ pub enum Message {
         /// it is healthy. `ArduPilot` clears it once a battery is unhealthy
         /// or in its low or critical failsafe (UXD-253).
         battery: Option<bool>,
+        /// What it says of its airspeed sensor
+        /// (`MAV_SYS_STATUS_SENSOR_DIFFERENTIAL_PRESSURE`), FB-322: none
+        /// when it says no sensor is present at all, as a frame made from
+        /// a log does.
+        airspeed: Option<AirspeedSensor>,
     },
     VfrHud {
         /// Metres per second.
@@ -1023,6 +1028,11 @@ pub fn decode(bytes: &[u8]) -> Option<Decoded> {
                 m.onboard_control_sensors_enabled.bits(),
                 m.onboard_control_sensors_health.bits(),
             ),
+            airspeed: AirspeedSensor::of(
+                m.onboard_control_sensors_present.bits(),
+                m.onboard_control_sensors_enabled.bits(),
+                m.onboard_control_sensors_health.bits(),
+            ),
         },
         Ok(Ardupilotmega::Timesync(m)) => Message::Timesync {
             tc1: m.tc1,
@@ -1548,6 +1558,47 @@ fn battery(present: u32, enabled: u32, health: u32) -> Option<bool> {
     (present & enabled & BATTERY != 0).then_some(health & BATTERY != 0)
 }
 
+/// `MAV_SYS_STATUS_SENSOR_DIFFERENTIAL_PRESSURE`: `ArduPilot` sets it present
+/// when an airspeed sensor is configured, enabled while it uses it, and
+/// healthy while every sensor reads, clearing health too when `ARSPD_USE`
+/// is set and the autopilot has stopped using its readings. PX4 says a
+/// required sensor that is missing as enabled, not present and not healthy.
+const DIFFERENTIAL_PRESSURE: u32 = 0x10;
+
+/// The airspeed sensor as `SYS_STATUS` says it is (FB-322). The airspeed in
+/// `VFR_HUD` comes either way, and is only a healthy sensor's while it is
+/// `Healthy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AirspeedSensor {
+    /// Present, enabled and healthy.
+    Healthy,
+    /// Enabled and not healthy: failing its health check, or the autopilot
+    /// has stopped using its readings, or required and missing (PX4).
+    Unhealthy,
+    /// Present and not enabled: the autopilot does not use it.
+    NotInUse,
+    /// Not present nor enabled, while other sensors are.
+    NotFitted,
+}
+
+impl AirspeedSensor {
+    /// None when no sensor at all is present: the frame says nothing of them.
+    #[must_use]
+    pub const fn of(present: u32, enabled: u32, health: u32) -> Option<Self> {
+        Some(if present == 0 {
+            return None;
+        } else if enabled & DIFFERENTIAL_PRESSURE != 0 && health & DIFFERENTIAL_PRESSURE == 0 {
+            Self::Unhealthy
+        } else if present & DIFFERENTIAL_PRESSURE == 0 {
+            Self::NotFitted
+        } else if enabled & DIFFERENTIAL_PRESSURE == 0 {
+            Self::NotInUse
+        } else {
+            Self::Healthy
+        })
+    }
+}
+
 /// `RC_CHANNELS` (S187).
 const fn rc_channels(m: &mavio::dialects::ardupilotmega::messages::RcChannels) -> Message {
     Message::RcChannels {
@@ -1830,6 +1881,45 @@ mod tests {
                 matches!(
                     decode(&frame).map(|d| d.message),
                     Some(Message::SysStatus { battery, .. }) if battery == expected
+                ),
+                "{expected:?}"
+            );
+        }
+    }
+
+    /// `SYS_STATUS`'s airspeed bit (FB-322): none, not in use, unhealthy or
+    /// healthy, from present, enabled and healthy.
+    #[test]
+    fn sys_status_says_how_the_airspeed_sensor_is() {
+        use mavio::dialects::ardupilotmega::enums::MavSysStatusSensor;
+        use mavio::dialects::ardupilotmega::messages::SysStatus;
+        let pitot = MavSysStatusSensor::from_bits_truncate(0x10);
+        let gyro = MavSysStatusSensor::from_bits_truncate(0x1);
+        let none = MavSysStatusSensor::empty();
+        for (present, enabled, health, expected) in [
+            (none, none, none, None),
+            (gyro, none, none, Some(AirspeedSensor::NotFitted)),
+            (gyro, pitot, pitot, Some(AirspeedSensor::NotFitted)),
+            // PX4's required sensor that is missing.
+            (gyro, pitot, none, Some(AirspeedSensor::Unhealthy)),
+            (pitot | gyro, gyro, pitot, Some(AirspeedSensor::NotInUse)),
+            (pitot, pitot, none, Some(AirspeedSensor::Unhealthy)),
+            (pitot, pitot, pitot, Some(AirspeedSensor::Healthy)),
+        ] {
+            let frame = frame_of(
+                1,
+                0,
+                &SysStatus {
+                    onboard_control_sensors_present: present,
+                    onboard_control_sensors_enabled: enabled,
+                    onboard_control_sensors_health: health,
+                    ..SysStatus::default()
+                },
+            );
+            assert!(
+                matches!(
+                    decode(&frame).map(|d| d.message),
+                    Some(Message::SysStatus { airspeed, .. }) if airspeed == expected
                 ),
                 "{expected:?}"
             );

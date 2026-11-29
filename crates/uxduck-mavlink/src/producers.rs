@@ -7,11 +7,11 @@
 use std::f64::consts::PI;
 
 use uxduck_core::domain::telemetry::{
-    Altitude, AltitudeFrame, PositionEstimate, RC_LOST, RC_NOT_SEEN, RC_RECEIVING, TelemetryItem,
-    Unit,
+    AIRSPEED_HEALTHY, AIRSPEED_NOT_FITTED, AIRSPEED_NOT_IN_USE, AIRSPEED_UNHEALTHY, Altitude,
+    AltitudeFrame, PositionEstimate, RC_LOST, RC_NOT_SEEN, RC_RECEIVING, TelemetryItem, Unit,
 };
 
-use crate::decode::Message;
+use crate::decode::{AirspeedSensor, Message};
 
 /// What producers wrote while handling one frame.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -968,6 +968,7 @@ impl Producer for Health {
         "health"
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm per message")]
     fn consume(&self, component_id: u8, message: &Message, now_us: u64, out: &mut Produced) {
         let from = (self.id(), component_id, now_us);
         match message {
@@ -1068,6 +1069,10 @@ impl Producer for Health {
                     from,
                 );
             }
+            &Message::SysStatus {
+                airspeed: Some(sensor),
+                ..
+            } => airspeed_sensor(sensor, from, out),
             Message::OnboardComputerStatus(status) => computer(component_id, status, from, out),
             // `ArduSub` says "Leak Detected!" (S72).
             Message::StatusText { text, .. } if text.to_lowercase().contains("leak detected") => {
@@ -1076,6 +1081,18 @@ impl Producer for Health {
             _ => {}
         }
     }
+}
+
+/// The airspeed sensor from each `SYS_STATUS` as it is (FB-322), with no
+/// hold, so the mark on the airspeed follows the autopilot's word.
+fn airspeed_sensor(sensor: AirspeedSensor, from: (&str, u8, u64), out: &mut Produced) {
+    let state = match sensor {
+        AirspeedSensor::Healthy => AIRSPEED_HEALTHY,
+        AirspeedSensor::Unhealthy => AIRSPEED_UNHEALTHY,
+        AirspeedSensor::NotInUse => AIRSPEED_NOT_IN_USE,
+        AirspeedSensor::NotFitted => AIRSPEED_NOT_FITTED,
+    };
+    out.text("airspeed.sensor", "Airspeed sensor", state, from);
 }
 
 fn wind(direction: f32, speed: f32, speed_z: f32, from: (&str, u8, u64), out: &mut Produced) {
@@ -2148,6 +2165,7 @@ mod tests {
                 prearm: None,
                 rc_receiver: None,
                 battery: None,
+                airspeed: None,
             })
         };
         let volts = |items: Vec<(String, f64)>| {
@@ -2437,6 +2455,7 @@ mod tests {
                     prearm: None,
                     rc_receiver,
                     battery: None,
+                    airspeed: None,
                 },
                 42,
                 &mut out,
@@ -2840,6 +2859,7 @@ mod tests {
                     prearm: None,
                     rc_receiver: None,
                     battery,
+                    airspeed: None,
                 },
                 0,
                 &mut out,
@@ -2852,6 +2872,59 @@ mod tests {
         assert_eq!(healthy(Some(true)), Some(Some(1.0)));
         assert_eq!(healthy(Some(false)), Some(Some(0.0)));
         assert_eq!(healthy(None), Some(None));
+    }
+
+    /// FB-322: the airspeed sensor from each `SYS_STATUS` as it is, so a
+    /// bit that flips flips the word with it, and nothing from a frame that
+    /// says no sensor is present.
+    #[test]
+    fn the_airspeed_sensor_is_said_as_each_sys_status_says_it() {
+        let said = |airspeed| {
+            let mut out = Produced::default();
+            Health.consume(
+                1,
+                &Message::SysStatus {
+                    voltage_battery: 12_000,
+                    current_battery: -1,
+                    battery_remaining: -1,
+                    prearm: None,
+                    rc_receiver: None,
+                    battery: None,
+                    airspeed,
+                },
+                7,
+                &mut out,
+            );
+            assert!(out.items.iter().all(|i| i.key == "airspeed.sensor"));
+            out.items.pop().map(|i| {
+                assert_eq!(
+                    (i.label.as_str(), i.source.as_str(), i.time_us, i.value),
+                    ("Airspeed sensor", "health", 7, None)
+                );
+                i.text.unwrap()
+            })
+        };
+        assert_eq!(
+            said(Some(AirspeedSensor::Healthy)).as_deref(),
+            Some("Healthy")
+        );
+        assert_eq!(
+            said(Some(AirspeedSensor::Unhealthy)).as_deref(),
+            Some("Unhealthy")
+        );
+        assert_eq!(
+            said(Some(AirspeedSensor::Healthy)).as_deref(),
+            Some("Healthy")
+        );
+        assert_eq!(
+            said(Some(AirspeedSensor::NotInUse)).as_deref(),
+            Some("Not in use")
+        );
+        assert_eq!(
+            said(Some(AirspeedSensor::NotFitted)).as_deref(),
+            Some("Not fitted")
+        );
+        assert_eq!(said(None), None);
     }
 
     #[test]

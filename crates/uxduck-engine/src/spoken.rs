@@ -12,7 +12,10 @@ use uxduck_core::domain::{
     operator::{
         AltitudeUnit, DistanceUnit, QuantityUnits, SpeedUnit, TemperatureUnit, VerticalSpeedUnit,
     },
-    telemetry::{AltitudeFrame, PositionEstimate, TelemetryItem, Unit, VehicleTelemetry},
+    telemetry::{
+        AIRSPEED_NOT_FITTED, AIRSPEED_NOT_IN_USE, AIRSPEED_UNHEALTHY, AltitudeFrame,
+        PositionEstimate, TelemetryItem, Unit, VehicleTelemetry,
+    },
     thread::Spoken,
     vehicle::{Presence, Vehicle},
 };
@@ -77,6 +80,18 @@ fn readings(
         return out;
     }
     items.sort_by(|a, b| a.key.cmp(&b.key).then(a.component_id.cmp(&b.component_id)));
+    // The airspeed keeps its number while its sensor is not healthy, said
+    // beside it as the interface marks it (FB-322).
+    let airspeed_mark = items
+        .iter()
+        .find(|i| i.key == "airspeed.sensor")
+        .and_then(|i| i.text.as_deref())
+        .and_then(|state| match state {
+            AIRSPEED_UNHEALTHY => Some("Airspeed sensor unhealthy"),
+            AIRSPEED_NOT_IN_USE => Some("Airspeed sensor not in use by the autopilot"),
+            AIRSPEED_NOT_FITTED => Some("No airspeed sensor fitted"),
+            _ => None,
+        });
     for item in items {
         let _ = write!(
             out,
@@ -86,6 +101,9 @@ fn readings(
             shown(item, units),
             age(now_us, item.time_us)
         );
+        if let Some(mark) = airspeed_mark.filter(|_| item.key == "speed.air_mps") {
+            let _ = write!(out, " ({mark})");
+        }
     }
     for position in positions {
         let _ = write!(out, "\n- {}", place(position, units, now_us));
@@ -359,6 +377,67 @@ mod tests {
         assert!(
             metric.contains("Home (home.distance_m): 2.00 km"),
             "{metric}"
+        );
+    }
+
+    /// FB-322: a real 0 is 0, and an airspeed whose sensor is not healthy
+    /// keeps its number with why it is marked.
+    #[test]
+    fn an_airspeed_keeps_its_number_and_says_when_its_sensor_is_not_healthy() {
+        let said = |state: Option<&str>| {
+            let mut items = vec![item(
+                "speed.air_mps",
+                "Airspeed",
+                Unit::MeterPerSecond,
+                0.0,
+                1_000_000,
+            )];
+            if let Some(state) = state {
+                items.push(TelemetryItem {
+                    value: None,
+                    text: Some(state.into()),
+                    ..item(
+                        "airspeed.sensor",
+                        "Airspeed sensor",
+                        Unit::None,
+                        0.0,
+                        1_000_000,
+                    )
+                });
+            }
+            let telemetry = VehicleTelemetry {
+                vehicle_id: "v1".into(),
+                positions: vec![],
+                items,
+            };
+            let text = readings(
+                &vehicle(),
+                Some(&telemetry),
+                None,
+                QuantityUnits::default(),
+                1_000_000,
+            );
+            text.lines()
+                .find(|line| line.contains("speed.air_mps"))
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(said(None), "- Airspeed (speed.air_mps): 0.0 m/s, 0.0 s old");
+        assert_eq!(
+            said(Some("Healthy")),
+            "- Airspeed (speed.air_mps): 0.0 m/s, 0.0 s old"
+        );
+        assert_eq!(
+            said(Some("Unhealthy")),
+            "- Airspeed (speed.air_mps): 0.0 m/s, 0.0 s old (Airspeed sensor unhealthy)"
+        );
+        assert_eq!(
+            said(Some("Not in use")),
+            "- Airspeed (speed.air_mps): 0.0 m/s, 0.0 s old (Airspeed sensor not in use by the autopilot)"
+        );
+        assert_eq!(
+            said(Some("Not fitted")),
+            "- Airspeed (speed.air_mps): 0.0 m/s, 0.0 s old (No airspeed sensor fitted)"
         );
     }
 
