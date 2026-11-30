@@ -56,7 +56,7 @@ aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sy
 # WebRTC for WHEP cameras (ADR-0064 W2), pinned: sans-IO, on the daemon's own
 # tasks and sockets, with aws-lc-rs as the workspace's TLS has. Its default
 # features add the examples' web server.
-str0m = { version = "=0.25.0", default-features = false, features = ["aws-lc-rs"] }
+str0m = { version = "=0.26.0", default-features = false, features = ["aws-lc-rs"] }
 rust-embed = { version = "8", features = ["include-exclude", "mime-guess"] }
 semver = "1"
 # Canonical paths without Windows' `\\?\` prefix: Electron started from one failed to load its page.
