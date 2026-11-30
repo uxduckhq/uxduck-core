@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "15e91b5ddf540ba62ca5285a15e5bf1ada5fb3b2",
+  "sourceCommit": "922eb67d507b7ab367494eab3704f3a43f791752",
   "licenseReady": true,
   "files": [
     {
@@ -7781,7 +7781,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/vehicles.rs",
-      "sha256": "376af41f9c945fa1236e61b1e5432be777640423210e13d149c1e5c413d1ca64",
+      "sha256": "4fde05cd99ff8c0ea7b41166bbb96ff2ebd7a41b82a15b73f1e29721329c1139",
       "executable": false
     },
     {

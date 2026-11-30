@@ -924,8 +924,9 @@ impl Engine {
                 let _ = crate::sim::restart(self, NO_CONNECTION, &link.id);
                 continue;
             }
-            // A link the user turned off stays off until they turn it on.
-            if link.status == LinkStatus::Disabled {
+            // A link turned off, by the user or by loop detection, stays off
+            // until they turn it on.
+            if link.status.is_off() {
                 continue;
             }
             self.links.open(link);
