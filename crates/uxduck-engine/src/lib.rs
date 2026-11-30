@@ -621,6 +621,9 @@ pub struct Engine {
     /// earlier id it gave them before their UID: it does not know their
     /// lasting id yet, so orders addressed to it do not reach them.
     pub(crate) heard_provisionally: BTreeSet<String>,
+    /// The boot each simulated vehicle's battery was last written for
+    /// (FB-317), by vehicle.
+    sim_battery_boots: BTreeMap<String, Option<u64>>,
     /// Real vehicles first heard in this run and not identified yet: told
     /// as added once their UID shows they are new (FB-335).
     pub(crate) unidentified_new: BTreeSet<String>,
@@ -795,6 +798,7 @@ impl Engine {
             network: uxduck_contracts::dto::network::NetworkStatus::default(),
             removed_links: BTreeSet::new(),
             heard_provisionally: BTreeSet::new(),
+            sim_battery_boots: BTreeMap::new(),
             unidentified_new: BTreeSet::new(),
         };
         engine.started_us = engine.clock.now_us();

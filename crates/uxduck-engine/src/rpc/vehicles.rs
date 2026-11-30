@@ -609,6 +609,7 @@ fn create_link_inner(
         signing: None,
         signing_seen: None,
         faults: Vec::new(),
+        battery_before: uxduck_core::domain::link::ParameterValues::default(),
         from_account: from_account.is_some(),
         created_at_us: engine.clock.now_us(),
         version: 1,

@@ -4120,6 +4120,9 @@ export type ClientRequest = {
     method: 'sim/pause';
     params: SimPauseParams;
 } | {
+    method: 'sim/update';
+    params: SimUpdateParams;
+} | {
     method: 'sim/crash';
     params: SimCrashParams;
 } | {
@@ -11054,6 +11057,11 @@ export type LinkKind = {
      */
     autopilot?: SimAutopilot;
     /**
+     * The battery it flies on (FB-317); absent for the one its
+     * parameters give it.
+     */
+    battery?: SimBattery;
+    /**
      * A SITL build of the user's own, instead of the one UXDuck has
      * for the vehicle. Installed daemons only.
      */
@@ -17681,6 +17689,22 @@ export type SignupSource = 'youtube' | 'search' | 'reddit' | 'friend' | 'other' 
  */
 export type SimAutopilot = 'ardupilot' | 'px4';
 
+/**
+ * The battery a simulated vehicle flies on (FB-317), set when it starts
+ * and changed with `sim/update`. UXDuck writes it to the vehicle's
+ * parameters each time the simulation boots: ArduPilot's `SIM_BATT_CAP_AH`
+ * (the simulator's battery) and `BATT_CAPACITY` (what the autopilot
+ * counts down), PX4's `SIM_BAT_MIN_PCT`. Real vehicles have none.
+ */
+export type SimBattery = {
+    type: 'parameters';
+} | {
+    type: 'unlimited';
+} | {
+    capacityMah: number;
+    type: 'capacity';
+};
+
 export type SimBinariesResult = {
     binaries: Array<SimBinary>;
 };
@@ -18101,6 +18125,12 @@ export type SimStartParams = {
      */
     autopilot?: SimAutopilot;
     /**
+     * The battery it flies on (FB-317): unlimited, for a flight longer
+     * than its battery, or a capacity of your choice. Absent for the one
+     * its parameters give it.
+     */
+    battery?: SimBattery;
+    /**
      * The path of a SITL build of the user's own.
      */
     binary?: string | null;
@@ -18151,7 +18181,8 @@ export type SimStartParams = {
      */
     payloadProfile?: PayloadProfile | null;
     /**
-     * Times real time, 1 to 10.
+     * Times real time, 1 to 10. ArduPilot's simulator can't keep up any
+     * faster (`MAX_SPEEDUP`).
      */
     speedup?: number | null;
     /**
@@ -18170,6 +18201,27 @@ export type SimStartParams = {
      * ready to fly. Off unless asked for: Quick start asks.
      */
     withMission?: boolean;
+};
+
+/**
+ * Changes how a simulation runs while it runs (FB-317): its speed, its
+ * battery or both. Kept with the simulation, so Start again keeps them.
+ * Applied at once when the vehicle is up, and otherwise when it is next.
+ */
+export type SimUpdateParams = {
+    /**
+     * Absent to leave it.
+     */
+    battery?: SimBattery | null;
+    /**
+     * The simulated vehicle's link, never a real vehicle's connection.
+     */
+    id: string;
+    /**
+     * Times real time, 1 to 10, written to ArduPilot's `SIM_SPEEDUP`.
+     * PX4 keeps the speed it started at. Absent to leave it.
+     */
+    speedup?: number | null;
 };
 
 /**

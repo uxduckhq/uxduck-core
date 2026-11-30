@@ -63,6 +63,10 @@ pub enum LinkKind {
         /// Times real time, 1 to 10; absent for 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         speedup: Option<u8>,
+        /// The battery it flies on (FB-317); absent for the one its
+        /// parameters give it.
+        #[serde(default, skip_serializing_if = "SimBattery::is_parameters")]
+        battery: SimBattery,
         /// Starts flying at this height above the ground, holding position,
         /// after a take-off the simulation start runs (S33, ADR-0011 M13);
         /// absent to start on the ground.
@@ -163,6 +167,42 @@ impl SimAutopilot {
     #[must_use]
     pub fn is_ardupilot(&self) -> bool {
         *self == Self::Ardupilot
+    }
+}
+
+/// The battery a simulated vehicle flies on (FB-317), set when it starts
+/// and changed with `sim/update`. UXDuck writes it to the vehicle's
+/// parameters each time the simulation boots: ArduPilot's `SIM_BATT_CAP_AH`
+/// (the simulator's battery) and `BATT_CAPACITY` (what the autopilot
+/// counts down), PX4's `SIM_BAT_MIN_PCT`. Real vehicles have none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum SimBattery {
+    /// The battery its parameters give it, as they are. UXDuck writes
+    /// nothing.
+    #[default]
+    Parameters,
+    /// Never runs down, for a vehicle that would fly longer than its
+    /// battery: the simulator's battery stays full, and ArduPilot is given
+    /// no capacity to count down (`BATT_CAPACITY` 0), so it never reads
+    /// empty. PX4's simulated battery stays at 100%.
+    Unlimited,
+    /// A battery of this many mAh, which ArduPilot's simulator runs down
+    /// and the autopilot counts. More than 10 mAh, since ArduPilot counts
+    /// 10 mAh or less as no capacity. ArduPilot only: PX4's simulated
+    /// battery runs down over a set time (`SIM_BAT_DRAIN`), not by its
+    /// capacity.
+    Capacity { capacity_mah: u32 },
+}
+
+impl SimBattery {
+    #[must_use]
+    pub fn is_parameters(&self) -> bool {
+        *self == Self::Parameters
     }
 }
 
@@ -392,12 +432,34 @@ pub struct Link {
     /// a real vehicle.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<SimFault>,
+    /// What a simulated vehicle's battery parameters were before UXDuck
+    /// first gave it another battery (FB-317), by name, so choosing its own
+    /// battery again puts them back. Its simulator keeps what it was given
+    /// across Start again, so this is kept with the link. Never set for a
+    /// real vehicle.
+    #[serde(default, skip_serializing_if = "ParameterValues::is_empty")]
+    pub battery_before: ParameterValues,
     /// Added on this computer from the person's account (FB-318), so it is
     /// another computer's, and removing it here leaves the account alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_account: bool,
     pub created_at_us: u64,
     pub version: u64,
+}
+
+/// Parameter values by name, as a vehicle reported them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ParameterValues(pub std::collections::BTreeMap<String, f64>);
+
+// Only finite values are kept, so equality is total.
+impl Eq for ParameterValues {}
+
+impl ParameterValues {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 /// The key a link signs with, told apart without showing it.

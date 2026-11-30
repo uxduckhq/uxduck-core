@@ -595,6 +595,9 @@ impl Simulators {
             snapshot_id: _,
             // The example mission is the engine's too, once it is up (S131).
             with_mission: _,
+            // The battery is the engine's, written as parameters once they
+            // download (FB-317).
+            battery: _,
         } = link.kind
         else {
             return Err("not a simulated vehicle".into());
@@ -2698,6 +2701,7 @@ mod tests {
             heading_deg: 0.0,
             frame: None,
             speedup: None,
+            battery: uxduck_core::domain::link::SimBattery::Parameters,
             in_air_m: None,
             snapshot_id: None,
             binary: Some(binary.display().to_string()),
@@ -2788,6 +2792,7 @@ mod tests {
             heading_deg: 0.0,
             frame: None,
             speedup: None,
+            battery: uxduck_core::domain::link::SimBattery::Parameters,
             in_air_m: None,
             snapshot_id: None,
             binary: binary.map(|path| path.display().to_string()),

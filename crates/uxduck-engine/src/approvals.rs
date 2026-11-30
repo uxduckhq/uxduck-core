@@ -88,6 +88,7 @@ fn escalatable(request: &ClientRequest) -> Option<Capability> {
         | ClientRequest::PluginCommand(_)
         | ClientRequest::PracticeGuide(_)
         | ClientRequest::SimPause(_)
+        | ClientRequest::SimUpdate(_)
         | ClientRequest::SimFault(_)
         | ClientRequest::SimCrash(_) => Some(Capability::Control),
         ClientRequest::ParamSet(_)
@@ -1058,6 +1059,23 @@ impl Engine {
                 "resume a paused simulated vehicle"
             }
             .into(),
+            ClientRequest::SimUpdate(params) => {
+                use uxduck_contracts::dto::link::SimBattery;
+                let speed = params.speedup.map(|s| format!("run it at {s}× real time"));
+                let battery = params.battery.map(|b| match b {
+                    SimBattery::Parameters => "give it the battery its parameters set".to_owned(),
+                    SimBattery::Unlimited => "give it an unlimited battery".to_owned(),
+                    SimBattery::Capacity { capacity_mah } => {
+                        format!("give it a {capacity_mah} mAh battery")
+                    }
+                });
+                let what = match (speed, battery) {
+                    (Some(speed), Some(battery)) => format!("{speed} and {battery}"),
+                    (Some(one), None) | (None, Some(one)) => one,
+                    (None, None) => "change how it runs".into(),
+                };
+                format!("change a simulated vehicle: {what}")
+            }
             ClientRequest::SimFault(params) => format!(
                 "switch {} a fault in a simulated vehicle's camera or gimbal",
                 if params.on { "on" } else { "off" }

@@ -805,7 +805,7 @@ fn check(name: &str) {
         }
         (
             "result",
-            "sim_start" | "sim_restart" | "sim_pause" | "sim_crash" | "sim_fault"
+            "sim_start" | "sim_restart" | "sim_pause" | "sim_update" | "sim_crash" | "sim_fault"
             | "snapshot_start",
         ) => {
             round_trip::<uxduck_contracts::dto::link::Link>(name, &json);

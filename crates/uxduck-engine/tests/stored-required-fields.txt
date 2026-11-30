@@ -1146,3 +1146,6 @@ InstallStep.title
 Plan.action
 Plan.steps
 Action::RenameVehicle.vehicle_id
+# A simulation's chosen battery capacity (FB-317, 2026-11-29): a new type
+# inside an optional field of a simulator link, which no release has stored.
+SimBattery::Capacity.capacity_mah

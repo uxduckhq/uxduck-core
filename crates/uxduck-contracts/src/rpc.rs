@@ -77,7 +77,7 @@ use crate::dto::settings::{DaemonRestartParams, SettingsUpdateParams, StorageRev
 use crate::dto::sim::{
     SimBuildParams, SimCatalogueParams, SimCrashParams, SimFaultParams, SimFramesParams,
     SimInspectParams, SimOwnBuildParams, SimPauseParams, SimSnapshotParams, SimStartParams,
-    SnapshotRenameParams, SnapshotStartParams,
+    SimUpdateParams, SnapshotRenameParams, SnapshotStartParams,
 };
 use crate::dto::state::{StateDelta, StateSubscribeParams};
 use crate::dto::sync::{SyncActivateParams, SyncSetParams};
@@ -1450,6 +1450,15 @@ pub enum ClientRequest {
     /// vehicles cannot be paused. Control capability. Result: `Link`.
     #[serde(rename = "sim/pause")]
     SimPause(SimPauseParams),
+    /// Changes how a running simulation runs (FB-317): its speed, times
+    /// real time from 1 to 10 (ArduPilot only, since PX4 keeps the speed
+    /// it started at), and its battery, unlimited for a flight longer than
+    /// its battery or a capacity of your choice in mAh (ArduPilot only).
+    /// Kept with the simulation, so Start again keeps them, and written to
+    /// the vehicle at once when it is up. Never a real vehicle. Control
+    /// capability, and an agent asks first. Result: `Link`.
+    #[serde(rename = "sim/update")]
+    SimUpdate(SimUpdateParams),
     /// Reports contact with the loaded 3D scenery. The simulation pauses
     /// where it touched (`sceneryHit`), with a notice offering Continue
     /// anyway and Start again; resuming ignores contact near that spot until
@@ -2564,7 +2573,7 @@ pub enum ClientRequest {
 
 impl ClientRequest {
     /// Every method name, for probing and for tests.
-    pub const METHODS: [&'static str; 440] = [
+    pub const METHODS: [&'static str; 441] = [
         "initialize",
         "trace/subscribe",
         "pairing/list",
@@ -2793,6 +2802,7 @@ impl ClientRequest {
         "sim/stop",
         "sim/restart",
         "sim/pause",
+        "sim/update",
         "sim/crash",
         "sim/snapshot",
         "snapshot/start",

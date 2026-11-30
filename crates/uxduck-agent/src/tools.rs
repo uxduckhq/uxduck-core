@@ -100,6 +100,8 @@ pub const AGENT_METHODS: &[&str] = &[
     // Starting one again after a crash asks too, and so does pausing one.
     "sim/restart",
     "sim/pause",
+    // Changing a running one's speed or battery asks first too (FB-317).
+    "sim/update",
     // Faults in a simulated vehicle's camera and gimbal (ADR-0063 Y16):
     // reading them is free, and switching one asks first, as pausing does.
     "sim/faults",
@@ -725,6 +727,7 @@ pub const DEFERRED_METHODS: &[&str] = &[
     "sim/stop",
     "sim/restart",
     "sim/pause",
+    "sim/update",
     "sim/faults",
     "sim/fault",
     "sim/snapshot",

@@ -9,16 +9,17 @@ use uxduck_contracts::dto::initialize::RunsIn;
 use uxduck_contracts::dto::link::{IdParams, Link as LinkDto, LinkAddParams};
 use uxduck_contracts::dto::sim::{
     SimBinariesResult, SimBuildParams, SimCrashParams, SimForward, SimPauseParams,
-    SimPicturesResult, SimStartParams,
+    SimPicturesResult, SimStartParams, SimUpdateParams,
 };
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_contracts::rpc::ClientRequest;
 use uxduck_core::domain::client::Capability;
 use uxduck_core::domain::link::{
-    JET_FRAME, Link, LinkKind, LinkStatus, PayloadProfile, SCENERY_CLEAR_M, SimAutopilot,
-    SimVehicle,
+    JET_FRAME, LaunchStage, Link, LinkKind, LinkStatus, PayloadProfile, SCENERY_CLEAR_M,
+    SimAutopilot, SimBattery, SimVehicle,
 };
-use uxduck_core::domain::vehicle::Presence;
+use uxduck_core::domain::parameter::{ParamKind, TransferStatus, parameter_id, same_value};
+use uxduck_core::domain::vehicle::{Presence, Vehicle};
 use uxduck_core::events::Change;
 
 use crate::rpc::handlers::to_value;
@@ -27,6 +28,22 @@ use crate::{ConnectionId, Engine, NO_CONNECTION};
 /// Simulated vehicles one installed daemon runs at once. Each is a whole
 /// autopilot; the instance also sets its ports (5760 + 10 per instance).
 pub const MAX_INSTANCES: u8 = 32;
+
+/// How many times faster than real time a simulation runs at most.
+/// ArduPilot's simulator can't keep up any faster: at 10× it already fell
+/// behind through a take-off (S33, so the take-off runs at 9×), and its
+/// climbs and controls glitch there (FB-121, UXD-109).
+pub const MAX_SPEEDUP: u8 = 10;
+
+/// ArduPilot counts a battery capacity of this many mAh or less as none
+/// (`AP_BattMonitor_Backend::capacity_remaining_pct`), so it would never
+/// say how much is left.
+const MIN_CAPACITY_MAH: u32 = 10;
+
+/// The largest simulated battery, in mAh: 2^24. MAVLink's `PARAM_SET`
+/// carries every value as a 32-bit float, which holds each whole number
+/// only up to 2^24, so a larger capacity would reach the autopilot changed.
+const MAX_CAPACITY_MAH: u32 = 16_777_216;
 
 /// The heights a simulated vehicle may start in the air at (S33), in metres
 /// above the ground.
@@ -172,6 +189,7 @@ pub(crate) fn check(engine: &Engine, links: &[&Link], kind: &LinkKind) -> Result
         heading_deg,
         frame,
         speedup,
+        battery,
         in_air_m,
         binary,
         allow_network,
@@ -200,9 +218,8 @@ pub(crate) fn check(engine: &Engine, links: &[&Link], kind: &LinkKind) -> Result
     if !placed {
         return Err(invalid("a simulated vehicle needs a place on the map"));
     }
-    if speedup.is_some_and(|s| !(1..=10).contains(&s)) {
-        return Err(invalid("the speed-up is from 1 to 10 times real time"));
-    }
+    check_speedup(*autopilot == SimAutopilot::Px4, *speedup)?;
+    check_battery(*autopilot, *battery)?;
     if let Some(height_m) = in_air_m {
         check_in_air(*vehicle, frame.as_deref(), *height_m)?;
     }
@@ -271,6 +288,65 @@ pub(crate) fn check(engine: &Engine, links: &[&Link], kind: &LinkKind) -> Result
     .to_owned())
 }
 
+/// A speed-up from 1 to `MAX_SPEEDUP` times real time.
+fn check_speedup(px4: bool, speedup: Option<u8>) -> Result<(), ApiError> {
+    if speedup.is_some_and(|s| !(1..=MAX_SPEEDUP).contains(&s)) {
+        return Err(invalid(if px4 {
+            format!(
+                "the speed is from 1 to {MAX_SPEEDUP} times real time. PX4's simulator is held to the same speeds as ArduPilot's"
+            )
+        } else {
+            format!(
+                "the speed is from 1 to {MAX_SPEEDUP} times real time. ArduPilot's simulator can't keep up any faster"
+            )
+        }));
+    }
+    Ok(())
+}
+
+/// A battery the simulator can give the vehicle (FB-317). A capacity is
+/// ArduPilot's alone, since PX4's simulated battery runs down over a set
+/// time (`SIM_BAT_DRAIN`), and is held in its `BATT_CAPACITY`, a 32-bit
+/// whole number of mAh.
+fn check_battery(autopilot: SimAutopilot, battery: SimBattery) -> Result<(), ApiError> {
+    let SimBattery::Capacity { capacity_mah } = battery else {
+        return Ok(());
+    };
+    if autopilot == SimAutopilot::Px4 {
+        return Err(invalid(
+            "PX4's simulated battery runs down over a set time, not by its capacity. Choose Unlimited or its own battery",
+        ));
+    }
+    if capacity_mah <= MIN_CAPACITY_MAH {
+        return Err(invalid(format!(
+            "ArduPilot counts a battery of {MIN_CAPACITY_MAH} mAh or less as having no capacity. Choose more than {MIN_CAPACITY_MAH} mAh"
+        )));
+    }
+    if capacity_mah > MAX_CAPACITY_MAH {
+        return Err(invalid(
+            "MAVLink carries a parameter as a 32-bit float, which holds a capacity exactly only up to 16,777,216 mAh. Choose 16,777,216 mAh or less",
+        ));
+    }
+    Ok(())
+}
+
+/// The parameters that give a simulated vehicle its battery (FB-317), with
+/// their values: ArduPilot's simulator battery in Ah (0 never runs down)
+/// and the capacity the autopilot counts down in mAh (0 counts none), or
+/// the lowest charge PX4's simulated battery falls to. None for the
+/// battery its parameters give it.
+pub(crate) fn battery_parameters(px4: bool, battery: SimBattery) -> Vec<(&'static str, f64)> {
+    match (px4, battery) {
+        (_, SimBattery::Parameters) | (true, SimBattery::Capacity { .. }) => Vec::new(),
+        (false, SimBattery::Unlimited) => vec![("SIM_BATT_CAP_AH", 0.0), ("BATT_CAPACITY", 0.0)],
+        (false, SimBattery::Capacity { capacity_mah }) => vec![
+            ("SIM_BATT_CAP_AH", f64::from(capacity_mah) / 1000.0),
+            ("BATT_CAPACITY", f64::from(capacity_mah)),
+        ],
+        (true, SimBattery::Unlimited) => vec![("SIM_BAT_MIN_PCT", 100.0)],
+    }
+}
+
 /// Gives a new simulator the lowest instance that is free in its own
 /// state; an installed daemon's must also have ports this computer can open
 /// (S71), so several run beside each other and beside other programs'
@@ -286,6 +362,7 @@ pub(crate) fn assign_instance(engine: &Engine, kind: LinkKind) -> Result<LinkKin
         heading_deg,
         frame,
         speedup,
+        battery,
         in_air_m,
         snapshot_id,
         binary,
@@ -340,6 +417,7 @@ pub(crate) fn assign_instance(engine: &Engine, kind: LinkKind) -> Result<LinkKin
         heading_deg,
         frame,
         speedup,
+        battery,
         in_air_m,
         snapshot_id,
         binary,
@@ -394,6 +472,10 @@ pub(crate) fn handle(
         ClientRequest::SimCrash(params) => {
             require(Capability::Control)?;
             crash(engine, connection, params)
+        }
+        ClientRequest::SimUpdate(params) => {
+            require(Capability::Control)?;
+            update(engine, connection, &params)
         }
         ClientRequest::SimBinaries(_) => {
             require(Capability::Read)?;
@@ -864,6 +946,7 @@ pub(crate) fn add_params(params: SimStartParams) -> LinkAddParams {
             heading_deg: params.heading_deg.unwrap_or(0.0),
             frame: params.frame.map(|f| f.trim().to_owned()),
             speedup: params.speedup,
+            battery: params.battery,
             in_air_m: params.in_air_m,
             snapshot_id: None,
             binary: params.binary.map(|b| b.trim().to_owned()),
@@ -886,5 +969,209 @@ pub(crate) fn add_params(params: SimStartParams) -> LinkAddParams {
         for_vehicle: None,
         reuse: false,
         enable: false,
+    }
+}
+
+/// Changes how a running simulation runs (FB-317): its speed and its
+/// battery, kept with its link so Start again keeps them, and written to
+/// the vehicle at once when it is up.
+pub(crate) fn update(
+    engine: &mut Engine,
+    connection: ConnectionId,
+    params: &SimUpdateParams,
+) -> Result<Value, ApiError> {
+    let not_found = || {
+        ApiError::new(
+            ErrorKind::NotFound,
+            format!("no simulated vehicle on link {}", params.id),
+        )
+    };
+    let mut link = engine
+        .state
+        .links
+        .get(&params.id)
+        .cloned()
+        .ok_or_else(not_found)?;
+    let LinkKind::Simulator {
+        autopilot,
+        ref mut speedup,
+        ref mut battery,
+        ..
+    } = link.kind
+    else {
+        return Err(not_found());
+    };
+    let vehicle = engine
+        .state
+        .vehicles
+        .values()
+        .find(|v| v.link_id == params.id)
+        .cloned();
+    let px4 = autopilot == SimAutopilot::Px4 || vehicle.as_ref().is_some_and(is_px4);
+    check_speedup(px4, params.speedup)?;
+    if params.speedup.is_some() {
+        if px4 {
+            return Err(invalid(
+                "PX4 keeps the speed it started at. Start it again at another speed",
+            ));
+        }
+        if link
+            .launch
+            .as_ref()
+            .is_some_and(|l| matches!(l.stage, LaunchStage::Climbing | LaunchStage::Restoring))
+        {
+            return Err(invalid(
+                "the speed can be changed once its take-off finishes",
+            ));
+        }
+    }
+    let new_speedup = params.speedup.filter(|s| *s != speedup.unwrap_or(1));
+    if let Some(next) = new_speedup {
+        *speedup = (next != 1).then_some(next);
+    }
+    let new_battery = params.battery.map(Into::into).filter(|b| b != battery);
+    if let Some(next) = new_battery {
+        check_battery(
+            if px4 {
+                SimAutopilot::Px4
+            } else {
+                SimAutopilot::Ardupilot
+            },
+            next,
+        )?;
+        *battery = next;
+    }
+    if new_speedup.is_none() && new_battery.is_none() {
+        // Asked again for what it has: written again, in case its
+        // parameters were changed by hand since.
+        if let Some(vehicle) = vehicle.as_ref().filter(|v| v.presence == Presence::Online) {
+            if params.speedup.is_some() {
+                engine.write_sim_speedup(connection, vehicle);
+            }
+            if params.battery.is_some() {
+                engine.write_sim_battery(connection, &vehicle.id);
+            }
+        }
+        return to_value(&LinkDto::from(&link));
+    }
+    link.version += 1;
+    engine.commit(connection, Change::LinkUpserted { link: link.clone() });
+    if let Some(vehicle) = vehicle.filter(|v| v.presence == Presence::Online) {
+        if new_speedup.is_some() {
+            engine.write_sim_speedup(connection, &vehicle);
+        }
+        if new_battery.is_some() {
+            engine.write_sim_battery(connection, &vehicle.id);
+        }
+    }
+    to_value(&LinkDto::from(&link))
+}
+
+fn is_px4(vehicle: &Vehicle) -> bool {
+    vehicle.autopilot.eq_ignore_ascii_case("px4")
+}
+
+impl Engine {
+    /// A simulated vehicle's battery (FB-317), written to its parameters
+    /// where they differ once they have downloaded after it boots: it may
+    /// have booted with values of its own from before. Once a boot, so a
+    /// value changed by hand afterwards stays.
+    pub(crate) fn sim_parameters_synced(&mut self, vehicle_id: &str) {
+        let set = self.parameter_set(vehicle_id);
+        if set.status != TransferStatus::Synced {
+            return;
+        }
+        let boot = set.boot_instant_us;
+        if self.sim_battery_boots.get(vehicle_id) == Some(&boot) {
+            return;
+        }
+        self.sim_battery_boots.insert(vehicle_id.to_owned(), boot);
+        self.write_sim_battery(NO_CONNECTION, vehicle_id);
+    }
+
+    /// Writes the battery its simulation is set to, where it differs from
+    /// the vehicle's parameters as last read. Before the first battery it is
+    /// given, the values it had are kept with its link, and its own battery
+    /// puts them back. Parameters its build lacks are left: an older build
+    /// may not have them.
+    pub(crate) fn write_sim_battery(&mut self, connection: ConnectionId, vehicle_id: &str) {
+        let Some(vehicle) = self.state.vehicles.get(vehicle_id).cloned() else {
+            return;
+        };
+        let Some(mut link) = self.state.links.get(&vehicle.link_id).cloned() else {
+            return;
+        };
+        let LinkKind::Simulator {
+            autopilot, battery, ..
+        } = link.kind
+        else {
+            return;
+        };
+        let own = battery.is_parameters();
+        let targets: Vec<(String, f64)> = if own {
+            link.battery_before.0.clone().into_iter().collect()
+        } else {
+            let px4 = autopilot == SimAutopilot::Px4 || is_px4(&vehicle);
+            battery_parameters(px4, battery)
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value))
+                .collect()
+        };
+        let mut before = link.battery_before.clone();
+        let mut writes = Vec::new();
+        for (name, value) in targets {
+            let Some(now) = self.state.parameters.get(&parameter_id(vehicle_id, &name)) else {
+                continue;
+            };
+            if own {
+                before.0.remove(&name);
+            } else if now.value.is_finite() {
+                before.0.entry(name.clone()).or_insert(now.value);
+            }
+            if !same_value(now.value, value) {
+                writes.push((name, value, now.kind));
+            }
+        }
+        if before != link.battery_before {
+            link.battery_before = before;
+            link.version += 1;
+            self.commit(connection, Change::LinkUpserted { link });
+        }
+        for (name, value, kind) in writes {
+            let actor = if connection == NO_CONNECTION {
+                crate::launch::actor()
+            } else {
+                self.actor(connection)
+            };
+            self.write_parameter_for(
+                actor,
+                self.author(connection),
+                "the simulation's battery",
+                (vehicle_id, &name, value),
+                kind,
+            );
+        }
+    }
+
+    /// Writes the speed its simulation is set to, `SIM_SPEEDUP`.
+    fn write_sim_speedup(&mut self, connection: ConnectionId, vehicle: &Vehicle) {
+        let Some(LinkKind::Simulator { speedup, .. }) =
+            self.state.links.get(&vehicle.link_id).map(|l| &l.kind)
+        else {
+            return;
+        };
+        let value = f64::from(speedup.unwrap_or(1));
+        let kind = self
+            .state
+            .parameters
+            .get(&parameter_id(&vehicle.id, "SIM_SPEEDUP"))
+            .map_or(ParamKind::Real32, |p| p.kind);
+        self.write_parameter_for(
+            self.actor(connection),
+            self.author(connection),
+            "simulation speed",
+            (&vehicle.id, "SIM_SPEEDUP", value),
+            kind,
+        );
     }
 }

@@ -636,6 +636,7 @@ pub(crate) fn handle(
         | ClientRequest::SimStop(_)
         | ClientRequest::SimRestart(_)
         | ClientRequest::SimPause(_)
+        | ClientRequest::SimUpdate(_)
         | ClientRequest::SimCrash(_)
         | ClientRequest::SimBinaries(_)
         | ClientRequest::SimFrames(_)

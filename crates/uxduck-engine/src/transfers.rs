@@ -1031,6 +1031,7 @@ impl Engine {
         if self.parameter_set(&id).status == TransferStatus::Synced {
             self.autotune_read(&id);
         }
+        self.sim_parameters_synced(&id);
     }
 
     /// How far a transfer has come (S127): kept on the parameter set or

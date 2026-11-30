@@ -414,6 +414,7 @@ impl Engine {
                 heading_deg: Some(heading(body, (latitude_deg, longitude_deg))),
                 frame: None,
                 speedup: Some(want.speedup),
+                battery: uxduck_contracts::dto::link::SimBattery::Parameters,
                 in_air_m: None,
                 binary: None,
                 allow_network: false,

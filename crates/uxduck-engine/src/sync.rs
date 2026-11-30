@@ -466,6 +466,7 @@ fn recipe(link: &Link) -> Link {
         signing: None,
         signing_seen: None,
         faults: Vec::new(),
+        battery_before: uxduck_core::domain::link::ParameterValues::default(),
         from_account: false,
         version: 0,
         ..link.clone()

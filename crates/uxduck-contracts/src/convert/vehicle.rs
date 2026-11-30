@@ -225,6 +225,7 @@ impl From<&core_link::LinkKind> for link::LinkKind {
                 heading_deg,
                 frame,
                 speedup,
+                battery,
                 in_air_m,
                 snapshot_id,
                 binary,
@@ -246,6 +247,7 @@ impl From<&core_link::LinkKind> for link::LinkKind {
                 heading_deg,
                 frame,
                 speedup,
+                battery: battery.into(),
                 in_air_m,
                 snapshot_id,
                 binary,
@@ -286,6 +288,7 @@ impl From<link::LinkKind> for core_link::LinkKind {
                 heading_deg,
                 frame,
                 speedup,
+                battery,
                 in_air_m,
                 snapshot_id,
                 binary,
@@ -307,6 +310,7 @@ impl From<link::LinkKind> for core_link::LinkKind {
                 heading_deg,
                 frame,
                 speedup,
+                battery: battery.into(),
                 in_air_m,
                 snapshot_id,
                 binary,
@@ -436,6 +440,26 @@ impl From<link::SimFault> for core_link::SimFault {
         Self {
             kind: value.kind.into(),
             command: value.command,
+        }
+    }
+}
+
+impl From<core_link::SimBattery> for link::SimBattery {
+    fn from(value: core_link::SimBattery) -> Self {
+        match value {
+            core_link::SimBattery::Parameters => Self::Parameters,
+            core_link::SimBattery::Unlimited => Self::Unlimited,
+            core_link::SimBattery::Capacity { capacity_mah } => Self::Capacity { capacity_mah },
+        }
+    }
+}
+
+impl From<link::SimBattery> for core_link::SimBattery {
+    fn from(value: link::SimBattery) -> Self {
+        match value {
+            link::SimBattery::Parameters => Self::Parameters,
+            link::SimBattery::Unlimited => Self::Unlimited,
+            link::SimBattery::Capacity { capacity_mah } => Self::Capacity { capacity_mah },
         }
     }
 }

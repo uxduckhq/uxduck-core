@@ -1,0 +1,12 @@
+{
+  "method": "sim/start",
+  "params": {
+    "vehicle": "vtol",
+    "latitudeDeg": -35.363261,
+    "longitudeDeg": 149.16523,
+    "speedup": 10,
+    "battery": {
+      "type": "unlimited"
+    }
+  }
+}

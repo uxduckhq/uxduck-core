@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::dto::link::{
-    ArdupilotGimbal, LinkPolicy, PayloadProfile, SimAutopilot, SimFaultKind, SimVehicle,
+    ArdupilotGimbal, LinkPolicy, PayloadProfile, SimAutopilot, SimBattery, SimFaultKind, SimVehicle,
 };
 
 /// Starts a simulated vehicle at a place. The daemon picks the build for
@@ -36,9 +36,15 @@ pub struct SimStartParams {
     /// PX4's `quadx`, from `sim/binaries`; the vehicle's default if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<String>,
-    /// Times real time, 1 to 10.
+    /// Times real time, 1 to 10. ArduPilot's simulator can't keep up any
+    /// faster (`MAX_SPEEDUP`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speedup: Option<u8>,
+    /// The battery it flies on (FB-317): unlimited, for a flight longer
+    /// than its battery, or a capacity of your choice. Absent for the one
+    /// its parameters give it.
+    #[serde(default, skip_serializing_if = "SimBattery::is_parameters")]
+    pub battery: SimBattery,
     /// Starts it flying at this height above the ground, in metres
     /// (10 to 500), holding position, so nobody has to take off: the
     /// simulation start arms it and takes off on its own. Absent to start
@@ -480,6 +486,23 @@ pub struct SnapshotStartParams {
     /// Also sends the vehicle's traffic to another program (S102).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forward: Option<SimForward>,
+}
+
+/// Changes how a simulation runs while it runs (FB-317): its speed, its
+/// battery or both. Kept with the simulation, so Start again keeps them.
+/// Applied at once when the vehicle is up, and otherwise when it is next.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SimUpdateParams {
+    /// The simulated vehicle's link, never a real vehicle's connection.
+    pub id: String,
+    /// Times real time, 1 to 10, written to ArduPilot's `SIM_SPEEDUP`.
+    /// PX4 keeps the speed it started at. Absent to leave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speedup: Option<u8>,
+    /// Absent to leave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<SimBattery>,
 }
 
 /// Pauses or resumes a simulated vehicle: `paused` true freezes it where

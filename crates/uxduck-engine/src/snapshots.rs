@@ -270,6 +270,8 @@ fn start(
             heading_deg: snapshot.heading_deg,
             frame: snapshot.frame.clone(),
             speedup: params.speedup,
+            // Its parameters, which it brings back, hold its battery.
+            battery: uxduck_contracts::dto::link::SimBattery::Parameters,
             in_air_m,
             snapshot_id: Some(snapshot.id.clone()),
             binary: params.binary.map(|b| b.trim().to_owned()),

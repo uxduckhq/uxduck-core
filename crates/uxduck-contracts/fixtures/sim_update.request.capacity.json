@@ -1,0 +1,10 @@
+{
+  "method": "sim/update",
+  "params": {
+    "id": "li4f2a9c1e7b3d5a60",
+    "battery": {
+      "type": "capacity",
+      "capacityMah": 22000
+    }
+  }
+}

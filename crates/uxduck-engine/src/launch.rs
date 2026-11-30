@@ -321,7 +321,7 @@ pub(crate) struct Launches {
     orders: BTreeMap<String, String>,
 }
 
-fn actor() -> Actor {
+pub(crate) fn actor() -> Actor {
     Actor {
         client_id: ACTOR.into(),
         operator_id: None,
