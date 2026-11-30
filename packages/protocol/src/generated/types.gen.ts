@@ -22146,6 +22146,11 @@ export type VehicleWatching = {
  */
 export type VerticalSpeedUnit = 'meters-per-second' | 'feet-per-minute';
 
+/**
+ * A single camera input, or ordered network addresses for one physical camera.
+ */
+export type VideoAddAddress = string | Array<string>;
+
 export type VideoAddParams = {
     /**
      * What to call the camera ("Front"); its address when absent or empty.
@@ -22157,8 +22162,9 @@ export type VideoAddParams = {
      * or `https://…` with `#sha256=` and the hex SHA-256 of the certificate
      * it must present, ADR-0064 W5, W10), or a UDP port to listen on
      * (`udp://:5601` or `udp:5601`).
+     * For fallback, send a list of RTSP or WHEP addresses, preferred first.
      */
-    url: string;
+    url: VideoAddAddress;
     /**
      * The vehicle it belongs to, chosen by hand.
      */

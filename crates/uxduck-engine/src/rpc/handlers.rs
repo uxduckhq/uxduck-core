@@ -102,7 +102,7 @@ pub(crate) fn handle(
     // before anyone is asked, so no approval carries it.
     if admitted.kind == uxduck_core::domain::client::ClientKind::Agent {
         let login = match &request {
-            ClientRequest::VideoAdd(params) => carries_login(&params.url),
+            ClientRequest::VideoAdd(params) => params.url.urls().iter().any(|u| carries_login(u)),
             ClientRequest::VideoAddresses(params) => params.urls.iter().any(|u| carries_login(u)),
             _ => false,
         };

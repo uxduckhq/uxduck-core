@@ -1320,6 +1320,75 @@ impl Engine {
         Ok(source)
     }
 
+    /// Checks the whole route list before publishing a source or replacing any saved route.
+    fn checked_camera_urls(
+        &self,
+        source: Option<&VideoSource>,
+        given_urls: &[String],
+    ) -> Result<Vec<String>, ApiError> {
+        if given_urls.is_empty() {
+            return Err(ApiError::new(
+                ErrorKind::InvalidValue,
+                "Give the camera at least one address.",
+            ));
+        }
+        let previous: Vec<_> = source
+            .into_iter()
+            .flat_map(|s| s.url.iter().chain(&s.fallback_urls))
+            .collect();
+        let mut urls = Vec::new();
+        for given in given_urls {
+            let given = given.trim();
+            let url = previous
+                .iter()
+                .find(|u| redact(u) == given)
+                .map_or_else(|| given.to_owned(), |u| (*u).clone());
+            if !matches!(input(&url)?, Input::Rtsp { .. } | Input::Whep { .. }) {
+                return Err(ApiError::new(
+                    ErrorKind::InvalidValue,
+                    "Camera addresses must use RTSP or WHEP.",
+                ));
+            }
+            if urls.iter().any(|u: &String| same_address(u, &url)) {
+                return Err(ApiError::new(
+                    ErrorKind::InvalidValue,
+                    "Each camera address must be different.",
+                ));
+            }
+            if source
+                .and_then(|s| s.internet.as_ref())
+                .and_then(|i| i.low_data_url.as_ref())
+                .is_some_and(|low| same_address(low, &url))
+            {
+                return Err(ApiError::new(
+                    ErrorKind::InvalidValue,
+                    "Keep the low-data address separate from the camera's normal addresses.",
+                ));
+            }
+            if self.state.video_sources.values().any(|other| {
+                source.is_none_or(|s| other.id != s.id)
+                    && other
+                        .url
+                        .iter()
+                        .chain(other.fallback_urls.iter())
+                        .chain(
+                            other
+                                .internet
+                                .iter()
+                                .filter_map(|i| i.low_data_url.as_ref()),
+                        )
+                        .any(|u| same_address(u, &url))
+            }) {
+                return Err(ApiError::new(
+                    ErrorKind::InvalidValue,
+                    "That address belongs to another camera. Remove the duplicate camera first, then add its address here.",
+                ));
+            }
+            urls.push(url);
+        }
+        Ok(urls)
+    }
+
     /// Updates the routes to one physical camera, retaining its identity.
     #[allow(
         clippy::too_many_lines,
@@ -1341,68 +1410,8 @@ impl Engine {
                 "Only RTSP cameras you added can have more than one address.",
             ));
         }
-        if params.urls.is_empty() {
-            return Err(ApiError::new(
-                ErrorKind::InvalidValue,
-                "Give the camera at least one address.",
-            ));
-        }
-        let previous: Vec<_> = source
-            .url
-            .iter()
-            .chain(source.fallback_urls.iter())
-            .collect();
-        let mut urls = Vec::new();
-        for given in &params.urls {
-            let given = given.trim();
-            let url = previous
-                .iter()
-                .find(|u| redact(u) == given)
-                .map_or_else(|| given.to_owned(), |u| (*u).clone());
-            if !matches!(input(&url)?, Input::Rtsp { .. } | Input::Whep { .. }) {
-                return Err(ApiError::new(
-                    ErrorKind::InvalidValue,
-                    "Camera addresses must use RTSP or WHEP.",
-                ));
-            }
-            if urls.iter().any(|u: &String| same_address(u, &url)) {
-                return Err(ApiError::new(
-                    ErrorKind::InvalidValue,
-                    "Each camera address must be different.",
-                ));
-            }
-            if source
-                .internet
-                .as_ref()
-                .and_then(|i| i.low_data_url.as_ref())
-                .is_some_and(|low| same_address(low, &url))
-            {
-                return Err(ApiError::new(
-                    ErrorKind::InvalidValue,
-                    "Keep the low-data address separate from the camera's normal addresses.",
-                ));
-            }
-            if self.state.video_sources.values().any(|other| {
-                other.id != source.id
-                    && other
-                        .url
-                        .iter()
-                        .chain(other.fallback_urls.iter())
-                        .chain(
-                            other
-                                .internet
-                                .iter()
-                                .filter_map(|i| i.low_data_url.as_ref()),
-                        )
-                        .any(|u| same_address(u, &url))
-            }) {
-                return Err(ApiError::new(
-                    ErrorKind::InvalidValue,
-                    "That address belongs to another camera. Remove the duplicate camera first, then add its address here.",
-                ));
-            }
-            urls.push(url);
-        }
+        let mut urls = self.checked_camera_urls(Some(&source), &params.urls)?;
+        let previous: Vec<_> = source.url.iter().chain(&source.fallback_urls).collect();
         let names: Vec<String> = match &params.names {
             Some(given) if given.len() != urls.len() => {
                 return Err(ApiError::new(
@@ -2595,7 +2604,13 @@ impl Engine {
     }
 
     fn video_add(&mut self, params: &VideoAddParams) -> Result<VideoAddResult, ApiError> {
-        let url = params.url.as_str();
+        let addresses = params.url.urls();
+        let (url, fallbacks) = addresses.split_first().ok_or_else(|| {
+            ApiError::new(
+                ErrorKind::InvalidValue,
+                "Give the camera at least one address.",
+            )
+        })?;
         let name = hand_name(params.name.as_deref());
         if let Some(vehicle_id) = &params.vehicle_id
             && !self.state.vehicles.contains_key(vehicle_id)
@@ -2607,6 +2622,12 @@ impl Engine {
         }
         match input(url)? {
             Input::Udp(port) => {
+                if !fallbacks.is_empty() {
+                    return Err(ApiError::new(
+                        ErrorKind::InvalidValue,
+                        "Camera addresses must use RTSP or WHEP.",
+                    ));
+                }
                 let reused = self.camera_kept_on_port(port);
                 self.add_video_port(port)?;
                 let source = self.camera_on_port(actor(), port, name, params.vehicle_id.clone());
@@ -2632,6 +2653,7 @@ impl Engine {
                     })
                     .cloned()
                 {
+                    let same = self.add_camera_fallbacks(same, fallbacks)?;
                     let same = self.name_and_assign(actor(), same, name, params.vehicle_id.clone());
                     return Ok(VideoAddResult {
                         source: Some((&same).into()),
@@ -2653,38 +2675,25 @@ impl Engine {
                         ),
                     ));
                 }
-                // The camera made for downloads from the vehicle (ADR-0066
-                // R12) whose live path this address names is this camera.
-                if let Some(vehicle_id) = &params.vehicle_id
-                    && let Some(place) = self.place_named_by(vehicle_id, &url)?
-                {
-                    let mut joined = self.added_by_address(
-                        place.id.clone(),
-                        url,
-                        name.or(Some(place.name)),
-                        Some(vehicle_id.clone()),
-                        &host,
-                        port,
-                    );
-                    joined.vehicle_only = place.vehicle_only;
-                    joined.first_seen_us = place.first_seen_us;
-                    joined.version = place.version + 1;
-                    self.commit_as(
-                        actor(),
-                        Change::VideoSourceUpserted {
-                            source: joined.clone(),
-                        },
-                    );
-                    self.review_recordings();
-                    return Ok(VideoAddResult {
-                        source: Some((&joined).into()),
-                        port: None,
-                        reused: false,
-                    });
-                }
-                let id = format!("vs{}", &self.random.token()[..16]);
-                let source =
+                let routes = self.checked_camera_urls(None, addresses)?;
+                // Keep the identity of a camera first seen in recordings from the vehicle.
+                let place = match &params.vehicle_id {
+                    Some(id) => self.place_named_by(id, &url)?,
+                    None => None,
+                };
+                let id = place.as_ref().map_or_else(
+                    || format!("vs{}", &self.random.token()[..16]),
+                    |p| p.id.clone(),
+                );
+                let name = name.or_else(|| place.as_ref().map(|p| p.name.clone()));
+                let mut source =
                     self.added_by_address(id, url, name, params.vehicle_id.clone(), &host, port);
+                source.fallback_urls = routes.into_iter().skip(1).collect();
+                if let Some(place) = place {
+                    source.vehicle_only = place.vehicle_only;
+                    source.first_seen_us = place.first_seen_us;
+                    source.version = place.version + 1;
+                }
                 self.commit_as(
                     actor(),
                     Change::VideoSourceUpserted {
@@ -2699,6 +2708,41 @@ impl Engine {
                 })
             }
         }
+    }
+
+    /// Adding an existing camera can supply its first fallbacks. An Add retry
+    /// preserves configured routes, their names, and local credentials.
+    fn add_camera_fallbacks(
+        &mut self,
+        source: VideoSource,
+        fallbacks: &[String],
+    ) -> Result<VideoSource, ApiError> {
+        if fallbacks.is_empty() {
+            return Ok(source);
+        }
+        if source.fallback_urls.is_empty() {
+            let urls = source.url.iter().chain(fallbacks).cloned().collect();
+            return self.video_addresses(&VideoAddressesParams {
+                source_id: source.id,
+                urls,
+                names: None,
+            });
+        }
+        if source.fallback_urls.len() == fallbacks.len()
+            && source
+                .fallback_urls
+                .iter()
+                .zip(fallbacks)
+                .all(|(saved, given)| {
+                    same_address(saved, given.trim()) || redact(saved) == given.trim()
+                })
+        {
+            return Ok(source);
+        }
+        Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            "This camera already has fallback addresses. Edit them in Camera settings.",
+        ))
     }
 
     /// A camera added by its RTSP or WHEP address, before it is connected.

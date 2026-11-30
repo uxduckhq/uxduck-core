@@ -667,10 +667,9 @@ impl Engine {
                 if params.enabled { "enable" } else { "pause" },
                 params.source_id
             ),
-            ClientRequest::VideoAdd(params) => format!(
-                "add the camera {}",
-                uxduck_core::domain::video::redact(&params.url)
-            ),
+            ClientRequest::VideoAdd(params) => {
+                format!("add the camera {}", camera_address_words(params.url.urls()))
+            }
             ClientRequest::VideoRemove(params) => match (&params.source_id, params.port) {
                 (Some(id), _) => format!("remove the camera {id}"),
                 (None, Some(port)) => format!("stop listening for video on UDP {port}"),
@@ -1821,6 +1820,13 @@ pub(crate) struct Asked {
     pub(crate) summary: String,
     pub(crate) question: String,
     pub(crate) body: String,
+}
+
+fn camera_address_words(urls: &[String]) -> String {
+    urls.iter()
+        .map(|url| uxduck_core::domain::video::redact(url))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A link's address as an approval shows it (FB-310): a listener with the

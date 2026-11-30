@@ -428,6 +428,24 @@ pub struct VideoPortStatus {
     pub error: Option<String>,
 }
 
+/// A single camera input, or ordered network addresses for one physical camera.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VideoAddAddress {
+    Single(String),
+    Ordered(Vec<String>),
+}
+
+impl VideoAddAddress {
+    #[must_use]
+    pub fn urls(&self) -> &[String] {
+        match self {
+            Self::Single(url) => std::slice::from_ref(url),
+            Self::Ordered(urls) => urls,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoAddParams {
@@ -436,7 +454,8 @@ pub struct VideoAddParams {
     /// or `https://…` with `#sha256=` and the hex SHA-256 of the certificate
     /// it must present, ADR-0064 W5, W10), or a UDP port to listen on
     /// (`udp://:5601` or `udp:5601`).
-    pub url: String,
+    /// For fallback, send a list of RTSP or WHEP addresses, preferred first.
+    pub url: VideoAddAddress,
     /// What to call the camera ("Front"); its address when absent or empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
