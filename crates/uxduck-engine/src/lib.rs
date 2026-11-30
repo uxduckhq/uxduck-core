@@ -621,6 +621,9 @@ pub struct Engine {
     /// earlier id it gave them before their UID: it does not know their
     /// lasting id yet, so orders addressed to it do not reach them.
     pub(crate) heard_provisionally: BTreeSet<String>,
+    /// Real vehicles first heard in this run and not identified yet: told
+    /// as added once their UID shows they are new (FB-335).
+    pub(crate) unidentified_new: BTreeSet<String>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -792,6 +795,7 @@ impl Engine {
             network: uxduck_contracts::dto::network::NetworkStatus::default(),
             removed_links: BTreeSet::new(),
             heard_provisionally: BTreeSet::new(),
+            unidentified_new: BTreeSet::new(),
         };
         engine.started_us = engine.clock.now_us();
         engine
@@ -1082,6 +1086,12 @@ impl Engine {
         if let Change::VehicleRemoved { id } = &event.change {
             let id = id.clone();
             self.terrain_vehicle_gone(&id);
+            // Gone, or folded into a vehicle already known: not added.
+            self.unidentified_new.remove(&id);
+            self.resolve(&vehicles::added_condition(&id));
+        }
+        if let Change::VehicleUpserted { vehicle } = &event.change {
+            self.added_notice_renamed(vehicle);
         }
         // Its replays show it as it is now (S238), whoever changed it.
         if let Change::VehicleUpserted { vehicle } = &event.change

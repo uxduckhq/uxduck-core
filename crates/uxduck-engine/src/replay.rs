@@ -2491,7 +2491,13 @@ impl Engine {
                 (session_id, &own_id),
                 &input.hint,
                 (simulator, only),
-                &taken,
+                (
+                    found
+                        .observed
+                        .get(&key)
+                        .map_or("", |seen| seen.vehicle_type.as_str()),
+                    &taken,
+                ),
             );
             // A real board met only in this log becomes a vehicle UXDuck
             // knows, so the name it is given sticks (S248).
@@ -3442,15 +3448,15 @@ impl Engine {
     /// known on its link, or a vehicle known by the id the log gave it,
     /// a UID, unless it is a simulator's, which every simulator of a build
     /// shares (S238), or the vehicle of the flight controller an autopilot
-    /// log names, as its entries are (S459). None of these: the first free callsign, avoiding
-    /// `taken`, the names this replay gave already.
+    /// log names, as its entries are (S459). None of these: the first free type name for
+    /// `vehicle_type`, avoiding `taken`, the names this replay gave already.
     fn identify(
         &self,
         system: u8,
         (session_id, own_id): (&str, &str),
         hint: &Hint,
         (simulator, only): (bool, bool),
-        taken: &[String],
+        (vehicle_type, taken): (&str, &[String]),
     ) -> Identity {
         // The hinted vehicle by its system id, or as the source's one
         // vehicle (a `.BIN` names no system id of its own).
@@ -3489,14 +3495,17 @@ impl Engine {
             (id, name)
         } else {
             // Never the file's name or a system id (ADR-0004, 2026-10-10),
-            // and a simulator never a callsign (maintainer, 2026-11-01);
+            // and a simulator never a type name (maintainer, 2026-11-01);
             // the name it had when this log was last open, renamed or not.
             let name = self
                 .state
                 .vehicles
                 .get(&replay_vid(own_id))
                 .filter(|v| v.replay && v.replay_of.is_none())
-                .map_or_else(|| self.replay_name(simulator, taken), |v| v.name.clone());
+                .map_or_else(
+                    || self.replay_name(simulator, vehicle_type, taken),
+                    |v| v.name.clone(),
+                );
             (own_id.to_owned(), name)
         };
         Identity {
@@ -3562,8 +3571,13 @@ impl Engine {
     }
 
     /// The first name no vehicle here goes by or went by, nor one of
-    /// `taken`: "Sim n" for a simulator, else a callsign.
-    pub(crate) fn replay_name(&self, simulator: bool, taken: &[String]) -> String {
+    /// `taken`: "Sim n" for a simulator, else a type name (FB-335).
+    pub(crate) fn replay_name(
+        &self,
+        simulator: bool,
+        vehicle_type: &str,
+        taken: &[String],
+    ) -> String {
         let names = self
             .state
             .vehicles
@@ -3576,7 +3590,7 @@ impl Engine {
         if simulator {
             uxduck_core::domain::vehicle::simulation_name(None, names)
         } else {
-            uxduck_core::domain::vehicle::callsign(names)
+            uxduck_core::domain::vehicle::type_name(vehicle_type, names)
         }
     }
 

@@ -10,8 +10,8 @@ use uxduck_core::domain::notification::{
     Action, NotificationAction, NotificationKind, NotificationState, Severity, Subject,
 };
 use uxduck_core::domain::vehicle::{
-    Observation, Presence, RouteHold, Vehicle, VehicleColour, VehicleRoute, callsign,
-    simulation_name,
+    Observation, Presence, RouteHold, Vehicle, VehicleColour, VehicleRoute, is_given_name,
+    simulation_name, type_name,
 };
 use uxduck_core::events::{Actor, Change};
 
@@ -30,6 +30,16 @@ pub const KEEPS_FAILING_US: u64 = 30_000_000;
 /// The condition an older UXDuck gave a real vehicle's ground-testing
 /// notice, before its id.
 const GROUND_TESTING: &str = "ground-testing:";
+
+/// The condition of a vehicle's "New vehicle added" notice, resolved once
+/// it is renamed.
+pub(crate) fn added_condition(vehicle_id: &str) -> String {
+    format!("vehicle-added:{vehicle_id}")
+}
+
+fn added_title(name: &str) -> String {
+    format!("New vehicle added as {name}")
+}
 
 pub(crate) fn data_plane() -> Actor {
     Actor {
@@ -316,9 +326,24 @@ impl Engine {
             .as_ref()
             .and_then(|id| self.state.vehicles.get(id))
             .cloned();
+        // First heard, or first heard in this run and not identified until
+        // now: new to UXDuck (FB-335).
+        let new = previous.is_none()
+            || previous_id
+                .as_ref()
+                .is_some_and(|id| self.unidentified_new.contains(id));
         let mut vehicle = previous.clone().unwrap_or_else(|| self.first_heard(&seen));
         if known_as.is_none() {
             vehicle.id.clone_from(&seen.id);
+        }
+        // Its UID shows it is a vehicle the account has: named as the account
+        // names it, unless someone here has named it already.
+        if previous_id.as_ref().is_some_and(|id| id != &vehicle.id)
+            && !vehicle.saved
+            && is_given_name(&vehicle.name)
+            && let Some(entry) = self.state.library.get(&vehicle.id)
+        {
+            vehicle.name.clone_from(&entry.name);
         }
         // A record kept from before colours were given takes one now.
         vehicle
@@ -398,6 +423,7 @@ impl Engine {
         let after = vehicle.clone();
         self.commit_as(data_plane(), Change::VehicleUpserted { vehicle });
         self.vehicle_upserted(before.as_ref(), &after, presence_changed);
+        self.added_notice(new, &after);
         self.flight_heard_on(&after);
         let bindings: Vec<_> = self
             .state
@@ -420,6 +446,58 @@ impl Engine {
         for controller in bindings {
             self.commit_as(data_plane(), Change::ControllerUpserted { controller });
         }
+    }
+
+    /// A vehicle renamed, by anyone or by its account, no longer needs its
+    /// "New vehicle added as …" notice.
+    pub(crate) fn added_notice_renamed(&mut self, vehicle: &Vehicle) {
+        let condition = added_condition(&vehicle.id);
+        let Some(open) = self.state.notifications.values().find(|n| {
+            n.condition.as_deref() == Some(condition.as_str())
+                && n.state != NotificationState::Resolved
+        }) else {
+            return;
+        };
+        if open.title != added_title(&vehicle.name) {
+            self.resolve(&condition);
+        }
+    }
+
+    /// A real vehicle new to UXDuck and named by it is told once, with
+    /// Rename (FB-335, maintainer, 2026-11-29). It waits for the UID, since
+    /// until then a vehicle already known, heard at a new address, looks
+    /// new. Never for a simulation, a replay, a vehicle heard again or one
+    /// the account already has.
+    fn added_notice(&mut self, new: bool, after: &Vehicle) {
+        if !new || after.replay || self.is_simulated(after) {
+            return;
+        }
+        if after.uid.is_none() {
+            self.unidentified_new.insert(after.id.clone());
+            return;
+        }
+        self.unidentified_new
+            .retain(|id| id != &after.id && !after.aliases.contains(id));
+        if !is_given_name(&after.name) || self.state.library.contains_key(&after.id) {
+            return;
+        }
+        self.raise(Raise {
+            severity: Severity::Info,
+            kind: NotificationKind::Transient,
+            subject: Subject::Vehicle {
+                id: after.id.clone(),
+            },
+            title: added_title(&after.name),
+            body: Some("You can give it a name of your own.".into()),
+            actions: vec![NotificationAction {
+                label: "Rename".into(),
+                action: Action::RenameVehicle {
+                    vehicle_id: after.id.clone(),
+                },
+            }],
+            condition: Some(added_condition(&after.id)),
+            report: None,
+        });
     }
 
     /// Armed, UXDuck never goes back up the connection order by itself
@@ -486,21 +564,28 @@ impl Engine {
     }
 
     /// The record of a vehicle heard for the first time: named and coloured
-    /// as nobody chose. A flight controller whose logs came first keeps the
-    /// name they gave it (S459).
+    /// as nobody chose. One the account already has keeps the name it has
+    /// there, so two computers never name it differently, and a flight
+    /// controller whose logs came first keeps the name they gave it (S459).
     fn first_heard(&self, seen: &Observation) -> Vehicle {
         let logged = self
             .state
             .flights
             .values()
             .find(|f| f.autopilot_log.is_some() && f.vehicle_id == seen.id);
+        let library = self.state.library.get(&seen.id);
         Vehicle {
             connections: None,
             added_links: Vec::new(),
             id: seen.id.clone(),
-            name: logged.map_or_else(
-                || self.unchosen_name(&seen.link_id, None),
-                |f| f.vehicle_name.clone(),
+            name: library.map_or_else(
+                || {
+                    logged.map_or_else(
+                        || self.unchosen_name(&seen.link_id, &seen.vehicle_type, None),
+                        |f| f.vehicle_name.clone(),
+                    )
+                },
+                |entry| entry.name.clone(),
             ),
             aliases: Vec::new(),
             link_id: String::new(),
@@ -728,11 +813,16 @@ impl Engine {
 
     /// The name of a vehicle nobody named, on `link_id`: a simulation's
     /// "Sim n" (instance 0 is Sim 1), so simulations started together are
-    /// named the same each time; a real vehicle's callsign, never one
-    /// another real vehicle went by, nor one a vehicle known only by its
-    /// logs goes by (S459). `except` is the vehicle being named,
-    /// which gets its own callsign back.
-    pub(crate) fn unchosen_name(&self, link_id: &str, except: Option<&str>) -> String {
+    /// named the same each time; a real vehicle's type name for its
+    /// `MAV_TYPE` (FB-335), never one another real vehicle went by, nor one
+    /// a vehicle known only by its logs goes by (S459). `except` is the
+    /// vehicle being named, which gets its own name back.
+    pub(crate) fn unchosen_name(
+        &self,
+        link_id: &str,
+        vehicle_type: &str,
+        except: Option<&str>,
+    ) -> String {
         let others = || {
             self.state
                 .vehicles
@@ -752,7 +842,7 @@ impl Engine {
             .iter()
             .filter(|(_, id)| Some(id.as_str()) != except)
             .map(|(word, _)| word.as_str());
-        callsign(others().chain(retired))
+        type_name(vehicle_type, others().chain(retired))
     }
 
     /// Nothing is heard until the data plane reports again: every vehicle

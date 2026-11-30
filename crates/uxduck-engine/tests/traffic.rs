@@ -323,8 +323,8 @@ fn a_flooding_source_is_paused_and_named_while_the_others_carry_on() {
         .notifications
         .values()
         .find(|n| n.condition.as_deref() == Some("traffic-flood:vehicle:alpha"))
-        .expect("a warning naming Alpha");
-    assert_eq!(warned.title, "Alpha's traffic is paused");
+        .expect("a warning naming Copter");
+    assert_eq!(warned.title, "Copter's traffic is paused");
 
     clock.advance(31_000_000);
     engine.expire_traffic(clock.now());
@@ -343,7 +343,7 @@ fn a_flooding_source_is_paused_and_named_while_the_others_carry_on() {
             n.condition.as_deref() == Some("traffic-flood:vehicle:alpha")
                 && serde_json::to_value(n.state).unwrap() == json!("active")
         }),
-        "the warning clears once Alpha is heard again"
+        "the warning clears once Copter is heard again"
     );
 }
 
@@ -612,7 +612,7 @@ fn traffic_alerts_ignore_arming_and_clear_once_past() {
     assert_eq!(
         warned(&engine),
         [(
-            "T5 near Alpha".to_owned(),
+            "T5 near Copter".to_owned(),
             "1.1 km away, 120 m above. Traffic is never complete: look out as well.".to_owned()
         )]
     );

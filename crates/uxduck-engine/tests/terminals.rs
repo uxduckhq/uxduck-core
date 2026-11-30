@@ -256,7 +256,7 @@ fn engine_with(state: State, journal: &Journal) -> Engine {
 }
 
 impl Harness {
-    /// A daemon with `ssh`, a vehicle heard and named Alpha, and nobody
+    /// A daemon with `ssh`, a vehicle heard and named Copter, and nobody
     /// connected.
     fn new() -> Self {
         let journal = Journal::default();
@@ -825,7 +825,7 @@ fn missing_pieces_say_so_before_anything_runs() {
         error(&reply),
         (
             "invalid-value",
-            "Vision has not been checked yet, so UXDuck does not know its host key. Check it first on Alpha's page."
+            "Vision has not been checked yet, so UXDuck does not know its host key. Check it first on Copter's page."
         )
     );
     let reply = h.call(&mut cli, "terminal/open", open("cc-nope"));
@@ -1151,10 +1151,10 @@ fn a_terminal_from_another_computer_is_held_and_asked_in_the_operators_words() {
     assert_eq!(approval.client_name, PHONE);
     assert_eq!(approval.capability, Capability::Terminal);
     assert_eq!(approval.method, "terminal/open");
-    assert_eq!(approval.summary, "open a terminal on Alpha › Camera Pi");
+    assert_eq!(approval.summary, "open a terminal on Copter › Camera Pi");
     assert_eq!(
         approval.question.as_deref(),
-        Some("iPhone (192.168.1.31) wants a terminal on Alpha › Camera Pi")
+        Some("iPhone (192.168.1.31) wants a terminal on Copter › Camera Pi")
     );
     assert_eq!(approval.deadline_us, NOW_US + DEADLINE_US);
     let notice = h
@@ -1167,7 +1167,7 @@ fn a_terminal_from_another_computer_is_held_and_asked_in_the_operators_words() {
         .expect("a notice");
     assert_eq!(
         notice.title,
-        "iPhone (192.168.1.31) wants a terminal on Alpha › Camera Pi"
+        "iPhone (192.168.1.31) wants a terminal on Copter › Camera Pi"
     );
     assert_eq!(
         notice.body.as_deref(),
@@ -1697,7 +1697,7 @@ fn an_agent_is_refused_whatever_it_was_allowed_and_asking_runs_no_command() {
         error(&reply),
         (
             "invalid-value",
-            "Vision has not been checked yet, so UXDuck does not know its host key. Check it first on Alpha's page."
+            "Vision has not been checked yet, so UXDuck does not know its host key. Check it first on Copter's page."
         )
     );
     let reply = h.call(
@@ -1721,14 +1721,14 @@ fn an_agent_is_refused_whatever_it_was_allowed_and_asking_runs_no_command() {
     assert!(tool.answer_to(asked).is_none());
     assert_eq!(
         h.pending().question.as_deref(),
-        Some("ground-tool wants a terminal on Alpha › Camera Pi")
+        Some("ground-tool wants a terminal on Copter › Camera Pi")
     );
 }
 
 // S425, ADR-0065 T14: an agent runs one command on a companion computer.
 
 const AGENT: &str = "Claude Code";
-const RUN_QUESTION: &str = "Claude Code wants to run a command on Alpha › Camera Pi";
+const RUN_QUESTION: &str = "Claude Code wants to run a command on Copter › Camera Pi";
 const RUN_BODY: &str = "Read all of the command first. It runs as Camera Pi's SSH user, and what it prints goes to Claude Code and its AI model. Allow for this connection and Always allow also let Claude Code run later commands on any companion computer without showing them to you first. Each one is listed on its computer's card. Not allowed in 60 s if nobody answers.";
 const RUN_NOT_ALLOWED: &str = "The operator did not allow this command, so it was not run. Tell the person, and do not ask again unless they ask.";
 const RUN_NOBODY: &str = "Nobody answered on the computer UXDuck runs on in time, so the command was not run. Tell the person, and do not ask again unless they ask.";
@@ -1880,7 +1880,7 @@ fn an_agents_command_is_held_and_the_operator_is_shown_the_exact_command() {
     assert_eq!(approval.client_name, AGENT);
     assert_eq!(approval.capability, Capability::Terminal);
     assert_eq!(approval.method, "computer/run");
-    assert_eq!(approval.summary, "run a command on Alpha › Camera Pi");
+    assert_eq!(approval.summary, "run a command on Copter › Camera Pi");
     assert_eq!(approval.question.as_deref(), Some(RUN_QUESTION));
     assert_eq!(approval.shell_command.as_deref(), Some(command));
     assert_eq!(approval.deadline_us, NOW_US + DEADLINE_US);
@@ -2436,13 +2436,13 @@ fn what_a_command_needs_is_said_before_an_operator_is_asked() {
             json!({ "computerId": "cc-nothing", "command": "id" }),
             "not-found",
             format!(
-                "No companion computer has the id cc-nothing. The companion computers are: Camera Pi ({computer}) on Alpha, Vision ({unchecked}) on Alpha."
+                "No companion computer has the id cc-nothing. The companion computers are: Camera Pi ({computer}) on Copter, Vision ({unchecked}) on Copter."
             ),
         ),
         (
             json!({ "computerId": unchecked, "command": "id" }),
             "invalid-value",
-            "Vision has not been checked yet, so UXDuck does not know its host key. A person checks it first on Alpha's page.".to_owned(),
+            "Vision has not been checked yet, so UXDuck does not know its host key. A person checks it first on Copter's page.".to_owned(),
         ),
         (
             json!({ "computerId": computer, "command": "  \n" }),
@@ -2526,7 +2526,7 @@ fn the_answer_holds_both_streams_apart_the_exit_status_and_what_ssh_said() {
     // key that is not the one UXDuck saw.
     let asked = h.run(&mut agent, &computer, "uptime");
     let terminal = h.started("uptime");
-    let why = "Camera Pi's host key is not the one UXDuck saw when it checked it. Check it again on Alpha's page.";
+    let why = "Camera Pi's host key is not the one UXDuck saw when it checked it. Check it again on Copter's page.";
     h.engine.computer_ran(
         &terminal,
         RunReport {
@@ -2923,7 +2923,7 @@ fn the_journal_keeps_who_ran_what_where_and_how_it_ended_and_never_what_it_print
         ComputerRun {
             id: terminal.clone(),
             vehicle_id: "v".into(),
-            vehicle_name: "Alpha".into(),
+            vehicle_name: "Copter".into(),
             computer_id: computer.clone(),
             computer_name: "Camera Pi".into(),
             client_id: record.clone(),
@@ -3006,7 +3006,7 @@ fn an_operator_reads_what_agents_ran_and_nobody_else_does() {
     for run in runs {
         assert_eq!(run["computerId"], computer.as_str());
         assert_eq!(run["computerName"], "Camera Pi");
-        assert_eq!(run["vehicleName"], "Alpha");
+        assert_eq!(run["vehicleName"], "Copter");
         assert_eq!(run["clientId"], record.as_str());
         assert_eq!(run["clientName"], AGENT);
         assert_eq!(run["shownFirst"], false);

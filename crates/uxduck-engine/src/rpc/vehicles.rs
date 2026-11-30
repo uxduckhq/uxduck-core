@@ -1202,11 +1202,11 @@ fn save_vehicle(
                 "a vehicle name has up to 64 characters",
             ));
         }
-        // An empty name puts back one nobody chose: a callsign, or a
+        // An empty name puts back one nobody chose: a type name, or a
         // simulation's "Sim n" (maintainer, 2026-10-07; callsigns
-        // 2026-10-10; simulations 2026-10-28).
+        // 2026-10-10; simulations 2026-10-28; type names 2026-11-29).
         vehicle.name = if name.is_empty() {
-            engine.unchosen_name(&vehicle.link_id, Some(&vehicle.id))
+            engine.unchosen_name(&vehicle.link_id, &vehicle.vehicle_type, Some(&vehicle.id))
         } else {
             name.to_owned()
         };

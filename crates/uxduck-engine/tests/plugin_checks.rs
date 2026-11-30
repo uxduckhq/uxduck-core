@@ -515,7 +515,7 @@ fn a_plugins_check_follows_the_checklist_and_only_warns_until_a_person_allows_it
     assert_eq!(waiting["status"], "waiting");
     assert_eq!(
         waiting["detail"],
-        "The Wind check plugin hasn't reported on Alpha yet."
+        "The Wind check plugin hasn't reported on Copter yet."
     );
     assert_eq!(
         waiting["fix"],
@@ -556,7 +556,7 @@ fn a_plugins_check_follows_the_checklist_and_only_warns_until_a_person_allows_it
     assert_eq!(refused["preflight"][0]["id"], WIND);
     assert_eq!(
         refused["detail"],
-        "Take off wasn't sent to Alpha: 1 check that holds the launch doesn't pass: Wind under \
+        "Take off wasn't sent to Copter: 1 check that holds the launch doesn't pass: Wind under \
          8 m/s (Wind check) (Over 8 m/s). Fix it, or hold Take off anyway to launch past it."
     );
 
@@ -638,7 +638,7 @@ fn a_stale_report_and_a_plugin_that_is_off_or_stopped_leave_the_check_unknown_an
         .plugin_described("wind-check", Description { panels: Vec::new() });
     assert_eq!(
         b.check(WIND)["detail"],
-        "The Wind check plugin hasn't reported on Alpha yet."
+        "The Wind check plugin hasn't reported on Copter yet."
     );
     assert_eq!(b.try_launch()["reason"], "preflight");
     b.wind(ReportedStatus::Pass, "Under 8 m/s.");
@@ -796,7 +796,7 @@ fn only_a_person_answers_and_an_agents_launch_lists_the_plugins_check() {
     assert_eq!(approval.preflight[0].id, WIND);
     assert_eq!(
         approval.summary,
-        "take off Alpha past 1 failing preflight check: Wind under 8 m/s (Wind check)"
+        "take off Copter past 1 failing preflight check: Wind under 8 m/s (Wind check)"
     );
 
     // The plugin's own launch is held the same way.

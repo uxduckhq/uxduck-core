@@ -1245,7 +1245,7 @@ fn controller_input_passes_with_a_controller_from_uxduck_unless_rc_alone_is_aske
             },
         )
     };
-    let name = "Charlie";
+    let name = "Rover";
     assert_eq!(
         receiving(None),
         format!("pass: {name} takes Xbox's input from UXDuck as RC.")
@@ -1934,7 +1934,7 @@ fn a_controller_is_claimed_and_follows_selection_wherever_its_sticks_are() {
     let claimed = call(&mut engine, &mut ui, "controller/claim", follow);
     assert_eq!(claimed["result"]["target"], "v1", "{claimed}");
     assert_eq!(orders.take(), ["route g1 v1 1"]);
-    assert!(titles(&engine).contains(&"Xbox now drives Alpha".to_owned()));
+    assert!(titles(&engine).contains(&"Xbox now drives Copter".to_owned()));
 
     // Others may not take it: an agent never, another operator not while held.
     let mut agent = connect(&mut engine, "agent");
@@ -2198,7 +2198,7 @@ fn one_controller_per_vehicle_buttons_send_commands_and_a_lost_client_releases()
         taken["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("Xbox already drives Alpha")
+            .contains("Xbox already drives Copter")
     );
     orders.take();
 
@@ -2217,7 +2217,7 @@ fn one_controller_per_vehicle_buttons_send_commands_and_a_lost_client_releases()
     // The claiming window goes: it keeps driving for the grace, in case
     // the window is reloading, then is released and people are told.
     engine.disconnect(ui.id);
-    assert!(orders.take().is_empty(), "still driving Alpha");
+    assert!(orders.take().is_empty(), "still driving Copter");
     assert!(engine.state().controllers["g1"].claim.is_some());
     let busy = call(
         &mut engine,
@@ -2288,7 +2288,7 @@ fn the_same_operator_takes_a_controller_over_from_another_window_still_flying() 
     orders.take();
 
     // A window left open somewhere: another of Ana's, in a browser, takes it
-    // with its sticks pushed, and it keeps flying Alpha on its route.
+    // with its sticks pushed, and it keeps flying Copter on its route.
     let browser = Trust::PairedBrowser {
         origin: "http://127.0.0.1:45000".into(),
     };
@@ -2384,7 +2384,7 @@ fn the_same_operator_takes_a_controller_over_from_another_window_still_flying() 
     );
     assert_eq!(taken["result"]["target"], "v1", "{taken}");
     engine.expire_detached_claims(1_000 + CLAIM_GRACE_US);
-    assert!(orders.take().is_empty(), "still driving Alpha");
+    assert!(orders.take().is_empty(), "still driving Copter");
     assert!(engine.state().controllers["g1"].claim.is_some());
 
     // Nothing to take over once released; keyboards stay with their page.
@@ -3805,7 +3805,7 @@ fn a_reloaded_window_takes_back_its_controller_still_driving() {
     let mut cli = connect(&mut engine, "operator-cli");
     assert!(engine.state().controllers["g1"].claim.is_some());
     let mut again = connect(&mut engine, "operator-ui");
-    assert!(orders.take().is_empty(), "never stopped driving Alpha");
+    assert!(orders.take().is_empty(), "never stopped driving Copter");
     let controller = &engine.state().controllers["g1"];
     assert_eq!(controller.target.as_deref(), Some("v1"));
     let claim = controller.claim.clone().unwrap();
@@ -4712,7 +4712,7 @@ fn a_switch_to_a_mapping_that_reads_nothing_waits() {
     );
 }
 
-/// Alpha heard again, armed or not, as `presence`.
+/// Copter heard again, armed or not, as `presence`.
 fn observe_v1(engine: &mut Engine, armed: bool, presence: Presence) {
     let link_id = engine.state().vehicles["v1"].link_id.clone();
     engine.vehicle_observed(Observation {
@@ -4824,7 +4824,7 @@ fn a_controller_arms_disarms_and_toggles_with_holds_shown_and_refusals_said() {
     assert!(
         titles(&engine)
             .iter()
-            .any(|t| t == "UXDuck held back Set mode GUIDED from Xbox to Alpha"),
+            .any(|t| t == "UXDuck held back Set mode GUIDED from Xbox to Copter"),
         "{:?}",
         titles(&engine)
     );
@@ -5364,7 +5364,7 @@ fn a_flying_controllers_battery_is_shown_and_warned_once_per_level() {
     assert_eq!(
         low.body.as_deref(),
         Some(
-            "Xbox reports 15% left while it flies Alpha. Charge it or plug it in before it runs out and stops flying Alpha."
+            "Xbox reports 15% left while it flies Copter. Charge it or plug it in before it runs out and stops flying Copter."
         )
     );
 

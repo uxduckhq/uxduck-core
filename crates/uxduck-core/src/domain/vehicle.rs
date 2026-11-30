@@ -286,25 +286,81 @@ pub const CALLSIGNS: [&str; 26] = [
     "Uniform", "Victor", "Whiskey", "X-ray", "Yankee", "Zulu",
 ];
 
-/// A name for a vehicle nobody has named: the first callsign no other
-/// vehicle goes by, then "Alpha 2" and on once all 26 are taken.
+/// The words UXDuck names a real vehicle with before anyone does, after
+/// what it is (FB-335, maintainer, 2026-11-29: "Alpha" did not say which
+/// vehicle was the new one): `type_word` gives one for each `MAV_TYPE`.
+pub const TYPE_NAMES: [&str; 10] = [
+    "Plane",
+    "Copter",
+    "Helicopter",
+    "VTOL",
+    "Rover",
+    "Boat",
+    "Sub",
+    "Blimp",
+    "Antenna tracker",
+    "Vehicle",
+];
+
+/// A vehicle's `MAV_TYPE`, as decoded, in the word its name starts with:
+/// the vehicle words Setup's firmware list uses (Copter, Helicopter,
+/// Plane, Rover, Sub, Blimp), with Boat and VTOL for the types it has no
+/// firmware of their own for, and "Vehicle" for any other.
 #[must_use]
-pub fn callsign<'a>(taken: impl IntoIterator<Item = &'a str>) -> String {
+pub fn type_word(vehicle_type: &str) -> &'static str {
+    match vehicle_type {
+        "FixedWing" => "Plane",
+        "Quadrotor" | "Hexarotor" | "Octorotor" | "Tricopter" | "Coaxial" | "Decarotor"
+        | "Dodecarotor" | "GenericMultirotor" => "Copter",
+        "Helicopter" => "Helicopter",
+        t if t.starts_with("Vtol") => "VTOL",
+        "GroundRover" => "Rover",
+        "SurfaceBoat" => "Boat",
+        "Submarine" => "Sub",
+        "Airship" => "Blimp",
+        "AntennaTracker" => "Antenna tracker",
+        _ => "Vehicle",
+    }
+}
+
+/// A name for a real vehicle nobody has named: its type's word, or the
+/// first of "Rover 2", "Rover 3" and on that no other vehicle goes by.
+#[must_use]
+pub fn type_name<'a>(vehicle_type: &str, taken: impl IntoIterator<Item = &'a str>) -> String {
+    let word = type_word(vehicle_type);
     let taken: std::collections::HashSet<&str> = taken.into_iter().collect();
-    // Enough rounds for more names than are taken, so one is free.
-    let rounds = u32::try_from(taken.len() / CALLSIGNS.len() + 1).unwrap_or(u32::MAX);
-    (1..=rounds)
-        .flat_map(|round| {
-            CALLSIGNS.iter().map(move |word| {
-                if round == 1 {
-                    (*word).to_owned()
-                } else {
-                    format!("{word} {round}")
-                }
-            })
+    // One more number than names are taken, so one is free.
+    (1..=taken.len() + 1)
+        .map(|n| {
+            if n == 1 {
+                word.to_owned()
+            } else {
+                format!("{word} {n}")
+            }
         })
         .find(|name| !taken.contains(name.as_str()))
-        .unwrap_or_else(|| CALLSIGNS[0].to_owned())
+        .unwrap_or_else(|| word.to_owned())
+}
+
+/// Whether UXDuck gave this name to a real vehicle: a type name, alone or
+/// numbered ("Rover 2"), or a callsign, which vehicles named before
+/// FB-335 keep.
+#[must_use]
+pub fn is_given_name(name: &str) -> bool {
+    is_callsign(name) || is_type_name(name)
+}
+
+/// Whether this is a type name, alone or numbered from 2 ("Rover 2").
+#[must_use]
+pub fn is_type_name(name: &str) -> bool {
+    let (word, number) = name.rsplit_once(' ').unwrap_or((name, ""));
+    if TYPE_NAMES.contains(&name) {
+        return true;
+    }
+    TYPE_NAMES.contains(&word)
+        && number
+            .parse::<u32>()
+            .is_ok_and(|n| n >= 2 && !number.starts_with('0'))
 }
 
 /// Whether UXDuck gave this name: a callsign, alone or with a round
@@ -322,8 +378,8 @@ pub fn is_callsign(name: &str) -> bool {
 /// A name for a simulation nobody has named: "Sim" and its instance
 /// counted from 1, so simulations started together are named the same
 /// each time, or the first free "Sim n" when that one is taken or the
-/// instance is unknown. Callsigns are for real vehicles, so a simulation
-/// never looks like one (maintainer, 2026-10-28).
+/// instance is unknown. Callsigns and type names are for real vehicles,
+/// so a simulation never looks like one (maintainer, 2026-10-28).
 #[must_use]
 pub fn simulation_name<'a>(
     instance: Option<usize>,
@@ -345,13 +401,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn callsigns_take_the_first_free_word() {
-        assert_eq!(callsign([]), "Alpha");
-        assert_eq!(callsign(["Alpha", "Charlie"]), "Bravo");
-        assert_eq!(callsign(["Bravo", "My plane"]), "Alpha");
-        let all: Vec<&str> = CALLSIGNS.to_vec();
-        assert_eq!(callsign(all.iter().copied()), "Alpha 2");
-        assert_eq!(callsign(all.iter().copied().chain(["Alpha 2"])), "Bravo 2");
+    fn type_names_take_the_first_free_number() {
+        assert_eq!(type_name("GroundRover", []), "Rover");
+        assert_eq!(type_name("GroundRover", ["Rover"]), "Rover 2");
+        assert_eq!(type_name("GroundRover", ["Rover", "Rover 3"]), "Rover 2");
+        assert_eq!(type_name("FixedWing", ["Rover", "Alpha"]), "Plane");
+        assert_eq!(type_name("Hexarotor", ["Copter"]), "Copter 2");
+        assert_eq!(type_name("VtolTiltrotor", []), "VTOL");
+        assert_eq!(type_name("Generic", []), "Vehicle");
+        assert_eq!(type_name("", ["Vehicle"]), "Vehicle 2");
+    }
+
+    #[test]
+    fn given_names_are_type_names_or_callsigns() {
+        for name in [
+            "Rover",
+            "Rover 2",
+            "Antenna tracker 3",
+            "Vehicle",
+            "Alpha",
+            "X-ray 3",
+        ] {
+            assert!(is_given_name(name), "{name}");
+        }
+        for name in [
+            "Rover 1", "Rover 02", "Rovers", "My rover", "Sim 1", "Antenna",
+        ] {
+            assert!(!is_given_name(name), "{name}");
+        }
     }
 
     #[test]

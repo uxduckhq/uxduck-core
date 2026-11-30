@@ -335,6 +335,7 @@ fn action(action: n::Action) -> Option<nd::Action> {
             vehicle_id,
             link_id,
         },
+        n::Action::RenameVehicle { vehicle_id } => nd::Action::RenameVehicle { vehicle_id },
     })
 }
 

@@ -384,6 +384,9 @@ export type Action = {
     linkId: string;
     type: 'use-connection';
     vehicleId: string;
+} | {
+    type: 'rename-vehicle';
+    vehicleId: string;
 };
 
 /**

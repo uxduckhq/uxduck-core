@@ -563,7 +563,7 @@ fn a_simulations_take_off_waits_until_it_knows_where_it_is() {
     assert_eq!(check["severity"], "block");
     assert_eq!(
         check["detail"],
-        "Alpha is still starting: it can take off once it knows where it is, in a few seconds."
+        "Copter is still starting: it can take off once it knows where it is, in a few seconds."
     );
     assert_eq!(gating(&b.checks()), ["uxduck:simulation-position"]);
     let receipt = b.launch(None);
@@ -590,7 +590,7 @@ fn a_simulation_that_has_not_said_where_it_is_waits_to_take_off() {
     assert_eq!(check["severity"], "block");
     assert_eq!(
         check["detail"],
-        "Alpha hasn't said yet whether it knows where it is."
+        "Copter hasn't said yet whether it knows where it is."
     );
     assert_eq!(gating(&b.checks()), ["uxduck:simulation-position"]);
     let receipt = b.launch(None);
@@ -613,7 +613,7 @@ fn a_simulations_ekf_status_counts_for_5_s() {
     assert_eq!(check["status"], "waiting");
     assert_eq!(
         check["detail"],
-        "Alpha hasn't said for over 5 s whether it knows where it is."
+        "Copter hasn't said for over 5 s whether it knows where it is."
     );
     assert_eq!(gating(&b.checks()), ["uxduck:simulation-position"]);
     let receipt = b.launch(None);
@@ -628,7 +628,7 @@ fn a_simulations_ekf_status_counts_for_5_s() {
     b.telemetry("arming.ready", 1.0);
     let check = b.check("uxduck:simulation-position");
     assert_eq!(check["status"], "pass");
-    assert_eq!(check["detail"], "Alpha knows where it is.");
+    assert_eq!(check["detail"], "Copter knows where it is.");
     assert!(gating(&b.checks()).is_empty());
     let receipt = b.launch(None);
     assert_eq!(receipt["result"]["status"], "accepted", "{receipt}");
@@ -686,14 +686,14 @@ fn px4s_report_says_what_holds_the_mode_it_is_in() {
     assert_eq!(held["status"], "fail", "{held}");
     assert_eq!(held["severity"], "block", "{held}");
     assert_eq!(
-        held["detail"], "Alpha says it can't arm in Takeoff until this clears.",
+        held["detail"], "Copter says it can't arm in Takeoff until this clears.",
         "{held}"
     );
     let warned = b.check("vehicle:No manual control input");
     assert_eq!(warned["severity"], "warn", "{warned}");
     assert_eq!(
         warned["detail"],
-        "Alpha warns about this. Connect and enable stick input or use autonomous mode.",
+        "Copter warns about this. Connect and enable stick input or use autonomous mode.",
         "{warned}"
     );
     assert!(
@@ -848,7 +848,7 @@ fn home_is_where_the_vehicle_is_counts_at_the_launch_and_offers_to_set_it() {
     assert_eq!(check["group"], "Home");
     assert_eq!(
         check["detail"],
-        "Alpha has no home yet. It sets one once it knows where it is."
+        "Copter has no home yet. It sets one once it knows where it is."
     );
     assert!(check.get("fix").is_none(), "{check}");
     let setting = &b.checks()["settings"][8];
@@ -859,12 +859,12 @@ fn home_is_where_the_vehicle_is_counts_at_the_launch_and_offers_to_set_it() {
     b.home(-35.0, 149.0);
     let check = b.check("uxduck:home");
     assert_eq!(check["status"], "unknown", "{check}");
-    assert_eq!(check["detail"], "Alpha hasn't said where it is.");
+    assert_eq!(check["detail"], "Copter hasn't said where it is.");
     // About 9 m away: where it is.
     b.at(-35.0, 149.0001);
     let check = b.check("uxduck:home");
     assert_eq!(check["status"], "pass", "{check}");
-    assert_eq!(check["detail"], "Home is within 50 m of Alpha.");
+    assert_eq!(check["detail"], "Home is within 50 m of Copter.");
     // Carried about 110 m while disarmed: most autopilots move home when
     // they arm, so it is no warning yet, and says why (maintainer,
     // 2026-11-13).
@@ -873,7 +873,7 @@ fn home_is_where_the_vehicle_is_counts_at_the_launch_and_offers_to_set_it() {
     assert_eq!(check["status"], "pass", "{check}");
     assert_eq!(
         check["detail"],
-        "Home is more than 50 m from Alpha. Most autopilots move it here when they arm, so UXDuck reads it again once Alpha is armed."
+        "Home is more than 50 m from Copter. Most autopilots move it here when they arm, so UXDuck reads it again once Copter is armed."
     );
     assert!(check.get("fix").is_none(), "{check}");
     // Set to hold, a far home holds neither arming nor a launch from
@@ -893,7 +893,7 @@ fn home_is_where_the_vehicle_is_counts_at_the_launch_and_offers_to_set_it() {
     assert_eq!(check["status"], "fail", "{check}");
     assert_eq!(
         check["detail"],
-        "Home is more than 50 m from Alpha. A return goes to home."
+        "Home is more than 50 m from Copter. A return goes to home."
     );
     assert_eq!(check["fix"]["type"], "home");
     assert_eq!(check["gates"], true);
@@ -907,7 +907,7 @@ fn home_is_where_the_vehicle_is_counts_at_the_launch_and_offers_to_set_it() {
     b.configure(json!({ "check": "home", "threshold": 200.0 }));
     let check = b.check("uxduck:home");
     assert_eq!(check["status"], "pass", "{check}");
-    assert_eq!(check["detail"], "Home is within 200 m of Alpha.");
+    assert_eq!(check["detail"], "Home is within 200 m of Copter.");
     // Home moved to the vehicle, as Set home here does.
     b.configure(json!({ "check": "home", "threshold": null }));
     assert_eq!(b.check("uxduck:home")["status"], "fail");
@@ -926,7 +926,7 @@ fn warnings_never_stop_arming_or_a_launch() {
     assert_eq!(check["gates"], false);
     assert_eq!(
         check["detail"],
-        "Ridge survey is chosen, but it isn't on Alpha yet."
+        "Ridge survey is chosen, but it isn't on Copter yet."
     );
     assert_eq!(check["fix"], json!({ "type": "plan", "planId": plan }));
     let receipt = b.arm(None);
@@ -970,8 +970,8 @@ fn a_check_set_to_hold_refuses_a_launch_from_the_window_and_the_cli_and_never_ar
     assert_eq!(result["preflight"][0]["id"], "uxduck:plan");
     assert_eq!(
         result["detail"],
-        "Take off wasn't sent to Alpha: 1 check that holds the launch doesn't pass: Plan on \
-         the vehicle (Ridge survey is chosen, but it isn't on Alpha yet). Fix it, or hold Take \
+        "Take off wasn't sent to Copter: 1 check that holds the launch doesn't pass: Plan on \
+         the vehicle (Ridge survey is chosen, but it isn't on Copter yet). Fix it, or hold Take \
          off anyway to launch past it."
     );
     assert!(b.wire.take().is_empty(), "nothing reached the vehicle");
@@ -1107,7 +1107,7 @@ fn an_agents_launch_waits_for_an_operator_who_sees_the_checks() {
     assert!(held.is_none(), "held: {held:?}");
     let approval = b.engine.state().approvals.values().next().cloned().unwrap();
     assert!(approval.preflight.is_empty(), "{approval:?}");
-    assert_eq!(approval.summary, "arm Alpha");
+    assert_eq!(approval.summary, "arm Copter");
     b.call(
         "approval/resolve",
         json!({ "id": approval.id, "allow": false }),
@@ -1132,7 +1132,7 @@ fn an_agents_launch_waits_for_an_operator_who_sees_the_checks() {
     assert_eq!(approval.preflight[0].id, "uxduck:plan");
     assert_eq!(
         approval.summary,
-        "take off Alpha past 1 failing preflight check: Plan on the vehicle"
+        "take off Copter past 1 failing preflight check: Plan on the vehicle"
     );
     let notice = b
         .engine
@@ -1244,7 +1244,7 @@ fn with_nothing_failing_an_agent_with_control_arms_as_before() {
     );
     let approval = b.engine.state().approvals.values().next().cloned().unwrap();
     assert!(approval.preflight.is_empty());
-    assert_eq!(approval.summary, "arm Alpha");
+    assert_eq!(approval.summary, "arm Copter");
     b.call(
         "approval/resolve",
         json!({ "id": approval.id, "allow": true, "remember": "always" }),
@@ -1373,7 +1373,7 @@ fn a_check_set_to_hold_that_is_unknown_or_waiting_holds_a_launch_too() {
     b.telemetry("terrain.loaded", 40.0);
     let terrain = b.check("uxduck:terrain");
     assert_eq!(terrain["status"], "waiting");
-    assert_eq!(terrain["detail"], "Alpha is loading terrain.");
+    assert_eq!(terrain["detail"], "Copter is loading terrain.");
     assert_eq!(b.launch(None)["result"]["reason"], "preflight");
     assert_eq!(b.arm(None)["result"]["status"], "accepted");
     // Loaded: it takes off.
@@ -1444,7 +1444,7 @@ fn a_running_procedure_and_a_restart_due_warn_and_hold_the_launch_once_set_to() 
     assert_eq!(restart["status"], "fail", "{restart}");
     assert_eq!(
         restart["detail"],
-        "The compass calibration takes effect once Alpha restarts."
+        "The compass calibration takes effect once Copter restarts."
     );
     assert_eq!(restart["gates"], false, "it only warns until set to hold");
     b.configure(json!({ "check": "restart", "severity": "block" }));
@@ -1525,16 +1525,16 @@ fn the_link_the_controller_and_the_cameras() {
     });
     assert_eq!(
         b.check("uxduck:link")["detail"],
-        "UXDuck can't hear Alpha right now."
+        "UXDuck can't hear Copter right now."
     );
     // No controller drives it; no camera records with it.
     assert_eq!(
         b.check("uxduck:controller")["detail"],
-        "No controller drives Alpha."
+        "No controller drives Copter."
     );
     assert_eq!(
         b.check("uxduck:recording")["detail"],
-        "No camera records with Alpha."
+        "No camera records with Copter."
     );
 }
 
@@ -1546,26 +1546,26 @@ fn the_rc_receiver_check_is_what_the_vehicle_says_of_its_rc_input() {
     assert_eq!(rc["status"], "unknown");
     assert_eq!(rc["severity"], "warn");
     assert_eq!(rc["gates"], false);
-    assert_eq!(rc["detail"], "Alpha hasn't said whether it has RC input.");
+    assert_eq!(rc["detail"], "Copter hasn't said whether it has RC input.");
     b.rc("Not seen");
     let rc = b.check("uxduck:rc-receiver");
     assert_eq!(rc["status"], "fail");
     assert_eq!(
         rc["detail"],
-        "Alpha has had no RC input since it started. Check its transmitter is on and bound."
+        "Copter has had no RC input since it started. Check its transmitter is on and bound."
     );
     assert_eq!(rc["fix"], json!({ "type": "setup", "row": "radio" }));
     assert_eq!(rc["gates"], false);
     b.rc("Receiving");
     let rc = b.check("uxduck:rc-receiver");
     assert_eq!(rc["status"], "pass");
-    assert_eq!(rc["detail"], "Alpha is receiving RC input.");
+    assert_eq!(rc["detail"], "Copter is receiving RC input.");
     b.rc("Signal lost");
     let rc = b.check("uxduck:rc-receiver");
     assert_eq!(rc["status"], "fail");
     assert_eq!(
         rc["detail"],
-        "Alpha has lost its RC signal. Check its transmitter is on and in range."
+        "Copter has lost its RC signal. Check its transmitter is on and in range."
     );
     assert_eq!(rc["fix"], json!({ "type": "setup", "row": "radio" }));
     // A person may have it hold the launch. Arm is never held.
@@ -1622,14 +1622,14 @@ fn controller_input_takes_rc_the_link_or_either_as_a_person_sets_it() {
     assert_eq!(rc["status"], "fail");
     assert_eq!(
         rc["detail"],
-        "No controller drives Alpha from UXDuck. Choose one in Controls."
+        "No controller drives Copter from UXDuck. Choose one in Controls."
     );
     assert_eq!(rc["fix"], json!({ "type": "controllers" }));
     // Its own receiver alone: what the vehicle says.
     b.configure(json!({ "check": "rc-receiver", "input": "rc" }));
     let rc = b.check("uxduck:rc-receiver");
     assert_eq!(rc["status"], "pass");
-    assert_eq!(rc["detail"], "Alpha is receiving RC input.");
+    assert_eq!(rc["detail"], "Copter is receiving RC input.");
     // Either again is the default, and nothing is kept for it.
     b.configure(json!({ "check": "rc-receiver", "input": "either" }));
     assert_eq!(input(&mut b), "either");
@@ -1651,9 +1651,9 @@ fn the_plan_on_the_vehicle_is_the_one_chosen_verified_and_unchanged() {
     let field = b.plan("Field loop");
     assert_eq!(
         b.check("uxduck:plan")["detail"],
-        "No plan chosen for Alpha."
+        "No plan chosen for Copter."
     );
-    // Ridge survey was uploaded to Alpha and read back the same.
+    // Ridge survey was uploaded to Copter and read back the same.
     let at = b.time.now() + S;
     b.time.advance(2 * S);
     let (ridge_id, field_id) = (ridge.clone(), field.clone());
@@ -1674,7 +1674,7 @@ fn the_plan_on_the_vehicle_is_the_one_chosen_verified_and_unchanged() {
     });
     let check = b.check("uxduck:plan");
     assert_eq!(check["status"], "pass", "{check}");
-    assert_eq!(check["detail"], "Ridge survey, verified on Alpha.");
+    assert_eq!(check["detail"], "Ridge survey, verified on Copter.");
     assert_eq!(b.checks()["planId"], json!(ridge));
 
     // The demo: another plan chosen, made blocking.
@@ -1683,7 +1683,7 @@ fn the_plan_on_the_vehicle_is_the_one_chosen_verified_and_unchanged() {
     assert_eq!(check["status"], "fail");
     assert_eq!(
         check["detail"],
-        "Field loop is chosen, but Alpha has Ridge survey."
+        "Field loop is chosen, but Copter has Ridge survey."
     );
     assert_eq!(b.launch(None)["result"]["reason"], "preflight");
     // Flown by hand: no plan.
@@ -1709,7 +1709,7 @@ fn the_plan_on_the_vehicle_is_the_one_chosen_verified_and_unchanged() {
     );
     assert_eq!(
         b.check("uxduck:plan")["detail"],
-        "Alpha's mission changed after Ridge survey was uploaded."
+        "Copter's mission changed after Ridge survey was uploaded."
     );
     let missing = b.call(
         "preflight/configure",
@@ -1880,7 +1880,7 @@ fn held_before_its_first_step(airframe: &str, heard: impl FnOnce(&mut Bench)) {
     assert_eq!(result["preflight"][0]["id"], "uxduck:plan", "{airframe}");
     assert!(
         result["detail"].as_str().unwrap().starts_with(
-            "Take off wasn't sent to Alpha: 1 check that holds the launch doesn't pass: Plan on the vehicle"
+            "Take off wasn't sent to Copter: 1 check that holds the launch doesn't pass: Plan on the vehicle"
         ),
         "{airframe}: {receipt}"
     );
@@ -2030,7 +2030,7 @@ fn held_arming(b: &mut Bench) -> (Client, i64, uxduck_core::domain::approval::Ap
     assert!(held.is_none(), "held: {held:?}");
     assert!(b.wire.take().is_empty());
     let approval = b.engine.state().approvals.values().next().cloned().unwrap();
-    assert_eq!(approval.summary, "arm Alpha");
+    assert_eq!(approval.summary, "arm Copter");
     let id = asker.next_id;
     (asker, id, approval)
 }
@@ -2061,7 +2061,7 @@ fn a_held_commands_asker_is_told_how_long_it_waits_and_an_answer_in_time_sends_i
         asker.queued.iter().collect::<Vec<_>>(),
         [&json!({
             "jsonrpc": "2.0", "method": "request/held",
-            "params": { "id": id, "summary": "arm Alpha", "waitMs": 60_000 }
+            "params": { "id": id, "summary": "arm Copter", "waitMs": 60_000 }
         })]
     );
     // A client that does not say it waits so is told nothing, as before.
@@ -2115,7 +2115,7 @@ fn an_allow_after_the_asker_stopped_waiting_sends_the_vehicle_nothing() {
         withdrawn_notice(&b),
         [(
             format!("{} stopped waiting", approval.client_name),
-            Some("Its request to arm Alpha was withdrawn. Nothing was done.".to_owned())
+            Some("Its request to arm Copter was withdrawn. Nothing was done.".to_owned())
         )]
     );
     let late = b.call(
@@ -2139,7 +2139,7 @@ fn an_allow_after_the_askers_connection_ended_sends_the_vehicle_nothing() {
         withdrawn_notice(&b),
         [(
             format!("{} disconnected", approval.client_name),
-            Some("Its request to arm Alpha was withdrawn. Nothing was done.".to_owned())
+            Some("Its request to arm Copter was withdrawn. Nothing was done.".to_owned())
         )]
     );
     let late = b.call(

@@ -158,7 +158,7 @@ impl Engine {
             .filter(|v| v.replay && v.id != own_replay)
             .map(|v| v.name.clone())
             .collect();
-        let name = self.replay_name(read.simulated, &replaying);
+        let name = self.replay_name(read.simulated, &vehicle_type, &replaying);
         (id, name, vehicle_type)
     }
 

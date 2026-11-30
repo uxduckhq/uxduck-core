@@ -597,7 +597,7 @@ fn rules_over_parameters_and_their_words() {
     assert_eq!(check["status"], "unknown");
     assert_eq!(
         check["detail"],
-        "UXDuck hasn't read ARMING_CHECK from Alpha."
+        "UXDuck hasn't read ARMING_CHECK from Copter."
     );
     b.params(&[("ARMING_CHECK", 0.0)]);
     let check = b.step_check("Arming checks on");
@@ -868,14 +868,14 @@ fn a_copy_from_another_vehicle_is_its_own_from_then_on() {
         "checklist/copy",
         json!({ "vehicleId": "w", "fromVehicleId": "v" }),
     );
-    assert_eq!(copied["checklist"]["copiedFrom"], "Alpha's checklist");
+    assert_eq!(copied["checklist"]["copiedFrom"], "Copter's checklist");
     let steps = copied["checklist"]["steps"].as_array().unwrap().clone();
     assert_eq!(steps.len(), 2);
     assert!(steps[0]["tick"].is_null(), "ticks are never copied");
     assert_eq!(steps[1]["holdS"], 3.0);
     assert_ne!(steps[0]["id"], b.step_id(PROPS), "its own ids");
 
-    // Bravo's changes leave Alpha's as it is, and the other way round.
+    // Bravo's changes leave Copter's as it is, and the other way round.
     let bravo_battery = steps[1]["id"].clone();
     b.ok(
         "checklist/update",
@@ -907,7 +907,7 @@ fn a_copy_from_another_vehicle_is_its_own_from_then_on() {
     assert_eq!(
         replaced["checklist"]["steps"].as_array().unwrap().len(),
         1,
-        "{bravo}: replaced by Alpha's one step"
+        "{bravo}: replaced by Copter's one step"
     );
 }
 
@@ -918,7 +918,7 @@ fn a_checklist_file_round_trips_and_a_pasted_list_becomes_manual_steps() {
     b.tick(PROPS, true);
     let file = b.ok("checklist/export", json!({ "vehicleId": "v" }));
     assert_eq!(file["format"], "uxduck.checklist/1");
-    assert_eq!(file["name"], "Alpha's checklist");
+    assert_eq!(file["name"], "Copter's checklist");
     assert_eq!(
         file["steps"][1],
         json!({ "kind": "rule", "title": BATTERY, "severity": "block", "item": "battery.voltage_v",
@@ -1193,12 +1193,12 @@ fn leaving_the_ground_by_hand_while_a_step_holds_the_launch_warns() {
     assert_eq!(warning.severity, Severity::Warning);
     assert_eq!(
         warning.title,
-        "Alpha took off while 2 checks hold the launch"
+        "Copter took off while 2 checks hold the launch"
     );
     assert_eq!(
         warning.body.as_deref(),
         Some(
-            "UXDuck didn't launch it (it may have been flown by hand): Propellers tight, Battery at least 22.2 V. Set BATT_ARM_VOLT so Alpha holds arming for it itself."
+            "UXDuck didn't launch it (it may have been flown by hand): Propellers tight, Battery at least 22.2 V. Set BATT_ARM_VOLT so Copter holds arming for it itself."
         )
     );
     // Its flight keeps what it left the ground past.
@@ -1288,7 +1288,7 @@ fn the_vehicle_can_hold_the_battery_rule_itself() {
     assert_eq!(offer["held"], false);
     assert_eq!(
         offer["note"],
-        "ARMING_CHECK leaves the battery out, so Alpha doesn't use BATT_ARM_VOLT."
+        "ARMING_CHECK leaves the battery out, so Copter doesn't use BATT_ARM_VOLT."
     );
     // From ArduPilot 4.7, the checks it skips.
     b.params(&[("BATT_ARM_VOLT", 22.2), ("ARMING_SKIPCHK", 0.0)]);
@@ -1298,7 +1298,7 @@ fn the_vehicle_can_hold_the_battery_rule_itself() {
     assert_eq!(offer["held"], false);
     assert_eq!(
         offer["note"],
-        "ARMING_SKIPCHK leaves the battery out, so Alpha doesn't use BATT_ARM_VOLT."
+        "ARMING_SKIPCHK leaves the battery out, so Copter doesn't use BATT_ARM_VOLT."
     );
 }
 
@@ -1340,7 +1340,7 @@ fn a_vehicle_that_never_warns_of_a_low_battery_is_said_in_the_preflight() {
     assert!(unknown["fix"].is_null(), "{unknown}");
     assert_eq!(
         unknown["detail"],
-        "Alpha never warns of a low battery. BATT_LOW_VOLT and BATT_LOW_MAH are both 0, so it says nothing as its battery runs down and never acts on it. UXDuck doesn't know how many cells its battery has, so it suggests no value: set BATT_LOW_VOLT to about 3.5 V a cell, 10.5 V for 3S. BATT_FS_LOW_ACT, 0 now, says what it does then, and UXDuck leaves it as it is."
+        "Copter never warns of a low battery. BATT_LOW_VOLT and BATT_LOW_MAH are both 0, so it says nothing as its battery runs down and never acts on it. UXDuck doesn't know how many cells its battery has, so it suggests no value: set BATT_LOW_VOLT to about 3.5 V a cell, 10.5 V for 3S. BATT_FS_LOW_ACT, 0 now, says what it does then, and UXDuck leaves it as it is."
     );
     assert!(!unknown["detail"].as_str().unwrap().contains(';'));
 
@@ -1374,7 +1374,7 @@ fn a_vehicle_that_never_warns_of_a_low_battery_is_said_in_the_preflight() {
     b.params(&rover(21.0, 0.0, 4.0, 3.0));
     let set = warning(&mut b).unwrap();
     assert_eq!(set["status"], "pass");
-    assert_eq!(set["detail"], "Alpha warns of a low battery at 21 V.");
+    assert_eq!(set["detail"], "Copter warns of a low battery at 21 V.");
     b.params(&rover(0.0, 600.0, 4.0, 3.0));
     assert_eq!(warning(&mut b).unwrap()["status"], "pass");
     // No battery monitor: no row.
@@ -2340,14 +2340,14 @@ fn a_preflight_is_a_run_a_person_starts_and_finishes() {
     );
     assert_eq!(
         locked["error"]["message"],
-        "Alpha's preflight is finished, so “Propellers tight” stays as it is. Reopen it or start a new preflight to change it",
+        "Copter's preflight is finished, so “Propellers tight” stays as it is. Reopen it or start a new preflight to change it",
         "{locked}"
     );
     assert_eq!(locked["error"]["data"]["kind"], "invalid-value");
     let again = b.call("checklist/finish", json!({ "vehicleId": "v" }));
     assert_eq!(
         again["error"]["message"],
-        "Alpha's preflight is finished already. Reopen it or start a new preflight to finish again",
+        "Copter's preflight is finished already. Reopen it or start a new preflight to finish again",
         "{again}"
     );
     assert!(b.tick(AREA, true)["checklist"]["steps"][2]["tick"].is_object());
@@ -2419,7 +2419,7 @@ fn a_preflight_is_a_run_a_person_starts_and_finishes() {
 
 #[test]
 fn a_finished_preflight_keeps_its_list_until_a_person_reopens_it() {
-    const LOCKED: &str = "Alpha's preflight is finished, so its list stays as it is. Reopen it or start a new preflight to change the list";
+    const LOCKED: &str = "Copter's preflight is finished, so its list stays as it is. Reopen it or start a new preflight to change the list";
     const PAYLOAD: &str = "Payload latched";
     let mut b = bench();
     b.ok(
@@ -2433,7 +2433,7 @@ fn a_finished_preflight_keeps_its_list_until_a_person_reopens_it() {
     let early = b.call("checklist/reopen", json!({ "vehicleId": "v" }));
     assert_eq!(
         early["error"]["message"],
-        "Alpha's preflight is not finished, so there is nothing to reopen",
+        "Copter's preflight is not finished, so there is nothing to reopen",
         "{early}"
     );
     b.time.advance(S);
@@ -2693,7 +2693,7 @@ fn the_launch_can_wait_for_a_finished_preflight_and_arming_never_does() {
     assert_eq!(check["status"], "to-do");
     assert_eq!(
         check["detail"],
-        "No preflight is finished for Alpha. Finish one in Preflight."
+        "No preflight is finished for Copter. Finish one in Preflight."
     );
     assert_eq!(gating(&b.checks()), ["Preflight finished"]);
     // Arm goes (K21). The launch waits, and says for what.
@@ -2707,7 +2707,7 @@ fn the_launch_can_wait_for_a_finished_preflight_and_arming_never_does() {
     b.tick(PROPS, true);
     assert_eq!(
         row(&mut b).unwrap()["detail"],
-        "Alpha's preflight is under way. Finish it in Preflight."
+        "Copter's preflight is under way. Finish it in Preflight."
     );
     assert_eq!(b.launch(json!({}))["result"]["status"], "not-sent");
     b.ok("checklist/finish", json!({ "vehicleId": "v" }));
@@ -2729,7 +2729,7 @@ fn the_launch_can_wait_for_a_finished_preflight_and_arming_never_does() {
     assert_eq!(check["status"], "pass", "{check}");
     assert_eq!(
         check["detail"],
-        "Finished by operator-ui. Alpha has restarted since."
+        "Finished by operator-ui. Copter has restarted since."
     );
 
     // A new preflight is to finish again, and the operator can still

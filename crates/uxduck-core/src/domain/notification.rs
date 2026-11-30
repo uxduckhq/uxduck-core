@@ -154,6 +154,11 @@ pub enum Action {
         vehicle_id: String,
         link_id: String,
     },
+    /// The vehicle's page with its Name field focused, for a vehicle UXDuck
+    /// named when it was added (FB-335).
+    RenameVehicle {
+        vehicle_id: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

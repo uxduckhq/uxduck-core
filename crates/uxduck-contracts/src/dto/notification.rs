@@ -135,6 +135,9 @@ pub enum Action {
     /// connection now (S261), offered while it is armed and one higher in
     /// the order answers steadily again.
     UseConnection { vehicle_id: String, link_id: String },
+    /// Opens the vehicle's page with its Name field focused, for a vehicle
+    /// UXDuck named when it was added (FB-335); nothing is called.
+    RenameVehicle { vehicle_id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

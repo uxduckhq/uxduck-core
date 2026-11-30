@@ -1145,3 +1145,4 @@ InstallStep.ok
 InstallStep.title
 Plan.action
 Plan.steps
+Action::RenameVehicle.vehicle_id

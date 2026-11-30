@@ -378,7 +378,7 @@ fn its_voltage_charge_state_and_message_all_saying_low_then_critical_are_one_ala
     let low = b.notices();
     assert_eq!(low.len(), 1, "{low:?}");
     assert_eq!(low[0]["condition"], "telemetry:battery-low:v");
-    assert_eq!(low[0]["title"], "Alpha: Battery low");
+    assert_eq!(low[0]["title"], "Rover: Battery low");
     assert_eq!(low[0]["severity"], "alarm");
     assert_eq!(b.raised(), 1);
     assert_eq!(
@@ -395,7 +395,7 @@ fn its_voltage_charge_state_and_message_all_saying_low_then_critical_are_one_ala
     let critical = b.notices();
     assert_eq!(critical.len(), 1, "{critical:?}");
     assert_eq!(critical[0]["condition"], "telemetry:battery-critical:v");
-    assert_eq!(critical[0]["title"], "Alpha: Battery critical");
+    assert_eq!(critical[0]["title"], "Rover: Battery critical");
     assert_eq!(b.raised(), 2, "low, then critical in its place");
     assert_eq!(
         b.alert_item("battery"),
@@ -439,7 +439,7 @@ fn the_charge_state_alone_trips_the_alarm_and_names_the_battery() {
         b.charge_state("battery", 2, "Low");
         let low = b.alerts();
         assert_eq!(low.len(), 1, "{autopilot}: {low:?}");
-        assert_eq!(low[0]["title"], "Alpha: Battery low");
+        assert_eq!(low[0]["title"], "Rover: Battery low");
         assert_eq!(
             low[0]["body"],
             "The autopilot says Battery 1 is low. 10.84 V, 1234 mAh used. Bring it back and land."
@@ -451,7 +451,7 @@ fn the_charge_state_alone_trips_the_alarm_and_names_the_battery() {
         b.charge_state("battery", 4, "Emergency");
         let critical = b.alerts();
         assert_eq!(critical.len(), 1, "{autopilot}: {critical:?}");
-        assert_eq!(critical[0]["title"], "Alpha: Battery critical");
+        assert_eq!(critical[0]["title"], "Rover: Battery critical");
         assert_eq!(
             critical[0]["body"],
             "The autopilot says Battery 1 is at its emergency level. 10.84 V, 1234 mAh used. Land now."
@@ -503,7 +503,7 @@ fn ardupilots_message_alone_trips_the_alarm_while_armed() {
     b.readings(11.1, 900.0);
     let alerts = b.notices();
     assert_eq!(alerts.len(), 1, "{alerts:?}");
-    assert_eq!(alerts[0]["title"], "Alpha: Battery low");
+    assert_eq!(alerts[0]["title"], "Rover: Battery low");
     assert_eq!(
         alerts[0]["body"],
         "The autopilot says Battery 1 is low. 10.8 V, 1234 mAh used. Bring it back and land.",
@@ -528,7 +528,7 @@ fn a_failed_or_unhealthy_battery_is_an_alarm_of_its_own_until_it_clears() {
     assert_eq!(alerts.len(), 1, "{alerts:?}");
     assert_eq!(alerts[0]["condition"], "battery:v:0");
     assert_eq!(alerts[0]["severity"], "alarm", "said aloud");
-    assert_eq!(alerts[0]["title"], "Alpha: Battery failed");
+    assert_eq!(alerts[0]["title"], "Rover: Battery failed");
     assert_eq!(
         alerts[0]["body"],
         "13.6 V, 4200 mAh used. Faults: Over temperature. Land as soon as it is safe."
@@ -554,7 +554,7 @@ fn a_failed_or_unhealthy_battery_is_an_alarm_of_its_own_until_it_clears() {
     let alerts = b.alerts();
     assert_eq!(alerts.len(), 1, "{alerts:?}");
     assert_eq!(alerts[0]["condition"], "battery:v:1");
-    assert_eq!(alerts[0]["title"], "Alpha: Battery 2 unhealthy");
+    assert_eq!(alerts[0]["title"], "Rover: Battery 2 unhealthy");
     b.charge_state("battery_2", 1, "OK");
     b.hold();
     b.charge_state("battery_2", 1, "OK");
@@ -697,7 +697,7 @@ fn the_health_bit_raises_after_its_hold_and_resolves_when_healthy() {
     let alerts = b.alerts();
     assert_eq!(alerts.len(), 1, "{alerts:?}");
     assert_eq!(alerts[0]["severity"], "alarm");
-    assert_eq!(alerts[0]["title"], "Alpha: Battery unhealthy");
+    assert_eq!(alerts[0]["title"], "Rover: Battery unhealthy");
     assert_eq!(
         alerts[0]["body"],
         "11.6 V, 300 mAh used. The autopilot says it is not healthy. Land as soon as it is safe."
@@ -735,7 +735,7 @@ fn a_voltage_failsafe_then_disarmed_and_recovered_is_no_unhealthy_battery() {
     b.readings(10.3, 1500.0);
     unhealthy(&mut b);
     assert_eq!(b.alerts().len(), 1);
-    assert_eq!(b.alerts()[0]["title"], "Alpha: Battery low");
+    assert_eq!(b.alerts()[0]["title"], "Rover: Battery low");
     b.observe("Ardupilotmega", false);
     b.readings(11.8, 1500.0);
     unhealthy(&mut b);
@@ -777,7 +777,7 @@ fn a_failsafe_on_mah_used_is_no_unhealthy_battery() {
     unhealthy(&mut b);
     let alerts = b.alerts();
     assert_eq!(alerts.len(), 1, "{alerts:?}");
-    assert_eq!(alerts[0]["title"], "Alpha: Battery low");
+    assert_eq!(alerts[0]["title"], "Rover: Battery low");
     b.observe("Ardupilotmega", false);
     unhealthy(&mut b);
     b.hold();
@@ -788,5 +788,5 @@ fn a_failsafe_on_mah_used_is_no_unhealthy_battery() {
     unhealthy(&mut b);
     b.hold();
     unhealthy(&mut b);
-    assert_eq!(b.alerts()[0]["title"], "Alpha: Battery unhealthy");
+    assert_eq!(b.alerts()[0]["title"], "Rover: Battery unhealthy");
 }

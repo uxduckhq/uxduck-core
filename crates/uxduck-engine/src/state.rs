@@ -27,7 +27,7 @@ use uxduck_core::domain::settings::Settings;
 use uxduck_core::domain::snapshot::Snapshot;
 use uxduck_core::domain::sync::{LibraryCamera, LibraryLink, LibraryVehicle, SyncState};
 use uxduck_core::domain::thread::{Folder, Item, Thread};
-use uxduck_core::domain::vehicle::{Vehicle, is_callsign};
+use uxduck_core::domain::vehicle::{Vehicle, is_given_name};
 use uxduck_core::domain::video::{VideoPhoto, VideoRecording, VideoSource};
 use uxduck_core::events::{Change, Event};
 
@@ -50,10 +50,11 @@ pub struct State {
     /// Live records and saved vehicles, by VID.
     #[serde(default)]
     pub vehicles: BTreeMap<String, Vehicle>,
-    /// Every callsign a real vehicle has gone by, with the last vehicle that
-    /// did: never given to another vehicle, though removed or renamed, so a
-    /// callsign means one aircraft in flights and history (maintainer,
-    /// 2026-10-28).
+    /// Every name UXDuck gave a real vehicle, a callsign or a type name
+    /// (FB-335), with the last vehicle that went by it: never given to
+    /// another vehicle, though removed or renamed, so a given name means one
+    /// aircraft in flights and history (maintainer, 2026-10-28). Kept under
+    /// its first name, as journals and saved state call it.
     #[serde(default)]
     pub retired_callsigns: BTreeMap<String, String>,
     /// The latest receipts of each vehicle; the journal keeps every one.
@@ -263,9 +264,9 @@ impl State {
                     .links
                     .get(&vehicle.link_id)
                     .is_some_and(|link| link.kind.is_simulator());
-                // A vehicle heard on a new link or port went by a callsign
-                // of its own until its UID showed it is one already known:
-                // that callsign was never this vehicle's, and is free again.
+                // A vehicle heard on a new link or port went by a name of
+                // its own until its UID showed it is one already known:
+                // that name was never this vehicle's, and is free again.
                 if let Some(before) = self.vehicles.get(&vehicle.id) {
                     for alias in vehicle
                         .aliases
@@ -278,7 +279,7 @@ impl State {
                 }
                 // A replay vehicle's name is its original's, or one for
                 // the replay alone: it retires nothing (S238).
-                if !simulated && !vehicle.replay && is_callsign(&vehicle.name) {
+                if !simulated && !vehicle.replay && is_given_name(&vehicle.name) {
                     self.retired_callsigns
                         .insert(vehicle.name.clone(), vehicle.id.clone());
                 }
