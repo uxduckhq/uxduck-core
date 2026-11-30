@@ -300,6 +300,10 @@ pub struct PictureApplyParams {
     /// these cameras.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub despite_linger: bool,
+    /// The person confirmed changing it while the vehicle is armed, which
+    /// stops every camera on the computer for a few seconds (ADR-0060 C6).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub despite_armed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

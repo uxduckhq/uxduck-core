@@ -11,7 +11,9 @@ use uxduck_contracts::dto::companion::{
     ComputerAddParams, ComputerCheckParams, ComputerNetworkParams, ComputerParams,
     ComputerRenameParams, ComputerRouteParams, WifiSecurity,
 };
-use uxduck_contracts::dto::companion_cameras::{ComputerCamerasParams, MicrophoneParams};
+use uxduck_contracts::dto::companion_cameras::{
+    ComputerCamerasParams, MicrophoneParams, PictureApplyParams,
+};
 use uxduck_contracts::dto::vehicle::Vehicle as VehicleDto;
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_core::domain::companion::{
@@ -237,6 +239,28 @@ impl std::fmt::Debug for Companions {
 
 fn invalid(message: impl Into<String>) -> ApiError {
     ApiError::new(ErrorKind::InvalidValue, message)
+}
+
+/// In flight a camera change goes ahead (ADR-0060 C6, amended 2026-11-29:
+/// "we should be able to change it even when armed"). Only a new picture
+/// costs the video, since it restarts `MediaMTX`, so only it asks first. One
+/// that was not confirmed and finds the vehicle armed when it comes to run is
+/// not made.
+fn confirm_picture_in_flight(
+    armed: bool,
+    vehicle: &str,
+    apply: Option<&PictureApplyParams>,
+) -> Result<(), ApiError> {
+    let Some(apply) = apply.filter(|a| armed && !a.despite_armed) else {
+        return Ok(());
+    };
+    let path = &apply.path;
+    Err(ApiError::new(
+        ErrorKind::ConfirmationRequired,
+        format!(
+            "{vehicle} is armed. A new picture for {path} restarts MediaMTX, so every camera on this computer stops for a few seconds and the recording on the vehicle starts a new file. Confirm to change it in flight."
+        ),
+    ))
 }
 
 /// A camera's microphone choice, when one is asked for, against the last
@@ -834,9 +858,8 @@ impl Engine {
         if changes > 1 {
             return Err(invalid("Make one camera change at a time."));
         }
-        if changes > 0 && vehicle.armed {
-            return Err(invalid("Disarm the vehicle before changing its cameras."));
-        }
+        confirm_picture_in_flight(vehicle.armed, &vehicle.name, params.apply.as_ref())?;
+        let unconfirmed = params.apply.as_ref().is_some_and(|a| !a.despite_armed);
         let through = through(&vehicle, &params.computer_id);
         let computer = vehicle
             .companions
@@ -918,7 +941,7 @@ impl Engine {
             check.at_us = self.clock.now_us();
         }
         let vehicle = self.save_companions(Some(connection), vehicle);
-        self.send_companion(params.computer_id.clone(), order, waits, changes > 0);
+        self.send_companion(params.computer_id.clone(), order, waits, unconfirmed);
         to_value(&vehicle)
     }
 

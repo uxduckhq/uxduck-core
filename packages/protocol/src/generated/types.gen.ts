@@ -13909,6 +13909,11 @@ export type PictureApplied = {
 
 export type PictureApplyParams = {
     /**
+     * The person confirmed changing it while the vehicle is armed, which
+     * stops every camera on the computer for a few seconds (ADR-0060 C6).
+     */
+    despiteArmed?: boolean;
+    /**
      * The person dismissed the warning that signing in over SSH can stop
      * these cameras.
      */

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "55c653db4ca87560894b521bdf400d424ed995a6",
+  "sourceCommit": "cbb033d22c264c0ac2d4c2bc2325ab3bb0c69de2",
   "licenseReady": true,
   "files": [
     {
@@ -6296,7 +6296,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/companion_cameras.rs",
-      "sha256": "460799029335989ef7f92cc4fdc8954447d236d04d4b01c2f336281a5b0df923",
+      "sha256": "803d5f8088acbcd0d74d660b1c50d3b3a80f03769239ef0c5ce9ceba64a496c0",
       "executable": false
     },
     {
@@ -7061,7 +7061,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/companions.rs",
-      "sha256": "8abb76f01e2427362d18969b60bba694a89b7c3fc8bc25caa777e256a841009f",
+      "sha256": "1610f7dc8a54bb918734be5574adab36524d60a1b9fbee50cd2db2474eea51c7",
       "executable": false
     },
     {
@@ -7836,7 +7836,7 @@
     },
     {
       "path": "crates/uxduck-engine/tests/companions.rs",
-      "sha256": "f89ff506d5d54353cd165e2c18bfaba8e194cf4153871563519554abf9ec1c0e",
+      "sha256": "277fbe18321eb4a1f4983b8086c866f6282e301b0ec148653ec664cef5434d89",
       "executable": false
     },
     {
@@ -9926,7 +9926,7 @@
     },
     {
       "path": "packages/protocol/src/generated/types.gen.ts",
-      "sha256": "0578749171d1cc59d6f9a88503f45a48c3d14ce2f47526d5a7b93526634525f1",
+      "sha256": "fa273635468ba4471cb7072138bf6f79544cfa698d3281d2dc29e9122a1c90f2",
       "executable": false
     },
     {

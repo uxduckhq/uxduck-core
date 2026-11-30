@@ -793,7 +793,7 @@ fn cameras(linger_at_risk: bool) -> CompanionCameras {
     clippy::too_many_lines,
     reason = "one scenario from the first read to the armed refusal"
 )]
-fn a_cameras_microphone_is_checked_against_the_last_read_and_refused_while_armed() {
+fn a_cameras_microphone_is_checked_against_the_last_read_and_chosen_in_flight() {
     let keys = Keys::default();
     let mut engine = engine(State::default(), &keys);
     let mut ui = connect(&mut engine);
@@ -904,16 +904,21 @@ fn a_cameras_microphone_is_checked_against_the_last_read_and_refused_while_armed
     let mut armed = self::engine(state, &keys);
     armed.set_companions(Box::new(ssh.clone()));
     let mut ui = connect(&mut armed);
-    assert!(
-        refused(
-            &mut armed,
-            &mut ui,
-            "computer/cameras",
-            choose("cam", "none")
-        )
-        .contains("Disarm the vehicle before changing its cameras.")
+    // A microphone is chosen in flight too, and the video keeps playing.
+    ok(
+        &mut armed,
+        &mut ui,
+        "computer/cameras",
+        choose("cam", "none"),
     );
-    assert!(ssh.0.lock().unwrap().is_empty());
+    let orders = std::mem::take(&mut *ssh.0.lock().unwrap());
+    let [CompanionOrder::Cameras { input, .. }] = &orders[..] else {
+        panic!("{orders:?}");
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(input).unwrap()["microphone"],
+        json!({"path": "cam", "choice": "none"})
+    );
 }
 
 fn picture(path: &str, settings: Value) -> Value {
@@ -923,9 +928,9 @@ fn picture(path: &str, settings: Value) -> Value {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "one scenario from the first read to the armed refusal"
+    reason = "one scenario from the first read to the changes made in flight"
 )]
-fn camera_changes_are_checked_serialized_with_networks_and_refused_while_armed() {
+fn camera_changes_are_checked_serialized_with_networks_and_made_in_flight() {
     let keys = Keys::default();
     let mut engine = engine(State::default(), &keys);
     let mut ui = connect(&mut engine);
@@ -1105,14 +1110,41 @@ fn camera_changes_are_checked_serialized_with_networks_and_refused_while_armed()
     let mut armed = self::engine(state, &keys);
     armed.set_companions(Box::new(ssh.clone()));
     let mut ui = connect(&mut armed);
-    for params in [
+    // In flight (maintainer, 2026-11-29): a new picture asks first, since it
+    // stops every camera there for a few seconds, and the rest go ahead.
+    let asked = refused(
+        &mut armed,
+        &mut ui,
+        "computer/cameras",
         apply("cam", &detail, true),
+    );
+    assert!(asked.contains("Confirm to change it in flight"), "{asked}");
+    assert!(!asked.contains(';'), "{asked}");
+    assert!(ssh.0.lock().unwrap().is_empty());
+    let mut confirmed = apply("cam", &detail, true);
+    confirmed["apply"]["despiteArmed"] = true.into();
+    for params in [
+        confirmed,
         json!({"vehicleId":"v","computerId":id,"linger":true}),
         json!({"vehicleId":"v","computerId":id,"watchdog":"install"}),
         json!({"vehicleId":"v","computerId":id,"watchdog":"remove"}),
         always,
     ] {
-        assert!(refused(&mut armed, &mut ui, "computer/cameras", params).contains("Disarm"));
+        ok(&mut armed, &mut ui, "computer/cameras", params.clone());
+        let orders = std::mem::take(&mut *ssh.0.lock().unwrap());
+        assert!(
+            matches!(&orders[..], [CompanionOrder::Cameras { input, .. }] if input != "{}"),
+            "{params}: {orders:?}"
+        );
+        armed.companion_checked(CheckAnswer {
+            vehicle_id: "v".into(),
+            computer_id: id.clone(),
+            result: Ok(Found {
+                host_key: Some("SHA256:known".into()),
+                cameras: Some(cameras(true)),
+                ..Found::default()
+            }),
+        });
     }
     ok(&mut armed, &mut ui, "computer/cameras", read);
     let orders = std::mem::take(&mut *ssh.0.lock().unwrap());
@@ -1122,7 +1154,9 @@ fn camera_changes_are_checked_serialized_with_networks_and_refused_while_armed()
 /// A person's change that arrives during a background network read waits for
 /// it and runs when it answers, and a restart marks it interrupted while it
 /// waits. Another person's change, running or waiting, still refuses one. A
-/// waiting change is dropped if the vehicle arms first, and a read still goes.
+/// waiting change that costs the flight, a network change or a new picture
+/// not confirmed in flight, is dropped if the vehicle arms first, while a
+/// camera change that costs nothing goes, and a read still goes.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -1218,13 +1252,15 @@ fn a_change_waits_for_a_background_read_and_refuses_while_another_change_runs() 
 
     ok(&mut engine, &mut ui, "computer/network", background.clone());
     sent(&ssh);
-    ok(&mut engine, &mut ui, "computer/cameras", watchdog);
+    let low = serde_json::to_value(PicturePreset::LowLatency.settings()).unwrap();
+    let picture = json!({"vehicleId":"v","computerId":id,"apply":{"path":"cam","settings":low}});
+    ok(&mut engine, &mut ui, "computer/cameras", picture);
     observed(&mut engine, true);
     assert!(engine.state().vehicles["v"].armed);
     engine.companion_checked(answer(None));
     assert!(
         sent(&ssh).is_empty(),
-        "nothing changes once the vehicle armed"
+        "a new picture not confirmed in flight is not made once the vehicle armed"
     );
     let stopped = state(&engine);
     assert_eq!(
@@ -1237,6 +1273,19 @@ fn a_change_waits_for_a_background_read_and_refuses_while_another_change_runs() 
             .unwrap()
             .contains("armed before the change started, so nothing changed")
     );
+
+    ok(&mut engine, &mut ui, "computer/network", background.clone());
+    sent(&ssh);
+    ok(&mut engine, &mut ui, "computer/cameras", watchdog);
+    engine.companion_checked(answer(None));
+    let [CompanionOrder::Cameras { input, .. }] = &sent(&ssh)[..] else {
+        panic!("a waiting watchdog change goes while armed");
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(input).unwrap()["watchdog"],
+        "install"
+    );
+    engine.companion_checked(answer(None));
 
     ok(&mut engine, &mut ui, "computer/network", background);
     sent(&ssh);
