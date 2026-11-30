@@ -291,6 +291,18 @@ pub const AGENT_METHODS: &[&str] = &[
     "operator/update",
     // Calculated values (ADR-0056 K5): trying a formula changes nothing.
     "telemetry/calculate",
+    // Setting a vehicle up (FB-310, approved 2026-11-29): its connections,
+    // added or reused by address and turned on, its cameras' addresses in
+    // order, and where its companion computers are and how SSH reaches
+    // them, each asking the operator first without `config`, as a person's
+    // change needs `config`. A computer's key, signing in to it and
+    // removing anything stay the person's.
+    "link/add",
+    "link/enable",
+    "link/update",
+    "video/addresses",
+    "computer/add",
+    "computer/route",
 ];
 
 /// Methods agents are not offered, each on purpose. With [`AGENT_METHODS`]
@@ -318,15 +330,14 @@ pub const KEPT_FROM_AGENTS: &[&str] = &[
     // watches it as any camera's, with `video_frame`.
     "sim/pictures",
     // Companion computers are reached over SSH with the person's own keys
-    // and agent (S296, ADR-0049 O8): adding one, signing in to it and
-    // forgetting it are the person's.
-    "computer/add",
+    // and agent (S296, ADR-0049 O8): signing in to one and forgetting it
+    // are the person's. Where it is, `computer/add` and `computer/route`,
+    // an agent sets up (FB-310).
     "computer/remove",
     // Its name is the person's, beside the computer's other settings.
     "computer/rename",
-    // Which addresses and computer SSH goes through are the person's, as
-    // adding the computer is.
-    "computer/route",
+    // Checking a computer signs in to it, with a password when given, and
+    // its cameras, network and connectivity change what runs on it.
     "computer/check",
     "computer/cameras",
     "computer/network",
@@ -545,11 +556,8 @@ pub const KEPT_FROM_AGENTS: &[&str] = &[
     "vehicle/hide",
     "vehicle/forgetConnection",
     "vehicle/useConnection",
-    "link/add",
     "link/remove",
-    "link/enable",
     "link/disable",
-    "link/update",
     "serial/list",
     "serial/detectBaud",
     "serial/detectCancel",
@@ -632,7 +640,6 @@ pub const KEPT_FROM_AGENTS: &[&str] = &[
     "video/recordWhere",
     "video/playback",
     "video/track",
-    "video/addresses",
     "video/servedBy",
     "video/internet",
     "video/reveal",
@@ -652,6 +659,12 @@ pub const KEPT_FROM_AGENTS: &[&str] = &[
 /// and runs them with `tool_call`. Every tool the instructions name stays
 /// loaded. MCP discovery searches the full generated catalogue separately.
 pub const DEFERRED_METHODS: &[&str] = &[
+    "link/add",
+    "link/enable",
+    "link/update",
+    "video/addresses",
+    "computer/add",
+    "computer/route",
     "computer/run",
     "computer/software",
     "tuning/state",
@@ -1064,12 +1077,12 @@ pub fn find_deferred(query: &str, limit: usize) -> Vec<Tool> {
         .filter_map(|tool| {
             let name = tool.name.to_lowercase();
             let about = tool.description.to_lowercase();
+            // A word names a tool when one of its name's parts starts with
+            // it, so "put" does not name every `computer_` tool (FB-310).
+            let names = |w: &str| name.split('_').any(|part| part.starts_with(w));
             let score: usize = words
                 .iter()
-                .map(|w| {
-                    3 * usize::from(name.contains(w.as_str()))
-                        + usize::from(about.contains(w.as_str()))
-                })
+                .map(|w| 3 * usize::from(names(w)) + usize::from(about.contains(w.as_str())))
                 .sum();
             (score > 0).then_some((score, tool))
         })
@@ -1081,6 +1094,16 @@ pub fn find_deferred(query: &str, limit: usize) -> Vec<Tool> {
         .map(|(_, tool)| for_model(tool))
         .collect()
 }
+
+/// Parameters an agent's tool leaves out. Agent calls return a bounded
+/// snapshot, because neither model providers nor MCP forward the daemon's
+/// subscription notifications. And how to sign in to a vehicle's computer is
+/// the person's, given on this computer (FB-310), so an agent is not offered
+/// a key.
+const HIDDEN_PARAMS: [(&str, &str); 2] = [
+    ("vehicle/messages", "subscribe"),
+    ("computer/add", "privateKey"),
+];
 
 /// Every agent tool, from `ClientRequest`'s schema.
 #[must_use]
@@ -1110,12 +1133,10 @@ pub fn tools() -> Vec<Tool> {
                 object.remove("$schema");
                 object.entry("properties").or_insert_with(|| json!({}));
             }
-            // Agent calls return a bounded snapshot. Neither model providers
-            // nor MCP forward the daemon's subscription notifications.
-            if *method == "vehicle/messages"
-                && let Some(properties) = parameters["properties"].as_object_mut()
-            {
-                properties.remove("subscribe");
+            for (_, field) in HIDDEN_PARAMS.iter().filter(|(m, _)| m == method) {
+                if let Some(properties) = parameters["properties"].as_object_mut() {
+                    properties.remove(*field);
+                }
             }
             // A camera's commands have a tool of their own (S405,
             // `camera/command`), found with `tool_search`, and so have a
@@ -1293,6 +1314,36 @@ mod tests {
         assert!(AGENT_METHODS.contains(&"computer/recordings"));
         assert!(AGENT_METHODS.contains(&"computer/download"));
         for method in ["files/pause", "files/resume", "files/cancel"] {
+            assert!(KEPT_FROM_AGENTS.contains(&method), "{method}");
+        }
+    }
+
+    /// Setting a vehicle up (FB-310): an agent adds or reuses its
+    /// connections, orders its cameras' addresses and says where its
+    /// computers are, asking first. Removing them, a link's signing key and
+    /// signing in to a computer stay the person's.
+    #[test]
+    fn agents_set_up_a_vehicles_connections_cameras_and_computers() {
+        for method in [
+            "link/add",
+            "link/enable",
+            "link/update",
+            "settings/update",
+            "video/add",
+            "video/addresses",
+            "computer/add",
+            "computer/route",
+        ] {
+            assert!(AGENT_METHODS.contains(&method), "{method}");
+        }
+        for method in [
+            "link/remove",
+            "link/disable",
+            "link/setSigning",
+            "video/remove",
+            "computer/remove",
+            "computer/check",
+        ] {
             assert!(KEPT_FROM_AGENTS.contains(&method), "{method}");
         }
     }
@@ -1834,6 +1885,16 @@ mod tests {
             .find(|tool| tool.name == "vehicle_messages")
             .unwrap();
         assert!(messages.parameters["properties"].get("subscribe").is_none());
+        let computer = tools
+            .iter()
+            .find(|tool| tool.name == "computer_add")
+            .unwrap();
+        assert!(computer.parameters["properties"].get("host").is_some());
+        assert!(
+            computer.parameters["properties"]
+                .get("privateKey")
+                .is_none()
+        );
         assert!(messages.description.contains("bounded snapshot"));
         assert!(!messages.description.contains("`vehicle/message` follows"));
         let history = tools

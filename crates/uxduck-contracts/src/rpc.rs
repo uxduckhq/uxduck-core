@@ -273,8 +273,11 @@ pub enum ClientRequest {
     GripperStatus(IdParams),
     /// Adds a companion computer to a vehicle by host name, to set up over
     /// SSH (S296, ADR-0049 O7). A private key, when given, is kept in the
-    /// credential store and never returned. Needs `config`. Result:
-    /// `Vehicle`.
+    /// credential store and never returned. With `reuse`, the computer
+    /// already at this host is the answer when its user and port are the
+    /// same (FB-310): it is in `companions` with the same id. Only saved:
+    /// nothing signs in to it until `computer/check`, and its `check` says
+    /// how the last sign-in went. Needs `config`. Result: `Vehicle`.
     #[serde(rename = "computer/add")]
     ComputerAdd(crate::dto::companion::ComputerAddParams),
     /// Forgets a companion computer, its kept key and its pinned host key.
@@ -288,7 +291,8 @@ pub enum ClientRequest {
     /// How SSH reaches a companion computer when its address does not
     /// answer: its other addresses, tried in order, and another of the
     /// vehicle's computers to go through. Both replace what was kept and
-    /// change nothing on the computer. Needs `config`. Result: `Vehicle`.
+    /// change nothing on the computer: they are saved, and used the next
+    /// time UXDuck signs in to it. Needs `config`. Result: `Vehicle`.
     #[serde(rename = "computer/route")]
     ComputerRoute(crate::dto::companion::ComputerRouteParams),
     /// Signs in to a companion computer over SSH and reads its system,
@@ -430,8 +434,14 @@ pub enum ClientRequest {
     /// `VehicleConnectionHistory`.
     #[serde(rename = "vehicle/connectionHistory")]
     VehicleConnectionHistory(crate::dto::vehicle::VehicleConnectionHistoryParams),
-    /// Adds a link and opens it, for a vehicle with `forVehicle`. Needs
-    /// `config`. Result: `Link`.
+    /// Adds a link and opens it, for a vehicle with `forVehicle`. With
+    /// `reuse`, a link already saved to the same address is the answer
+    /// instead, turned on and marked `reused` (FB-310), so the same setup
+    /// twice adds one link. The answer is what is saved: `status` says
+    /// whether it is open now, and a vehicle is heard over it once the link
+    /// is in that vehicle's `connections`, not its `waitingLinks`. A UDP
+    /// client sends from a local port the computer picks. Needs `config`.
+    /// Result: `Link`.
     #[serde(rename = "link/add")]
     LinkAdd(LinkAddParams),
     /// Closes and removes a link; its vehicles' live records go. For a
@@ -2112,9 +2122,13 @@ pub enum ClientRequest {
     #[serde(rename = "video/unwatch")]
     VideoUnwatch(VideoUnwatchParams),
     /// Adds a camera by hand: an RTSP address UXDuck connects to and keeps
-    /// reconnecting, or another UDP port to listen on for video. Needs
-    /// `config`, so an agent asks the operator first. Result:
-    /// `VideoAddResult`.
+    /// reconnecting, or another UDP port to listen on for video. An address
+    /// a camera already has as its own, with its login or as `video/list`
+    /// shows it, answers with that camera, marked `reused` (FB-310), and
+    /// one that is another camera's fallback is refused, naming that camera.
+    /// The camera is saved: its `state`
+    /// says whether pictures arrive now. Needs `config`, so an agent asks
+    /// the operator first. Result: `VideoAddResult`.
     #[serde(rename = "video/add")]
     VideoAdd(VideoAddParams),
     /// Removes a camera or a UDP port added by hand. Needs `config`. Result:
@@ -2160,7 +2174,12 @@ pub enum ClientRequest {
     /// Only cameras added by hand. Needs `config`. Result: `VideoSource`.
     #[serde(rename = "video/track")]
     VideoTrack(VideoTrackParams),
-    /// Set one physical camera's preferred and fallback RTSP addresses. Needs `config`. Result: `VideoSource`.
+    /// Sets one physical camera's addresses in order, its preferred one
+    /// first, such as over the radio and then over the internet. An address
+    /// given as `video/list` shows it, without its login, keeps the login
+    /// saved with it. Setting the same addresses again changes nothing. The
+    /// answer is what is saved: its `state` says whether pictures arrive
+    /// now. Needs `config`. Result: `VideoSource`.
     #[serde(rename = "video/addresses")]
     VideoAddresses(VideoAddressesParams),
     /// Configure a camera's local routes and low-data address. Needs config. Result: `VideoSource`.

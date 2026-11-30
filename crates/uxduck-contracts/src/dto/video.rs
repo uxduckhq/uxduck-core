@@ -456,6 +456,10 @@ pub struct VideoAddResult {
     /// The UDP port now listened on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    /// A camera with this address was saved already, so `source` is that
+    /// camera and nothing was added (FB-310).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

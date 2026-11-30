@@ -153,9 +153,8 @@ pub fn output_schema(method: &str) -> Option<Value> {
         "vehicle/history" => schema::<dto::history::VehicleHistoryResult>(),
         "mavlink/history" => schema::<dto::inspect::MavlinkHistoryResult>(),
         "mavlink/inspect" => schema::<dto::inspect::MavlinkInspectResult>(),
-        "sim/start" | "sim/restart" | "sim/pause" | "sim/fault" | "snapshot/start" => {
-            schema::<dto::link::Link>()
-        }
+        "sim/start" | "sim/restart" | "sim/pause" | "sim/fault" | "snapshot/start" | "link/add"
+        | "link/enable" | "link/update" => schema::<dto::link::Link>(),
         "link/list" => schema::<dto::link::LinkListResult>(),
         "location/status" => schema::<dto::location::LocationStatus>(),
         "marker/add" | "marker/update" => schema::<dto::marker::Marker>(),
@@ -247,18 +246,19 @@ pub fn output_schema(method: &str) -> Option<Value> {
         "traffic/status" => schema::<dto::traffic::TrafficStatus>(),
         "tuning/prepare" => schema::<dto::tuning::TuningPrepare>(),
         "tuning/state" => schema::<dto::tuning::TuningState>(),
-        "vehicle/get" | "vehicle/size" | "vehicle/look" | "vehicle/colour" | "vehicle/gripper" => {
-            schema::<dto::vehicle::Vehicle>()
-        }
+        "vehicle/get" | "vehicle/size" | "vehicle/look" | "vehicle/colour" | "vehicle/gripper"
+        | "computer/add" | "computer/route" => schema::<dto::vehicle::Vehicle>(),
         "vehicle/list" | "vehicle/label" => schema::<dto::vehicle::VehicleListResult>(),
         "video/add" => schema::<dto::video::VideoAddResult>(),
         "video/devices" => schema::<dto::video::VideoDevicesResult>(),
         "video/frame" => schema::<dto::video::VideoFrameResult>(),
         "video/list" => schema::<dto::video::VideoListResult>(),
         "flight/addVideo" => schema::<dto::video::VideoRecording>(),
-        "video/capture" | "video/capture/enable" | "video/assign" | "video/rename" => {
-            schema::<dto::video::VideoSource>()
-        }
+        "video/capture"
+        | "video/capture/enable"
+        | "video/assign"
+        | "video/rename"
+        | "video/addresses" => schema::<dto::video::VideoSource>(),
         _ => return None,
     };
     if matches!(method, "video/frame" | "attachment/image") {

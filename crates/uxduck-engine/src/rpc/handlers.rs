@@ -81,7 +81,33 @@ pub(crate) fn handle(
                     "only an operator client may retry a refused message",
                 ));
             }
+            // How to sign in to a vehicle's computer or camera is the
+            // person's, given on this computer (FB-310): refused before
+            // anyone is asked, so no approval carries a secret.
+            ClientRequest::ComputerAdd(params)
+                if params
+                    .private_key
+                    .as_deref()
+                    .is_some_and(|k| !k.trim().is_empty()) =>
+            {
+                return Err(ApiError::new(
+                    ErrorKind::CapabilityDenied,
+                    crate::companions::KEY_FROM_A_PERSON,
+                ));
+            }
             _ => {}
+        }
+    }
+    // A camera's login comes from a person (FB-310): an agent's is refused
+    // before anyone is asked, so no approval carries it.
+    if admitted.kind == uxduck_core::domain::client::ClientKind::Agent {
+        let login = match &request {
+            ClientRequest::VideoAdd(params) => carries_login(&params.url),
+            ClientRequest::VideoAddresses(params) => params.urls.iter().any(|u| carries_login(u)),
+            _ => false,
+        };
+        if login {
+            return Err(ApiError::new(ErrorKind::CapabilityDenied, CAMERA_LOGIN));
         }
     }
     let granted = engine.granted(connection);
@@ -1951,4 +1977,15 @@ fn create_bootstrap(engine: &mut Engine, connection: ConnectionId) -> Result<Val
         token,
         ui_url: engine.config.ui_url.clone(),
     })
+}
+
+/// Why a camera's address with its password, from an agent, is refused
+/// (FB-310): camera logins come from a person and nowhere else.
+const CAMERA_LOGIN: &str = "Only a person on this computer gives a camera's login. Give the address without the password, as the camera list shows it, and they can add the login in the camera's settings.";
+
+/// Whether a camera's address carries a password or a login parameter:
+/// what showing it hides.
+fn carries_login(url: &str) -> bool {
+    let url = url.trim();
+    uxduck_core::domain::video::redact(url) != url
 }

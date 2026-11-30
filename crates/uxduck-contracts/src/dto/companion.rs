@@ -179,8 +179,15 @@ pub struct ComputerAddParams {
     pub name: Option<String>,
     /// A private key in OpenSSH form, only when the person's SSH config and
     /// agent cannot sign in. Kept in the credential store, never returned.
+    /// Only a person gives one, on this computer: an agent's is refused
+    /// (FB-310).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_key: Option<String>,
+    /// Reuse the computer this vehicle already has at this host instead of
+    /// refusing it (FB-310): it stays as it is saved, when its user and port
+    /// are the ones given. Refused, saying what is saved, when they differ.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reuse: bool,
 }
 
 /// `computer/check`.

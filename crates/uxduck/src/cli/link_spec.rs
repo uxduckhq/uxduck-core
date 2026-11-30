@@ -139,6 +139,8 @@ pub fn forward_links(
             keep_alive: false,
             carries: uxduck_contracts::dto::link::LinkCarries::Mavlink,
             for_vehicle: None,
+            reuse: false,
+            enable: false,
         });
     }
     for spec in outputs {
@@ -152,6 +154,8 @@ pub fn forward_links(
             keep_alive: false,
             carries: uxduck_contracts::dto::link::LinkCarries::Mavlink,
             for_vehicle: None,
+            reuse: false,
+            enable: false,
         });
     }
     Ok(links)

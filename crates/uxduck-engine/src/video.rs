@@ -2585,6 +2585,15 @@ impl Engine {
         Ok(())
     }
 
+    /// Whether a UDP port is listened on already with a camera on it, so
+    /// `video/add` adds nothing there (FB-310).
+    fn camera_kept_on_port(&self, port: u16) -> bool {
+        (self.video.listening == Some(port) || self.state.settings.video_ports.contains(&port))
+            && self.state.video_sources.values().any(|s| {
+                s.port == port && s.url.is_none() && s.capture.is_none() && s.file.is_none()
+            })
+    }
+
     fn video_add(&mut self, params: &VideoAddParams) -> Result<VideoAddResult, ApiError> {
         let url = params.url.as_str();
         let name = hand_name(params.name.as_deref());
@@ -2598,29 +2607,39 @@ impl Engine {
         }
         match input(url)? {
             Input::Udp(port) => {
+                let reused = self.camera_kept_on_port(port);
                 self.add_video_port(port)?;
                 let source = self.camera_on_port(actor(), port, name, params.vehicle_id.clone());
                 Ok(VideoAddResult {
                     source: Some((&source).into()),
                     port: Some(port),
+                    reused,
                 })
             }
             Input::Rtsp { host, port } | Input::Whep { host, port } => {
                 let url = url.trim().to_owned();
+                // A camera saved with this address, written with its login
+                // or as `video/list` shows it, is this camera (FB-310):
+                // adding it again adds nothing.
                 if let Some(same) = self
                     .state
                     .video_sources
                     .values()
-                    .find(|s| s.url.as_deref() == Some(url.as_str()))
+                    .find(|s| {
+                        s.url
+                            .as_deref()
+                            .is_some_and(|u| u == url || same_address(u, &url))
+                    })
                     .cloned()
                 {
                     let same = self.name_and_assign(actor(), same, name, params.vehicle_id.clone());
                     return Ok(VideoAddResult {
                         source: Some((&same).into()),
                         port: None,
+                        reused: true,
                     });
                 }
-                if self.state.video_sources.values().any(|s| {
+                if let Some(other) = self.state.video_sources.values().find(|s| {
                     s.fallback_urls
                         .iter()
                         .chain(s.internet.iter().filter_map(|i| i.low_data_url.as_ref()))
@@ -2628,7 +2647,10 @@ impl Engine {
                 }) {
                     return Err(ApiError::new(
                         ErrorKind::InvalidValue,
-                        "This address is already a fallback for another camera.",
+                        format!(
+                            "This address is already a fallback for another camera, {} ({}).",
+                            other.name, other.id
+                        ),
                     ));
                 }
                 // The camera made for downloads from the vehicle (ADR-0066
@@ -2657,6 +2679,7 @@ impl Engine {
                     return Ok(VideoAddResult {
                         source: Some((&joined).into()),
                         port: None,
+                        reused: false,
                     });
                 }
                 let id = format!("vs{}", &self.random.token()[..16]);
@@ -2672,6 +2695,7 @@ impl Engine {
                 Ok(VideoAddResult {
                     source: Some((&source).into()),
                     port: None,
+                    reused: false,
                 })
             }
         }
@@ -2939,7 +2963,14 @@ impl Engine {
         name: Option<String>,
         vehicle_id: Option<String>,
     ) -> VideoSource {
-        if name.is_none() && vehicle_id.is_none() {
+        let renamed = name
+            .as_ref()
+            .is_some_and(|n| *n != source.name || !source.named_by_hand);
+        let assigned = vehicle_id
+            .as_ref()
+            .is_some_and(|v| source.vehicle_id.as_ref() != Some(v) || !source.assigned_by_hand);
+        // The same name and vehicle again change nothing (FB-310).
+        if !renamed && !assigned {
             return source;
         }
         if let Some(name) = name {

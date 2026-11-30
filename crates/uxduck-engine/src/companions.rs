@@ -24,6 +24,10 @@ use uxduck_core::events::{Actor, Change};
 
 use crate::{ConnectionId, Engine};
 
+/// Why a computer's private key from anyone but a person on this computer
+/// is refused (FB-310).
+pub(crate) const KEY_FROM_A_PERSON: &str = "Only a person on this computer gives a computer's private key. Add the computer without it, and they can add a key on the vehicle's page.";
+
 /// What the engine asks the host for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompanionOrder {
@@ -504,14 +508,39 @@ impl Engine {
         if params.port == Some(0) {
             return Err(invalid("An SSH port is 1 to 65535"));
         }
-        if vehicle
-            .companions
-            .iter()
-            .any(|c| c.host.eq_ignore_ascii_case(&host))
+        let key = params
+            .private_key
+            .map(|k| k.trim().to_owned())
+            .filter(|k| !k.is_empty());
+        // Where a computer is can come from an agent, but how to sign in to
+        // it is the person's, given on this computer (FB-310).
+        if key.is_some()
+            && !self
+                .connections
+                .get(&connection)
+                .is_some_and(crate::Connection::is_local_operator)
         {
-            return Err(invalid(format!("{host} is already one of its computers")));
+            return Err(invalid(KEY_FROM_A_PERSON));
         }
         let role = CompanionRole::from(params.role);
+        if let Some(saved) = vehicle
+            .companions
+            .iter()
+            .find(|c| c.host.eq_ignore_ascii_case(&host))
+        {
+            if !params.reuse {
+                return Err(invalid(format!("{host} is already one of its computers")));
+            }
+            saved_as_given(
+                saved,
+                &vehicle.name,
+                user.as_deref(),
+                params.port,
+                role,
+                key.is_some(),
+            )?;
+            return to_value(&vehicle);
+        }
         if role == CompanionRole::Forward
             && vehicle
                 .companions
@@ -533,10 +562,6 @@ impl Engine {
                     companion::COMPONENT_IDS.end()
                 ))
             })?;
-        let key = params
-            .private_key
-            .map(|k| k.trim().to_owned())
-            .filter(|k| !k.is_empty());
         if let Some(problem) = key.as_deref().and_then(pasted_key_problem) {
             return Err(invalid(problem));
         }
@@ -1142,4 +1167,35 @@ impl Engine {
             }
         }
     }
+}
+
+/// Whether the computer saved at a host is the one `computer/add` gives with
+/// `reuse` (FB-310). Another user, port, role or key is a change, which is
+/// the person's to make.
+fn saved_as_given(
+    saved: &CompanionComputer,
+    vehicle: &str,
+    user: Option<&str>,
+    port: Option<u16>,
+    role: CompanionRole,
+    key_given: bool,
+) -> Result<(), ApiError> {
+    if saved.user.as_deref() == user && saved.port == port && saved.role == role && !key_given {
+        return Ok(());
+    }
+    Err(invalid(format!(
+        "{} is already one of {vehicle}'s computers, as {}{}{}, {}. Remove it and add it again to change that.",
+        saved.host,
+        saved
+            .user
+            .as_deref()
+            .map(|u| format!("{u}@"))
+            .unwrap_or_default(),
+        saved.host,
+        saved.port.map(|p| format!(":{p}")).unwrap_or_default(),
+        match saved.role {
+            CompanionRole::Forward => "forwarding its flight controller",
+            CompanionRole::Report => "reporting for itself",
+        }
+    )))
 }

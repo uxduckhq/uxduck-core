@@ -138,6 +138,11 @@ fn escalatable(request: &ClientRequest) -> Option<Capability> {
         | ClientRequest::LinkEnable(_)
         | ClientRequest::LinkDisable(_)
         | ClientRequest::LinkUpdate(_)
+        // A vehicle's camera addresses and companion computers, which an
+        // agent sets up after asking (FB-310).
+        | ClientRequest::VideoAddresses(_)
+        | ClientRequest::ComputerAdd(_)
+        | ClientRequest::ComputerRoute(_)
         | ClientRequest::SerialList(_)
         | ClientRequest::SerialDetectBaud(_)
         | ClientRequest::SerialDetectCancel(_)
@@ -907,7 +912,93 @@ impl Engine {
                 let name = self.vehicle(&id).map_or(id, |v| v.name.clone());
                 format!("put an earlier mission back on {name}")
             }
-            ClientRequest::LinkAdd(_) => "add a link".into(),
+            // What is added and for whom, so the operator allows that
+            // connection and no other (FB-310).
+            ClientRequest::LinkAdd(params) => {
+                let kind: uxduck_core::domain::link::LinkKind = params.kind.clone().into();
+                let what = link_address(&kind).map_or_else(
+                    || "a link".to_owned(),
+                    |name| format!("the connection {name}"),
+                );
+                let vehicle = params
+                    .for_vehicle
+                    .as_deref()
+                    .map(|id| format!(" for {}", self.vehicle_name(id)))
+                    .unwrap_or_default();
+                let saved = params
+                    .reuse
+                    .then(|| rpc::vehicles::saved_at_same_address(self, params))
+                    .flatten()
+                    .and_then(|id| self.state.links.get(&id));
+                match saved {
+                    Some(link) if params.enable && link.status.is_off() => {
+                        format!("turn on the saved connection {}{vehicle}", link.name)
+                    }
+                    Some(link) => format!("use the saved connection {}{vehicle}", link.name),
+                    None => format!("add {what}{vehicle}"),
+                }
+            }
+            ClientRequest::LinkEnable(params) => {
+                format!("turn on the connection {}", self.link_name(&params.id))
+            }
+            ClientRequest::LinkUpdate(params) => self.link_update_summary(params),
+            ClientRequest::ComputerAdd(params) => format!(
+                "add the computer {}{}{} to {}",
+                params
+                    .user
+                    .as_deref()
+                    .map(|u| format!("{}@", u.trim()))
+                    .unwrap_or_default(),
+                params.host.trim(),
+                params.port.map(|p| format!(":{p}")).unwrap_or_default(),
+                self.vehicle_name(&params.vehicle_id)
+            ),
+            ClientRequest::ComputerRoute(params) => {
+                let computer = self
+                    .vehicle(&params.vehicle_id)
+                    .and_then(|v| v.companions.iter().find(|c| c.id == params.computer_id))
+                    .map_or_else(|| params.computer_id.clone(), |c| c.name.clone());
+                let hosts = params
+                    .other_hosts
+                    .iter()
+                    .map(|h| h.trim())
+                    .filter(|h| !h.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", then ");
+                let through = params
+                    .through
+                    .as_deref()
+                    .filter(|t| !t.is_empty())
+                    .map(|t| {
+                        let name = self
+                            .vehicle(&params.vehicle_id)
+                            .and_then(|v| v.companions.iter().find(|c| c.id == t))
+                            .map_or(t, |c| c.name.as_str());
+                        format!(" through {name}")
+                    })
+                    .unwrap_or_default();
+                if hosts.is_empty() && through.is_empty() {
+                    format!("reach {computer} at its own address only")
+                } else if hosts.is_empty() {
+                    format!("reach {computer}{through}")
+                } else {
+                    format!("reach {computer} at {hosts} too{through}")
+                }
+            }
+            // Addresses as they are shown, never a camera's login (FB-310).
+            ClientRequest::VideoAddresses(params) => format!(
+                "give the camera {} the addresses {}",
+                self.state
+                    .video_sources
+                    .get(&params.source_id)
+                    .map_or(params.source_id.as_str(), |s| s.name.as_str()),
+                params
+                    .urls
+                    .iter()
+                    .map(|u| uxduck_core::domain::video::redact(u.trim()))
+                    .collect::<Vec<_>>()
+                    .join(", then ")
+            ),
             ClientRequest::LinkRemove(_) => "remove a link".into(),
             ClientRequest::SimStart(params) => format!(
                 "start a simulated {}{}",
@@ -1026,6 +1117,82 @@ impl Engine {
 
     fn marker_name<'a>(&'a self, id: &'a str) -> &'a str {
         self.state.markers.get(id).map_or(id, |m| m.name.as_str())
+    }
+
+    fn link_name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.state.links.get(id).map_or(id, |l| l.name.as_str())
+    }
+
+    /// What `link/update` changes, each field it sets (FB-310), so the
+    /// operator allows a move to that address and no other.
+    fn link_update_summary(
+        &self,
+        params: &uxduck_contracts::dto::link::LinkUpdateParams,
+    ) -> String {
+        use uxduck_contracts::dto::link::{LinkPolicy, Topology};
+        let mut changes = Vec::new();
+        if let Some(kind) = &params.kind {
+            let kind: uxduck_core::domain::link::LinkKind = kind.clone().into();
+            changes.push(link_address(&kind).map_or_else(
+                || "its kind".to_owned(),
+                |name| format!("its address to {name}"),
+            ));
+        }
+        if let Some(name) = params.name.as_deref().map(str::trim) {
+            changes.push(if name.is_empty() {
+                "its name to the default".to_owned()
+            } else {
+                format!("its name to {name}")
+            });
+        }
+        if let Some(policy) = params.policy {
+            changes.push(
+                match policy {
+                    LinkPolicy::Read => "it to read-only",
+                    LinkPolicy::ReadWrite => "it to read and write",
+                }
+                .to_owned(),
+            );
+        }
+        if let Some(topology) = params.topology {
+            changes.push(
+                match topology {
+                    Topology::Auto => "how it groups vehicles to automatic",
+                    Topology::Single => "it to one vehicle",
+                    Topology::Multi => "it to several vehicles",
+                }
+                .to_owned(),
+            );
+        }
+        if let Some(filter) = &params.vehicle_filter {
+            changes.push(if filter.is_empty() {
+                "it to forward every vehicle".to_owned()
+            } else {
+                format!(
+                    "it to forward only {}",
+                    filter
+                        .iter()
+                        .map(|id| self.vehicle_name(id))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
+        }
+        if let Some(keep_alive) = params.keep_alive {
+            changes.push(
+                if keep_alive {
+                    "it to keep UXDuck running"
+                } else {
+                    "it to stop keeping UXDuck running"
+                }
+                .to_owned(),
+            );
+        }
+        let name = self.link_name(&params.id);
+        if changes.is_empty() {
+            return format!("change nothing on the connection {name}");
+        }
+        format!("change the connection {name}: {}", changes.join(", "))
     }
 
     /// Whether a connection must not be shown an approval. A client that
@@ -1636,6 +1803,32 @@ pub(crate) struct Asked {
     pub(crate) summary: String,
     pub(crate) question: String,
     pub(crate) body: String,
+}
+
+/// A link's address as an approval shows it (FB-310): a listener with the
+/// address it listens on and who can reach it, such as "TCP 0.0.0.0:5770,
+/// every network", where its saved name shows only the port.
+fn link_address(kind: &uxduck_core::domain::link::LinkKind) -> Option<String> {
+    use uxduck_core::domain::link::LinkKind;
+    let listener = |protocol: &str, host: &str, port: u16| {
+        let host = host.trim();
+        let reach = match host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+        {
+            Ok(ip) if ip.is_unspecified() => "every network".to_owned(),
+            Ok(ip) if ip.is_loopback() => "this computer only".to_owned(),
+            _ if host.eq_ignore_ascii_case("localhost") => "this computer only".to_owned(),
+            _ => format!("the network at {host}"),
+        };
+        format!("{protocol} {host}:{port}, {reach}")
+    };
+    match kind {
+        LinkKind::UdpListen { host, port } => Some(listener("UDP", host, *port)),
+        LinkKind::TcpServer { host, port } => Some(listener("TCP", host, *port)),
+        other => rpc::vehicles::default_name(other),
+    }
 }
 
 #[cfg(test)]

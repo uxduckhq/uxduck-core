@@ -373,7 +373,7 @@ const ADDED_LINKS_START_ENABLED: bool = false;
 /// by itself from the account (FB-318); none for one a person chooses on
 /// each computer. This computer is one address however it is written
 /// (localhost, 127/8, `::1`).
-fn reaches(kind: &LinkKind) -> Option<(&'static str, String, u16)> {
+pub(crate) fn reaches(kind: &LinkKind) -> Option<(&'static str, String, u16)> {
     let address = |host: &str| {
         let host = bare_host(host);
         if loopback(&host) {
@@ -2124,6 +2124,8 @@ impl Engine {
             keep_alive: false,
             carries: entry.carries.into(),
             for_vehicle: None,
+            reuse: false,
+            enable: false,
         };
         crate::rpc::vehicles::create_link_as(self, actor, params, &entry.id, open).map(|_| ())
     }

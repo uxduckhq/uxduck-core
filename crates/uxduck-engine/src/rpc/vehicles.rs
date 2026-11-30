@@ -260,8 +260,16 @@ fn add_link(
     mut params: LinkAddParams,
 ) -> Result<Value, ApiError> {
     let actor = engine.actor(connection);
+    let saved = if params.reuse {
+        saved_at_same_address(engine, &params)
+    } else {
+        None
+    };
     let Some(for_vehicle) = params.for_vehicle.take() else {
-        return to_value(&create_link(engine, actor, params)?);
+        return match saved {
+            Some(id) => to_value(&reuse_link(engine, connection, &id, params.enable)?),
+            None => to_value(&create_link(engine, actor, params)?),
+        };
     };
     // Added on a vehicle's page (S261): a connection that hears vehicles,
     // which the page lists as waiting until it hears this one.
@@ -280,11 +288,73 @@ fn add_link(
             vehicle.name
         )));
     }
-    let link = create_link(engine, actor, params)?;
-    vehicle.added_links.push(link.id.clone());
-    vehicle.version += 1;
-    engine.commit(connection, Change::VehicleUpserted { vehicle });
+    let link = match saved {
+        Some(id) => reuse_link(engine, connection, &id, params.enable)?,
+        None => create_link(engine, actor, params)?,
+    };
+    if !vehicle.added_links.contains(&link.id) {
+        vehicle.added_links.push(link.id.clone());
+        vehicle.version += 1;
+        engine.commit(connection, Change::VehicleUpserted { vehicle });
+    }
     to_value(&link)
+}
+
+/// The link already saved to the address `link/add` names, for its
+/// `reuse` (FB-310): the oldest that carries the same and reaches the same
+/// place, as connections from the account are matched (FB-318), serves the
+/// same TCP port or opens the same serial device. A simulation or a forward
+/// is never reused.
+pub(crate) fn saved_at_same_address(engine: &Engine, params: &LinkAddParams) -> Option<String> {
+    let kind: LinkKind = params.kind.clone().into();
+    let carries: uxduck_core::domain::link::LinkCarries = params.carries.into();
+    let place = crate::sync::reaches(&kind);
+    engine
+        .state
+        .links
+        .values()
+        .filter(|l| l.carries == carries && l.from_link.is_none())
+        .filter(|l| match (&kind, &l.kind) {
+            (LinkKind::Serial { device, .. }, LinkKind::Serial { device: other, .. }) => {
+                device.trim() == other.trim()
+            }
+            // A TCP server here serves its port on every address it listens
+            // on, so the port is the place.
+            (LinkKind::TcpServer { port, .. }, LinkKind::TcpServer { port: other, .. }) => {
+                port == other
+            }
+            _ => place.is_some() && crate::sync::reaches(&l.kind) == place,
+        })
+        .min_by_key(|l| l.created_at_us)
+        .map(|l| l.id.clone())
+}
+
+/// A saved link `link/add` reuses (FB-310): its settings left as they
+/// are, turned on only when `enable` asks, and said to be reused.
+fn reuse_link(
+    engine: &mut Engine,
+    connection: ConnectionId,
+    id: &str,
+    enable: bool,
+) -> Result<LinkDto, ApiError> {
+    if enable
+        && engine
+            .state
+            .links
+            .get(id)
+            .is_some_and(|l| l.status.is_off())
+    {
+        enable_link(engine, connection, id)?;
+    }
+    let link = engine
+        .state
+        .links
+        .get(id)
+        .ok_or_else(|| ApiError::new(ErrorKind::NotFound, format!("no link {id}")))?;
+    Ok(LinkDto {
+        reused: true,
+        ..LinkDto::from(link)
+    })
 }
 
 /// `vehicle/forgetConnection`: takes a connection off a vehicle's page
@@ -574,7 +644,7 @@ fn is_ip(host: &str) -> bool {
 /// ("UDP 15010", "TCP 5760"), a client by its address ("TCP
 /// 127.0.0.1:5760", "UDP 192.168.4.1:14550"), "Serial ttyACM0", "Forward to
 /// 127.0.0.1:14550". A simulator's name comes from the simulation manager.
-fn default_name(kind: &LinkKind) -> Option<String> {
+pub(crate) fn default_name(kind: &LinkKind) -> Option<String> {
     match kind {
         LinkKind::UdpListen { port, .. } => Some(format!("UDP {port}")),
         LinkKind::Serial { device, .. } => {

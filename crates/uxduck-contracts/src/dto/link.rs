@@ -408,6 +408,10 @@ pub struct Link {
     /// simulation stops.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<SimFault>,
+    /// In `link/add`'s answer with `reuse`: a link to this address was
+    /// saved already, so this is that link and nothing was added (FB-310).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reused: bool,
     /// Added on this computer from the person's account, so it is another
     /// computer's connection, and its vehicle may sign with that computer's
     /// key (FB-318).
@@ -542,6 +546,20 @@ pub struct LinkAddParams {
     /// a connection that carries MAVLink from vehicles, never a forward.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_vehicle: Option<String>,
+    /// Reuse a link already saved to the same address instead of adding a
+    /// second one (FB-310): a connection of the same kind to the same host
+    /// and port (this computer however it is written), the same UDP port
+    /// listened on, the same TCP port served, or the same serial device.
+    /// That link is the answer, with its id and its saved settings as they
+    /// are, off if it is off, and listed for `forVehicle`. `link/update`
+    /// changes its settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reuse: bool,
+    /// With `reuse`: turn the saved link on if it is off. A person may have
+    /// turned it off, and a link from the account arrives off (FB-318), so
+    /// it stays off unless asked. A new link is on anyway.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enable: bool,
 }
 
 /// `link/update`: what changes on a link; everything else stays. A new

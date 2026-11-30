@@ -5361,8 +5361,16 @@ export type ComputerAddParams = {
     /**
      * A private key in OpenSSH form, only when the person's SSH config and
      * agent cannot sign in. Kept in the credential store, never returned.
+     * Only a person gives one, on this computer: an agent's is refused
+     * (FB-310).
      */
     privateKey?: string | null;
+    /**
+     * Reuse the computer this vehicle already has at this host instead of
+     * refusing it (FB-310): it stays as it is saved, when its user and port
+     * are the ones given. Refused, saying what is saved, when they differ.
+     */
+    reuse?: boolean;
     role?: CompanionRole;
     user?: string | null;
     /**
@@ -10816,6 +10824,11 @@ export type Link = {
     paused?: boolean;
     policy: LinkPolicy;
     /**
+     * In `link/add`'s answer with `reuse`: a link to this address was
+     * saved already, so this is that link and nothing was added (FB-310).
+     */
+    reused?: boolean;
+    /**
      * Where a simulated vehicle touched the 3D scenery and was paused
      * (`sim/crash`). Once it resumes, contact within 100 m of it across
      * the ground is not reported, until the vehicle has flown clear.
@@ -10856,6 +10869,12 @@ export type LinkAddParams = {
      */
     carries?: LinkCarries;
     /**
+     * With `reuse`: turn the saved link on if it is off. A person may have
+     * turned it off, and a link from the account arrives off (FB-318), so
+     * it stays off unless asked. A new link is on anyway.
+     */
+    enable?: boolean;
+    /**
      * Added for this vehicle, by id or an earlier alias (S261): the
      * vehicle's page shows it as waiting until it hears the vehicle. Only
      * a connection that carries MAVLink from vehicles, never a forward.
@@ -10877,6 +10896,16 @@ export type LinkAddParams = {
      */
     name?: string | null;
     policy?: LinkPolicy | null;
+    /**
+     * Reuse a link already saved to the same address instead of adding a
+     * second one (FB-310): a connection of the same kind to the same host
+     * and port (this computer however it is written), the same UDP port
+     * listened on, the same TCP port served, or the same serial device.
+     * That link is the answer, with its id and its saved settings as they
+     * are, off if it is off, and listed for `forVehicle`. `link/update`
+     * changes its settings.
+     */
+    reuse?: boolean;
     topology?: Topology | null;
     /**
      * For a forward: only these vehicles' traffic. Absent or empty for all.
@@ -22084,6 +22113,11 @@ export type VideoAddResult = {
      * The UDP port now listened on.
      */
     port?: number | null;
+    /**
+     * A camera with this address was saved already, so `source` is that
+     * camera and nothing was added (FB-310).
+     */
+    reused?: boolean;
     /**
      * The RTSP source, connecting; for a UDP port, the camera on it: one
      * already arriving there, or one waiting for its first picture, which

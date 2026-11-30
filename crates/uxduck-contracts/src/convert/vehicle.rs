@@ -604,6 +604,7 @@ impl From<&core_link::Link> for link::Link {
                 core_link::SigningSeen::OtherKey => link::SigningSeen::OtherKey,
             }),
             faults: l.faults.iter().copied().map(Into::into).collect(),
+            reused: false,
             from_account: l.from_account,
             version: l.version,
         }

@@ -493,6 +493,8 @@ pub(crate) fn start_link(
         keep_alive: false,
         carries: uxduck_contracts::dto::link::LinkCarries::Mavlink,
         for_vehicle: None,
+        reuse: false,
+        enable: false,
     });
     if let Some(forward) = &forward {
         if engine.config.capabilities.runs_in == RunsIn::Browser {
@@ -882,5 +884,7 @@ pub(crate) fn add_params(params: SimStartParams) -> LinkAddParams {
         keep_alive: false,
         carries: uxduck_contracts::dto::link::LinkCarries::Mavlink,
         for_vehicle: None,
+        reuse: false,
+        enable: false,
     }
 }
