@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "330e245532fdaf5c5ccb1fee0cb51c4aad529001",
+  "sourceCommit": "37e00034f326419bf2f13d6bf8fa07d983ba9152",
   "licenseReady": true,
   "files": [
     {
@@ -51,12 +51,12 @@
     },
     {
       "path": "Cargo.lock",
-      "sha256": "93736e68c42b51c5588a7eb1509cd7598fbd96867187fe1ae4a75bf1c9f804d2",
+      "sha256": "aefbe99620f86c43b3744ce53f7236d90889c062bab9da6acfcfd5ed14be03d4",
       "executable": false
     },
     {
       "path": "Cargo.toml",
-      "sha256": "d07ac91ad191342999d682eb9f0e92413367546d9b78eca516d05609cf8ee3ab",
+      "sha256": "a38704f063374434c1e2a05ad2688e46593bd9922dc2b3d5d3dbe082b54b8077",
       "executable": false
     },
     {
