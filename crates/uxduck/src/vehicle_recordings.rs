@@ -678,11 +678,10 @@ impl Download {
             }
             match self.attempt(&ctx, &mut mismatched).await {
                 Ok(kept) => {
-                    self.report(DownloadReport::Kept(kept));
                     if let Err(error) = std::fs::remove_dir_all(&self.parts) {
                         tracing::warn!(%error, path = %self.parts.display(), "cannot remove a finished download's part files");
                     }
-                    return;
+                    return self.report(DownloadReport::Kept(kept));
                 }
                 Err(Ended::Stopped) => return,
                 Err(Ended::Failed(detail)) => {

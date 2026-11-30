@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "fe0de7f6c5bff085003c07a682da57f7447ba098",
+  "sourceCommit": "6bc22eaf81d2c2d85b477c959f496dc9d61e619e",
   "licenseReady": true,
   "files": [
     {
@@ -9531,7 +9531,7 @@
     },
     {
       "path": "crates/uxduck/src/vehicle_recordings.rs",
-      "sha256": "f0ea39b26bfeef87b2c94181446c2a2d90eba38e35839a43418b0db6343b74d5",
+      "sha256": "0d868bac6871dc08986085a38143fe427706b9c3b809bda667aae35586342e42",
       "executable": false
     },
     {
