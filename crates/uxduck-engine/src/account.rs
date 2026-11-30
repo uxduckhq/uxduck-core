@@ -402,9 +402,17 @@ impl Engine {
             self.reset_analytics_session();
         }
         let lost_session = self.account_identity.signed_in && !state.signed_in;
+        let new_session = state.signed_in && (!self.account_identity.signed_in || another_account);
         self.account_identity = state;
         if lost_session {
             self.signed_out_of_account();
+        }
+        // Signed in: the account is read at once, not at the next interval,
+        // and what it holds is still arriving until a round has worked.
+        if new_session {
+            self.sync_checked_us = None;
+            self.sync_problem = None;
+            self.wake_sync();
         }
         let frame = crate::rpc::router::notification(
             &uxduck_contracts::rpc::ServerNotification::AccountChanged(

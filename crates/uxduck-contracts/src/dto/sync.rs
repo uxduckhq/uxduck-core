@@ -74,6 +74,11 @@ pub struct SyncStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "crate::safe::optional_integer")]
     pub last_synced_at_us: Option<u64>,
+    /// Set while this UXDuck is reading the account for the first time
+    /// since it started or signed in, so what other computers sent may
+    /// still arrive. Cleared by a round that worked, or by a problem.
+    #[serde(default)]
+    pub checking: bool,
     /// Why the last attempt failed, such as not being signed in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,

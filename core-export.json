@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "9dd93ce2c1a7bfe33617cd69177cab61ef006107",
+  "sourceCommit": "e1777279e07049153b02c5a677784f1f04c1e783",
   "licenseReady": true,
   "files": [
     {
@@ -4811,7 +4811,7 @@
     },
     {
       "path": "crates/uxduck-contracts/fixtures/sync_activate.result.json",
-      "sha256": "bf005f7c6146c1914326c69c05111037ea367f33fbe884eb2200345ef4e5f046",
+      "sha256": "865f11f89a8e4ee31de383fa253ef960d8e593588eb5a13ede49f945d11813de",
       "executable": false
     },
     {
@@ -4821,12 +4821,12 @@
     },
     {
       "path": "crates/uxduck-contracts/fixtures/sync_get.result.json",
-      "sha256": "10ff1f2b1c2099184c699461f7bb431d181121942b41b2e2d2ad7c8276737fae",
+      "sha256": "e8261c5c2671d01c9b1d8d14e0512fd31c322ce2885ccffbd4c513a8c5178381",
       "executable": false
     },
     {
       "path": "crates/uxduck-contracts/fixtures/sync_get.result.unavailable.json",
-      "sha256": "bd8bbc082446b8f6a44a741a4e910b1efa79d71deabed855881d62ad595eddb4",
+      "sha256": "b02425ed67553f6f8d2f14ae8b22059aea88898c73d210796c700acc59e5e5db",
       "executable": false
     },
     {
@@ -4846,7 +4846,7 @@
     },
     {
       "path": "crates/uxduck-contracts/fixtures/sync_set.result.json",
-      "sha256": "a044d643bef937dcdac6c298080a065ab60489cd7497d92875760587246e8c1a",
+      "sha256": "d01bf509b9976637b08e4cc5c7d230e2a3cb94429009c9f7bb75587bc1edb29b",
       "executable": false
     },
     {
@@ -6516,7 +6516,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/sync.rs",
-      "sha256": "cdc6dd842ee490b00c2be93c339fd5c7685fa9f36ec9279e9022cccecb1115b9",
+      "sha256": "cce51cb692cd2e6793026791f359b4bc96e69db1ee1acd693655d0aae8d7b4c3",
       "executable": false
     },
     {
@@ -6971,7 +6971,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/account.rs",
-      "sha256": "6fbf997edb17cb3e4d27125c84e5a8314da528f7edf86e38e438760603a6fd03",
+      "sha256": "304eb38ed98bad5dd9521ce3b77f76ca4bd16d87147ac57de3a037a02a08151b",
       "executable": false
     },
     {
@@ -7691,7 +7691,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/sync.rs",
-      "sha256": "8579f68201f1576fad0ad4bd13e0dc3d192b1700e6eb36af459b5d36a7905313",
+      "sha256": "ca534194b11fffbe4f40f46269a335d7fe24878c11956be97f3bb07f060a1997",
       "executable": false
     },
     {
@@ -9491,7 +9491,7 @@
     },
     {
       "path": "crates/uxduck/src/sync.rs",
-      "sha256": "aa36eee566ab3a7fe19d1d73f82f7055d6b9da8bc65e53552e18968b1f9a2f06",
+      "sha256": "b11282d58b894de599600e30c3f2863272871e75655a58490d86376413d3eb4a",
       "executable": false
     },
     {
@@ -9926,7 +9926,7 @@
     },
     {
       "path": "packages/protocol/src/generated/types.gen.ts",
-      "sha256": "bae34f1defdc616a08e632743faa3c0f870a9a9478a7ed686cc1adee7af30015",
+      "sha256": "15fe1df528c9f1500f9ac7fcb4e1a012935089771b9c8a1d662b8e8f8a9ad8ad",
       "executable": false
     },
     {

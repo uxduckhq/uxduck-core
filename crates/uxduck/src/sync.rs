@@ -69,6 +69,9 @@ pub fn start(data_dir: &Path, credentials: FileCredentials, engine: EngineHandle
         synced_dir: data_dir.join("plugins").join("synced"),
         failed: HashSet::new(),
     };
+    // The first round runs at once, so what other computers sent arrives
+    // as UXDuck starts rather than an interval later.
+    wake.notify_one();
     tokio::spawn(task.run(wake.clone(), interval()));
     SyncChannel { wake }
 }

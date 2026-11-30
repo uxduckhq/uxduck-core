@@ -5,6 +5,7 @@
   "skipped": [],
   "exported": 0,
   "pulled": 0,
+  "checking": false,
   "problem": "Sync needs UXDuck installed on a computer.",
   "links": [],
   "cameras": [],

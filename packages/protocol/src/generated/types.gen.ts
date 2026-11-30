@@ -19077,6 +19077,12 @@ export type SyncStatus = {
      * Cameras other computers published to the account (FB-229).
      */
     cameras?: Array<LibraryCamera>;
+    /**
+     * Set while this UXDuck is reading the account for the first time
+     * since it started or signed in, so what other computers sent may
+     * still arrive. Cleared by a round that worked, or by a problem.
+     */
+    checking?: boolean;
     enabled: boolean;
     /**
      * Changes sent to the account so far.

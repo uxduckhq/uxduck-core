@@ -2314,6 +2314,11 @@ impl Engine {
             exported: sync.exported,
             pulled: sync.pulled,
             last_synced_at_us: sync.last_synced_at_us.max(self.sync_checked_us),
+            checking: available
+                && sync.enabled
+                && self.account_identity.signed_in
+                && self.sync_checked_us.is_none()
+                && self.sync_problem.is_none(),
             problem: if available {
                 self.sync_problem.clone()
             } else {
