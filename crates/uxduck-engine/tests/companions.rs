@@ -1773,11 +1773,12 @@ fn update_notices(engine: &Engine) -> Vec<(String, NotificationState, u64)> {
 }
 
 /// S297: Install, Update and Remove show their plan first, run only on a
-/// checked computer of a disarmed vehicle, one at a time, and keep how they
-/// went with the computer; one a restart cut short is marked failed.
+/// checked computer, asking first while the vehicle is armed, one at a time,
+/// and keep how they went with the computer; one a restart cut short is
+/// marked failed.
 #[test]
 #[allow(clippy::too_many_lines, reason = "one update's whole story")]
-fn an_update_shows_its_plan_and_runs_only_while_disarmed() {
+fn an_update_shows_its_plan_and_asks_first_while_armed() {
     let keys = Keys::default();
     let mut engine = engine(State::default(), &keys);
     let mut ui = connect(&mut engine);
@@ -1827,7 +1828,10 @@ fn an_update_shows_its_plan_and_runs_only_while_disarmed() {
     assert!(ssh.0.lock().unwrap().is_empty(), "a plan changes nothing");
 
     observed(&mut engine, true);
-    assert!(refused(&mut engine, &mut ui, "computer/install", update.clone()).contains("Disarm"));
+    assert!(
+        refused(&mut engine, &mut ui, "computer/install", update.clone())
+            .contains("Confirm to do it in flight")
+    );
     assert!(ssh.0.lock().unwrap().is_empty());
     observed(&mut engine, false);
 
@@ -1908,6 +1912,139 @@ fn an_update_shows_its_plan_and_runs_only_while_disarmed() {
         "computer/install",
         json!({"vehicleId":"v","computerId":id,"action":"remove"}),
     );
+}
+
+/// ADR-0061 B10, amended 2026-11-30: in flight, Install and Update ask first
+/// on a computer that does not carry the vehicle's MAVLink and run once
+/// confirmed. Remove, and anything on a computer that carries MAVLink, waits
+/// for the ground. A waiting one that was not confirmed is dropped when the
+/// vehicle arms, and a confirmed one still goes.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "two computers through asking, refusing, running and waiting in flight"
+)]
+fn an_update_runs_in_flight_once_confirmed_on_a_computer_without_mavlink() {
+    let keys = Keys::default();
+    let mut engine = engine(State::default(), &keys);
+    let mut ui = connect(&mut engine);
+    heard(&mut engine);
+    let ssh = Ssh::default();
+    engine.set_companions(Box::new(ssh.clone()));
+    ok(
+        &mut engine,
+        &mut ui,
+        "computer/add",
+        json!({"vehicleId":"v","host":"pi.local"}),
+    );
+    let vehicle = ok(
+        &mut engine,
+        &mut ui,
+        "computer/add",
+        json!({"vehicleId":"v","host":"pi-fc.local","role":"forward"}),
+    );
+    let cam = vehicle["companions"][0]["id"].as_str().unwrap().to_owned();
+    let fc = vehicle["companions"][1]["id"].as_str().unwrap().to_owned();
+    older_computer(&mut engine, &cam, "0.0.9", &[]);
+    older_computer(&mut engine, &fc, "0.0.9", &[]);
+    let update = |id: &str, despite: bool| json!({"vehicleId":"v","computerId":id,"action":"update","to":"udp:192.168.1.10:14550","serial":"serial:/dev/serial0@921600","despiteArmed":despite});
+    let sent = |ssh: &Ssh| std::mem::take(&mut *ssh.0.lock().unwrap());
+
+    observed(&mut engine, true);
+    let asked = refused(
+        &mut engine,
+        &mut ui,
+        "computer/install",
+        update(&cam, false),
+    );
+    assert!(asked.contains("Confirm to do it in flight"), "{asked}");
+    assert!(asked.contains("its video to the ground stops"), "{asked}");
+    assert!(!asked.contains(';'), "{asked}");
+    let mavlink = refused(&mut engine, &mut ui, "computer/install", update(&fc, true));
+    assert!(
+        mavlink.contains("carries the vehicle's MAVLink"),
+        "{mavlink}"
+    );
+    assert!(sent(&ssh).is_empty());
+
+    ok(&mut engine, &mut ui, "computer/install", update(&cam, true));
+    assert!(
+        matches!(&sent(&ssh)[..], [CompanionOrder::Install { plan, .. }] if plan.action == InstallAction::Update),
+    );
+    engine.companion_installed(InstallAnswer {
+        vehicle_id: "v".into(),
+        computer_id: cam.clone(),
+        record: InstallRecord {
+            action: InstallAction::Update,
+            state: InstallState::Done,
+            at_us: 0,
+            version: Some("0.1.0".into()),
+            steps: Vec::new(),
+            problem: None,
+        },
+        found: Some(Found {
+            host_key: Some("SHA256:known".into()),
+            arch: Some("aarch64".into()),
+            uxduck: Some("0.1.0".into()),
+            software: Some(SoftwareFound {
+                systemd: true,
+                sudo: Some(true),
+                bits: Some(64),
+                link: Some("/opt/uxduck/0.1.0/uxduck".into()),
+                ..SoftwareFound::default()
+            }),
+            ..Found::default()
+        }),
+    });
+    let remove = json!({"vehicleId":"v","computerId":cam,"action":"remove","despiteArmed":true});
+    let removed = refused(&mut engine, &mut ui, "computer/install", remove);
+    assert!(removed.contains("only on the ground"), "{removed}");
+    assert!(sent(&ssh).is_empty());
+
+    let background = json!({"vehicleId":"v","computerId":cam,"background":true});
+    for despite in [false, true] {
+        observed(&mut engine, false);
+        older_computer(&mut engine, &cam, "0.0.9", &[]);
+        ok(&mut engine, &mut ui, "computer/network", background.clone());
+        sent(&ssh);
+        ok(
+            &mut engine,
+            &mut ui,
+            "computer/install",
+            update(&cam, despite),
+        );
+        assert!(sent(&ssh).is_empty(), "it waits for the read");
+        observed(&mut engine, true);
+        engine.companion_checked(CheckAnswer {
+            vehicle_id: "v".into(),
+            computer_id: cam.clone(),
+            result: Ok(Found {
+                host_key: Some("SHA256:known".into()),
+                ..Found::default()
+            }),
+        });
+        let orders = sent(&ssh);
+        assert_eq!(
+            matches!(&orders[..], [CompanionOrder::Install { .. }]),
+            despite,
+            "confirmed {despite}: {orders:?}"
+        );
+        if despite {
+            engine.companion_installed(InstallAnswer {
+                vehicle_id: "v".into(),
+                computer_id: cam.clone(),
+                record: InstallRecord {
+                    action: InstallAction::Update,
+                    state: InstallState::Done,
+                    at_us: 0,
+                    version: Some("0.1.0".into()),
+                    steps: Vec::new(),
+                    problem: None,
+                },
+                found: None,
+            });
+        }
+    }
 }
 
 /// S297, ADR-0061 B10: a connected, disarmed vehicle whose computer runs an

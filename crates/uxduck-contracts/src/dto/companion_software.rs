@@ -170,8 +170,9 @@ pub struct ComputerSoftwareParams {
 pub struct ComputerSoftwareResult {
     /// This computer's UXDuck, which Install and Update put there.
     pub ground: String,
-    /// Whether the vehicle is armed: Install, Update and Remove wait for a
-    /// disarm.
+    /// Whether the vehicle is armed: Install and Update then ask first, and
+    /// Remove, or anything on a computer that carries the vehicle's MAVLink,
+    /// waits for a disarm.
     pub armed: bool,
     pub computers: Vec<ComputerSoftware>,
 }
@@ -191,6 +192,10 @@ pub struct ComputerInstallParams {
     /// for a computer that forwards its MAVLink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<String>,
+    /// The person confirmed an Install or Update while the vehicle is armed,
+    /// on a computer that does not carry its MAVLink (ADR-0061 B10).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub despite_armed: bool,
 }
 
 /// `computer/installPlan`: exactly what it will do, before it runs.

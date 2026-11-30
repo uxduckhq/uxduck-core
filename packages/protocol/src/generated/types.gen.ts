@@ -5468,6 +5468,11 @@ export type ComputerInstallParams = {
     action: InstallAction;
     computerId: string;
     /**
+     * The person confirmed an Install or Update while the vehicle is armed,
+     * on a computer that does not carry its MAVLink (ADR-0061 B10).
+     */
+    despiteArmed?: boolean;
+    /**
      * The serial port wired to the flight controller, `serial:DEVICE@BAUD`,
      * for a computer that forwards its MAVLink.
      */
@@ -5756,8 +5761,9 @@ export type ComputerSoftwareParams = {
  */
 export type ComputerSoftwareResult = {
     /**
-     * Whether the vehicle is armed: Install, Update and Remove wait for a
-     * disarm.
+     * Whether the vehicle is armed: Install and Update then ask first, and
+     * Remove, or anything on a computer that carries the vehicle's MAVLink,
+     * waits for a disarm.
      */
     armed: boolean;
     computers: Array<ComputerSoftware>;

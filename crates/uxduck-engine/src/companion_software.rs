@@ -7,7 +7,7 @@
 use serde_json::Value;
 use uxduck_contracts::dto::companion_software::{
     ComputerInstallParams, ComputerSoftware, ComputerSoftwareParams, ComputerSoftwareResult,
-    InstallPlan,
+    InstallAction, InstallPlan,
 };
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_core::domain::companion::{CompanionComputer, CompanionRole};
@@ -49,6 +49,45 @@ fn inputs(params: &ComputerInstallParams) -> InstallInputs {
 
 fn carries_mavlink(computer: &CompanionComputer) -> bool {
     computer.role == CompanionRole::Forward
+}
+
+/// While armed (ADR-0061 B10, amended 2026-11-30: "yea allowed"), Install and
+/// Update go ahead on a computer that does not carry the vehicle's MAVLink
+/// once the person confirms that its video stops while UXDuck restarts there.
+/// Remove, and anything on a computer that carries MAVLink, waits for the
+/// ground.
+fn confirm_in_flight(
+    vehicle: &str,
+    computer: &CompanionComputer,
+    params: &ComputerInstallParams,
+) -> Result<(), ApiError> {
+    if carries_mavlink(computer) {
+        return Err(invalid(format!(
+            "Disarm {vehicle} first. {} carries the vehicle's MAVLink, so UXDuck there is installed, updated and removed only on the ground.",
+            computer.name
+        )));
+    }
+    if params.action == InstallAction::Remove {
+        return Err(invalid(format!(
+            "Disarm {vehicle} first. UXDuck is removed from its computers only on the ground."
+        )));
+    }
+    if params.despite_armed {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        ErrorKind::ConfirmationRequired,
+        format!(
+            "{vehicle} is armed. {} UXDuck on {} restarts it there, so its video to the ground stops for a few seconds, or longer if the new version is not running within {within} s and the one before is put back. A recording on the vehicle carries on in a new file, and one the ground started in Off mode stops. Confirm to do it in flight.",
+            if params.action == InstallAction::Install {
+                "Installing"
+            } else {
+                "Updating"
+            },
+            computer.name,
+            within = software::START_WITHIN_S,
+        ),
+    ))
 }
 
 impl Engine {
@@ -126,8 +165,9 @@ impl Engine {
             .map_err(|e| ApiError::new(ErrorKind::Internal, e.to_string()))
     }
 
-    /// `computer/install`: runs the plan on the computer, only while the
-    /// vehicle is disarmed (ADR-0061 B10), one operation per computer.
+    /// `computer/install`: runs the plan on the computer, while the vehicle is
+    /// disarmed or, confirmed, in flight (ADR-0061 B10), one operation per
+    /// computer.
     pub(crate) fn install_computer(
         &mut self,
         connection: ConnectionId,
@@ -139,11 +179,16 @@ impl Engine {
             ));
         }
         let (mut vehicle, plan) = self.install_plan_for(params)?;
+        let computer = vehicle
+            .companions
+            .iter()
+            .find(|c| c.id == params.computer_id)
+            .ok_or_else(|| invalid("Companion computer not found."))?;
+        let in_flight = params.despite_armed
+            && params.action != InstallAction::Remove
+            && !carries_mavlink(computer);
         if vehicle.armed {
-            return Err(invalid(format!(
-                "Disarm {} first. UXDuck on its computers is installed, updated and removed only on the ground.",
-                vehicle.name
-            )));
+            confirm_in_flight(&vehicle.name, computer, params)?;
         }
         let through = through(&vehicle, &params.computer_id);
         let at_us = self.clock.now_us();
@@ -178,7 +223,7 @@ impl Engine {
             plan: Box::new(plan),
         };
         let vehicle = self.save_companions(Some(connection), vehicle);
-        self.send_companion(params.computer_id.clone(), order, waits, true);
+        self.send_companion(params.computer_id.clone(), order, waits, !in_flight);
         serde_json::to_value(uxduck_contracts::dto::vehicle::Vehicle::from(&vehicle))
             .map_err(|e| ApiError::new(ErrorKind::Internal, e.to_string()))
     }
