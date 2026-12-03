@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "a5b4f903dc166e00c43128a100b4949def050df7",
+  "sourceCommit": "cb67190122f9efcc9c05de254fead6a55827d6b1",
   "licenseReady": true,
   "files": [
     {
@@ -8701,7 +8701,7 @@
     },
     {
       "path": "crates/uxduck/src/adapters/credentials.rs",
-      "sha256": "5e0f594e9ad0df4633a8b3289b09352240444778e90234e78ba1c6771a573ec4",
+      "sha256": "864c277795b54fa0f52312ed077b1fcdaf4c8cea07caed3d56db803fea5be7b4",
       "executable": false
     },
     {
@@ -8971,7 +8971,7 @@
     },
     {
       "path": "crates/uxduck/src/companions.rs",
-      "sha256": "5a9cf2ca88deea325871bc35b652646cb1cc9d7539d255b15b12a9eaf070ffdf",
+      "sha256": "d9c6da412ba69724f570a1c005a8445d443bbdf28158fb5daec70e9573142ebc",
       "executable": false
     },
     {

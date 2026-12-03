@@ -271,6 +271,12 @@ pub(crate) fn private_dir_problem(path: &Path) -> Option<String> {
         if mode != 0o700 {
             return Some(format!("other accounts may open it: its mode is {mode:o}"));
         }
+        #[cfg(target_os = "macos")]
+        match access_list::of_path(path).and_then(access_list::allows) {
+            Ok(false) => {}
+            Ok(true) => return Some(access_list::ALLOWS.to_owned()),
+            Err(error) => return Some(format!("its access list cannot be read: {error}")),
+        }
         None
     }
     #[cfg(windows)]
@@ -284,6 +290,136 @@ pub(crate) fn private_dir_problem(path: &Path) -> Option<String> {
     #[cfg(not(any(unix, windows)))]
     {
         Some("UXDuck cannot check who may open folders on this system".to_owned())
+    }
+}
+
+/// Makes an existing folder this account's alone, as an earlier build left
+/// the companions folder open to others (`0755`, or on Windows its parent's
+/// list) so the startup sweep never ran there (UXD-316). Only a folder this
+/// account owns, that is a folder itself and not a link, and that no other
+/// account may change is made `0700`, or on Windows given
+/// [`create_private_dir`]'s protected list. The folder is opened without
+/// following a link and changed through that handle, so what is changed is
+/// what was checked. Otherwise nothing is changed and the error says why:
+/// another account could already have changed what is in it.
+pub(crate) fn make_dir_private(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags};
+        let folder = rustix::fs::open(
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| format!("it cannot be opened as a folder of its own: {error}"))?;
+        let stat =
+            rustix::fs::fstat(&folder).map_err(|error| format!("it cannot be read: {error}"))?;
+        if stat.st_uid != rustix::process::geteuid().as_raw() {
+            return Err("another account owns it".to_owned());
+        }
+        #[cfg(target_os = "macos")]
+        match access_list::allows(access_list::of_fd(&folder)) {
+            Ok(false) => {}
+            Ok(true) => return Err(access_list::ALLOWS.to_owned()),
+            Err(error) => return Err(format!("its access list cannot be read: {error}")),
+        }
+        let mode = Mode::from_raw_mode(stat.st_mode);
+        if mode.intersects(Mode::WGRP | Mode::WOTH) {
+            return Err(format!(
+                "other accounts may change it: its mode is {:o}",
+                mode.bits() & 0o777
+            ));
+        }
+        if mode != Mode::RWXU {
+            rustix::fs::fchmod(&folder, Mode::RWXU)
+                .map_err(|error| format!("its permissions cannot be changed: {error}"))?;
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        make_dir_private_windows(path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err("UXDuck cannot change who may open folders on this system".to_owned())
+    }
+}
+
+/// A folder's extended access list on macOS, which `chmod +a` sets and its
+/// mode does not show: an entry such as `everyone allow add_file,delete_child`
+/// lets another account change what is in a `0700` folder. UXDuck makes its
+/// private folders with none, so any entry that allows something is taken
+/// as letting another account in. Entries that deny take rights away.
+#[cfg(target_os = "macos")]
+#[allow(
+    unsafe_code,
+    reason = "reading a folder's access list is a plain libSystem call"
+)]
+mod access_list {
+    use core::ffi::{c_char, c_int, c_void};
+    use std::os::fd::{AsRawFd as _, BorrowedFd};
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::path::Path;
+
+    /// Why a folder whose access list allows something is not private.
+    pub(super) const ALLOWS: &str = "its access list may let other accounts change it";
+
+    const ACL_TYPE_EXTENDED: c_int = 0x100;
+    const ACL_FIRST_ENTRY: c_int = 0;
+    const ACL_NEXT_ENTRY: c_int = -1;
+    const ACL_EXTENDED_DENY: c_int = 2;
+
+    unsafe extern "C" {
+        fn acl_get_fd_np(fd: c_int, kind: c_int) -> *mut c_void;
+        fn acl_get_link_np(path: *const c_char, kind: c_int) -> *mut c_void;
+        fn acl_get_entry(acl: *mut c_void, id: c_int, entry: *mut *mut c_void) -> c_int;
+        fn acl_get_tag_type(entry: *mut c_void, tag: *mut c_int) -> c_int;
+        fn acl_free(object: *mut c_void) -> c_int;
+    }
+
+    /// The access list of `path` itself, never what a link leads to.
+    pub(super) fn of_path(path: &Path) -> std::io::Result<*mut c_void> {
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        // SAFETY: a path ending in a zero, valid for the call.
+        Ok(unsafe { acl_get_link_np(path.as_ptr(), ACL_TYPE_EXTENDED) })
+    }
+
+    /// The access list of the folder open at `fd`.
+    pub(super) fn of_fd(fd: &impl std::os::fd::AsFd) -> *mut c_void {
+        let fd: BorrowedFd<'_> = fd.as_fd();
+        // SAFETY: a descriptor open for the call.
+        unsafe { acl_get_fd_np(fd.as_raw_fd(), ACL_TYPE_EXTENDED) }
+    }
+
+    /// Whether the access list just read has an entry that is not a denial.
+    /// None read, as macOS says when there is no list, allows nothing.
+    pub(super) fn allows(list: *mut c_void) -> std::io::Result<bool> {
+        if list.is_null() {
+            let error = std::io::Error::last_os_error();
+            return if error.kind() == std::io::ErrorKind::NotFound {
+                Ok(false)
+            } else {
+                Err(error)
+            };
+        }
+        let mut allows = false;
+        let mut id = ACL_FIRST_ENTRY;
+        let mut entry: *mut c_void = std::ptr::null_mut();
+        // SAFETY: the list read above, walked with its own entries and freed
+        // once.
+        unsafe {
+            while acl_get_entry(list, id, &raw mut entry) == 0 {
+                id = ACL_NEXT_ENTRY;
+                let mut tag: c_int = 0;
+                if acl_get_tag_type(entry, &raw mut tag) != 0 || tag != ACL_EXTENDED_DENY {
+                    allows = true;
+                    break;
+                }
+            }
+            acl_free(list);
+        }
+        Ok(allows)
     }
 }
 
@@ -564,6 +700,194 @@ fn private_dir_problem_windows(path: &Path) -> Option<String> {
     // SAFETY: the descriptor GetSecurityInfo allocated, freed once.
     unsafe { LocalFree(descriptor) };
     why.map(str::to_owned)
+}
+
+/// [`make_dir_private`] on Windows: the folder, opened without following a
+/// link, must be a folder this account owns whose list lets no account but
+/// this one, SYSTEM and Administrators change what is in it. Then it gets
+/// [`create_private_dir`]'s protected list, through the same handle.
+#[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "changing a folder's permissions through its handle is a plain Win32 call"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the folder is checked and changed through one handle, in one place"
+)]
+fn make_dir_private_windows(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo,
+    };
+    use windows_sys::Win32::Security::{
+        ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
+        GetSecurityDescriptorDacl, IsWellKnownSid, OWNER_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_USER,
+        WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+        OPEN_EXISTING, READ_CONTROL, WRITE_DAC,
+    };
+    // Rights that change what is in a folder or who may: add a file or a
+    // folder, write its extended attributes or attributes, delete one in
+    // it, delete or rename the folder itself, change its list or owner, and
+    // the generic rights that hold them.
+    const CHANGES: u32 = 0x2
+        | 0x4
+        | 0x10
+        | 0x40
+        | 0x100
+        | 0x1_0000
+        | 0x4_0000
+        | 0x8_0000
+        | 0x1000_0000
+        | 0x4000_0000;
+    // INHERIT_ONLY_ACE: an entry for what is made in the folder, not for it.
+    const INHERIT_ONLY: u8 = 0x8;
+    let record = account_windows()
+        .map_err(|error| format!("UXDuck cannot read its own account: {error}"))?;
+    // SAFETY: GetTokenInformation wrote a TOKEN_USER at the start of `record`.
+    let account = unsafe { &*record.as_ptr().cast::<TOKEN_USER>() }.User.Sid;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: a path ending in a zero. The folder itself is opened, never
+    // what a link leads to, to read and then change its permissions.
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            READ_CONTROL | WRITE_DAC,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(format!(
+            "it cannot be opened: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut list: *mut ACL = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: the handle opened above, closed once at the end, places for
+    // Windows to fill in, and the owner and list read from `descriptor`,
+    // which is valid until it is freed once at the end. An entry is read
+    // as an ACCESS_ALLOWED_ACE only when its type is 0
+    // (ACCESS_ALLOWED_ACE_TYPE).
+    let why = unsafe {
+        'check: {
+            let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
+            if GetFileInformationByHandle(handle, &raw mut info) == 0 {
+                break 'check Err(format!(
+                    "it cannot be read: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                break 'check Err("it is a junction or another link".to_owned());
+            }
+            if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                break 'check Err("it is not a folder".to_owned());
+            }
+            let read = GetSecurityInfo(
+                handle,
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &raw mut owner,
+                std::ptr::null_mut(),
+                &raw mut list,
+                std::ptr::null_mut(),
+                &raw mut descriptor,
+            );
+            if read != 0 {
+                break 'check Err(format!(
+                    "its permissions cannot be read: {}",
+                    std::io::Error::from_raw_os_error(i32::try_from(read).unwrap_or(i32::MAX))
+                ));
+            }
+            if EqualSid(owner, account) == 0 {
+                break 'check Err("another account owns it".to_owned());
+            }
+            if list.is_null() {
+                break 'check Err("every account may change it".to_owned());
+            }
+            for index in 0..u32::from((*list).AceCount) {
+                let mut entry: *mut core::ffi::c_void = std::ptr::null_mut();
+                if GetAce(list, index, &raw mut entry) == 0 {
+                    break 'check Err("its permissions cannot be read".to_owned());
+                }
+                let header = &*entry.cast::<ACE_HEADER>();
+                // ACCESS_DENIED_ACE_TYPE takes rights away.
+                if header.AceType == 1 || header.AceFlags & INHERIT_ONLY != 0 {
+                    continue;
+                }
+                if header.AceType != 0 {
+                    break 'check Err("its permissions are not ones UXDuck can read".to_owned());
+                }
+                let entry = &*entry.cast::<ACCESS_ALLOWED_ACE>();
+                let sid: PSID = (&raw const entry.SidStart).cast_mut().cast();
+                if entry.Mask & CHANGES != 0
+                    && EqualSid(sid, account) == 0
+                    && IsWellKnownSid(sid, WinLocalSystemSid) == 0
+                    && IsWellKnownSid(sid, WinBuiltinAdministratorsSid) == 0
+                {
+                    break 'check Err("other accounts may change it".to_owned());
+                }
+            }
+            let attributes = match private_attributes_windows("OICI") {
+                Ok(attributes) => attributes,
+                Err(error) => break 'check Err(format!("its permissions cannot be made: {error}")),
+            };
+            let mut present = 0;
+            let mut defaulted = 0;
+            let mut private: *mut ACL = std::ptr::null_mut();
+            let set = if GetSecurityDescriptorDacl(
+                attributes.lpSecurityDescriptor,
+                &raw mut present,
+                &raw mut private,
+                &raw mut defaulted,
+            ) == 0
+                || present == 0
+                || private.is_null()
+            {
+                Err("its permissions cannot be made".to_owned())
+            } else {
+                match SetSecurityInfo(
+                    handle,
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    private,
+                    std::ptr::null(),
+                ) {
+                    0 => Ok(()),
+                    error => Err(format!(
+                        "its permissions cannot be changed: {}",
+                        std::io::Error::from_raw_os_error(i32::try_from(error).unwrap_or(i32::MAX))
+                    )),
+                }
+            };
+            LocalFree(attributes.lpSecurityDescriptor);
+            set
+        }
+    };
+    // SAFETY: the handle opened above and the descriptor GetSecurityInfo
+    // allocated, each freed once.
+    unsafe {
+        if !descriptor.is_null() {
+            LocalFree(descriptor);
+        }
+        CloseHandle(handle);
+    }
+    why
 }
 
 fn fingerprint(token: &str) -> String {

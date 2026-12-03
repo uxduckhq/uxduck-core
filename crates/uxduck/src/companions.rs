@@ -32,7 +32,7 @@ use uxduck_engine::companions::{CheckAnswer, CheckFailure, CompanionOrder, Compa
 use uxduck_engine::runtime::Credentials as _;
 
 use crate::adapters::credentials::{
-    FileCredentials, create_private, create_private_dir, private_dir_problem,
+    FileCredentials, create_private, create_private_dir, make_dir_private, private_dir_problem,
 };
 use crate::daemon::engine_task::EngineHandle;
 use crate::video::companion::sound;
@@ -486,8 +486,10 @@ impl Drop for RunFiles {
 /// before them a computer's key or password file beside its known-hosts
 /// file. Only those exact names are removed, and only when the folder is
 /// this account's alone ([`private_dir_problem`]), so no other account can
-/// change what is in it between looking and removing. Otherwise nothing is
-/// removed, and the log says why.
+/// change what is in it between looking and removing. A folder an earlier
+/// build left open to others is made this account's alone first, when no
+/// other account may change it ([`make_dir_private`], UXD-316). Otherwise
+/// nothing is removed, and the log says why.
 fn sweep(dir: &Path) {
     let warn = |error: std::io::Error, path: &Path| {
         tracing::warn!(%error, path = %path.display(), "cannot remove the files ssh was given, which may hold a password or a key");
@@ -495,7 +497,11 @@ fn sweep(dir: &Path) {
     if !dir.exists() {
         return;
     }
-    if let Some(why) = private_dir_problem(dir) {
+    let problem = private_dir_problem(dir).and_then(|_| match make_dir_private(dir) {
+        Ok(()) => private_dir_problem(dir),
+        Err(why) => Some(why),
+    });
+    if let Some(why) = problem {
         tracing::warn!(path = %dir.display(), why, "not removing what a crash left of the files ssh was given, because the companions folder is not this account's alone");
         return;
     }
@@ -2246,8 +2252,11 @@ fn answer(
         && !certified
         && pinned != host_key
     {
+        // ssh signed in because the person's own known_hosts took the key,
+        // and the key it names came from its log, which a server can write
+        // in too, so it is not shown (UXD-316).
         return Err(CheckFailure {
-            problem: changed(&computer.host, pinned, Some(&host_key)),
+            problem: changed(&computer.host, pinned, None),
             kind: CheckProblem::HostKey,
             detail: None,
         });
@@ -2512,10 +2521,22 @@ async fn their_known_hosts(config: Option<&Path>, computer: &CompanionComputer) 
         .unwrap_or_default()
 }
 
+/// The lines of `ssh`'s log before a server's own words first reach it. A
+/// server's debug or disconnect message is logged after `debug1: Remote: `
+/// or `Received disconnect from `, line breaks and all, so any line after
+/// one may be the server's, made to look like `ssh`'s own (UXD-316).
+fn own_lines(log: &str) -> impl Iterator<Item = &str> {
+    log.lines().take_while(|line| {
+        !line.starts_with("debug1: Remote: ") && !line.starts_with("Received disconnect from ")
+    })
+}
+
 /// The host key `ssh -v` says it was sent, and whether it came with a host
 /// certificate, which an organisation's CA vouches for instead of a pin.
+/// Only lines before a server's own words count ([`own_lines`]), and the
+/// key always comes before them.
 fn served_key(stderr: &str) -> Option<(String, bool)> {
-    stderr.lines().find_map(|line| {
+    own_lines(stderr).find_map(|line| {
         let (rest, certified) = if let Some(rest) = line.strip_prefix("debug1: Server host key: ") {
             (rest, false)
         } else {
@@ -2540,9 +2561,10 @@ fn changed(host: &str, pinned: &str, now: Option<&str>) -> String {
 }
 
 /// Whether a terminal's `ssh` signed in, as its log says at
-/// `LogLevel=VERBOSE`.
+/// `LogLevel=VERBOSE`. Only lines before a server's own words count
+/// ([`own_lines`]), and sshd sends its first after the sign-in.
 pub(crate) fn signed_in(log: &str) -> bool {
-    log.lines().any(|line| {
+    own_lines(log).any(|line| {
         line.starts_with("Authenticated to ")
             || line.starts_with("debug1: Authentication succeeded")
     })
@@ -2562,17 +2584,27 @@ pub(crate) fn terminal_failure(computer: &CompanionComputer, log: &str) -> Strin
 }
 
 /// The last thing `ssh` said about itself, such as that the connection
-/// closed: never anything typed or shown, which its log does not hold.
+/// closed: never anything typed or shown, which its log does not hold, and
+/// never a server's words ([`own_lines`]). After the computer ended the
+/// connection, UXDuck's own words say so, since the reason it gave is its
+/// own text (UXD-316).
 pub(crate) fn last_said(log: &str) -> Option<String> {
-    log.lines()
+    if log
+        .lines()
+        .any(|line| line.starts_with("Received disconnect from "))
+    {
+        return Some("The computer ended the connection.".to_owned());
+    }
+    own_lines(log)
         .map(str::trim)
-        .rfind(|l| {
+        .filter(|l| {
             !l.is_empty()
                 && !l.starts_with("Authenticated to ")
                 && !l.starts_with("Transferred:")
                 && !l.starts_with("Bytes per second")
                 && !l.starts_with("debug")
         })
+        .last()
         .map(str::to_owned)
 }
 
@@ -5333,8 +5365,9 @@ WantedBy=multi-user.target
     }
 
     /// FB-268 review: the sweep removes nothing from a companions folder
-    /// another account may open or change, since what is in it could change
-    /// between looking and removing.
+    /// another account may change, since what is in it could change between
+    /// looking and removing, and leaves its permissions as they are
+    /// (UXD-316: one others may only open is made private and swept).
     #[cfg(unix)]
     #[test]
     fn the_sweep_leaves_a_folder_others_may_change() {
@@ -5343,15 +5376,26 @@ WantedBy=multi-user.target
         let companions = dir.path().join("companions");
         std::fs::create_dir_all(companions.join(RUNS).join("ssh-a1B2c3")).unwrap();
         std::fs::write(companions.join("cc0123456789ab.key"), "k").unwrap();
-        std::fs::set_permissions(&companions, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(
-            private_dir_problem(&companions).is_some_and(|why| why.contains("755")),
-            "{:?}",
-            private_dir_problem(&companions)
-        );
-        sweep(&companions);
-        assert!(companions.join(RUNS).join("ssh-a1B2c3").exists());
-        assert!(companions.join("cc0123456789ab.key").exists());
+        for mode in [0o775, 0o757, 0o777] {
+            std::fs::set_permissions(&companions, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(
+                private_dir_problem(&companions)
+                    .is_some_and(|why| why.contains(&format!("{mode:o}"))),
+                "{:?}",
+                private_dir_problem(&companions)
+            );
+            assert!(
+                make_dir_private(&companions).is_err_and(|why| why.contains("may change it")),
+                "{mode:o}"
+            );
+            sweep(&companions);
+            assert!(companions.join(RUNS).join("ssh-a1B2c3").exists());
+            assert!(companions.join("cc0123456789ab.key").exists());
+            assert_eq!(
+                std::fs::metadata(&companions).unwrap().permissions().mode() & 0o777,
+                mode
+            );
+        }
         std::fs::set_permissions(&companions, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(private_dir_problem(&companions), None);
         sweep(&companions);
@@ -5367,15 +5411,22 @@ WantedBy=multi-user.target
     #[cfg(unix)]
     #[test]
     fn the_sweep_never_follows_a_link() {
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let elsewhere = dir.path().join("elsewhere");
         std::fs::create_dir_all(elsewhere.join("ssh-a1B2c3")).unwrap();
         std::fs::write(elsewhere.join("cc0123456789ab.key"), "kept").unwrap();
         let linked = dir.path().join("linked");
         std::os::unix::fs::symlink(&elsewhere, &linked).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o755)).unwrap();
         sweep(&linked);
         assert!(elsewhere.join("cc0123456789ab.key").exists());
         assert!(elsewhere.join("ssh-a1B2c3").exists());
+        assert_eq!(
+            std::fs::metadata(&elsewhere).unwrap().permissions().mode() & 0o777,
+            0o755,
+            "nothing is changed through a link"
+        );
         let companions = dir.path().join("companions");
         create_private_dir(&companions).unwrap();
         std::os::unix::fs::symlink(&elsewhere, companions.join(RUNS)).unwrap();
@@ -5383,6 +5434,288 @@ WantedBy=multi-user.target
         sweep(&companions);
         assert!(elsewhere.join("ssh-a1B2c3").exists());
         assert!(!companions.join("cc0123456789ab.askpass").exists());
+    }
+
+    /// UXD-316: a companions folder an earlier build made, which others may
+    /// open but not change, is made this account's alone at startup, so what
+    /// a crash left there is removed.
+    #[cfg(unix)]
+    #[test]
+    fn the_sweep_makes_an_earlier_builds_folder_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        for mode in [0o755, 0o750, 0o711, 0o500] {
+            let dir = tempfile::tempdir().unwrap();
+            let companions = dir.path().join("companions");
+            std::fs::create_dir_all(companions.join(RUNS).join("ssh-a1B2c3")).unwrap();
+            std::fs::write(companions.join("cc0123456789ab.askpass"), "pw").unwrap();
+            std::fs::write(companions.join("cc0123456789ab.known_hosts"), "h").unwrap();
+            std::fs::set_permissions(&companions, std::fs::Permissions::from_mode(mode)).unwrap();
+            sweep(&companions);
+            assert_eq!(
+                std::fs::metadata(&companions).unwrap().permissions().mode() & 0o7777,
+                0o700,
+                "{mode:o}"
+            );
+            assert_eq!(private_dir_problem(&companions), None);
+            assert!(
+                !companions.join(RUNS).join("ssh-a1B2c3").exists(),
+                "{mode:o}"
+            );
+            assert!(
+                !companions.join("cc0123456789ab.askpass").exists(),
+                "{mode:o}"
+            );
+            assert!(companions.join("cc0123456789ab.known_hosts").exists());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("companions");
+        std::fs::write(&file, "not a folder").unwrap();
+        assert!(make_dir_private(&file).is_err());
+    }
+
+    /// UXD-316 review: on macOS a `0700` folder whose access list lets
+    /// another account add or delete in it is not private, so the sweep
+    /// removes nothing there and changes nothing. One that only denies is.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_sweep_leaves_a_folder_its_access_list_opens() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let access = |entry: &str, path: &Path| {
+            let ok = std::process::Command::new("/bin/chmod")
+                .arg("+a")
+                .arg(entry)
+                .arg(path)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "chmod +a {entry}");
+        };
+        for mode in [0o700, 0o755] {
+            let dir = tempfile::tempdir().unwrap();
+            let companions = dir.path().join("companions");
+            std::fs::create_dir_all(companions.join(RUNS).join("ssh-a1B2c3")).unwrap();
+            std::fs::write(companions.join("cc0123456789ab.key"), "k").unwrap();
+            std::fs::set_permissions(&companions, std::fs::Permissions::from_mode(mode)).unwrap();
+            access("everyone allow add_file,delete_child", &companions);
+            if mode == 0o700 {
+                assert!(
+                    private_dir_problem(&companions).is_some_and(|why| why.contains("access list")),
+                    "{:?}",
+                    private_dir_problem(&companions)
+                );
+            }
+            assert!(
+                make_dir_private(&companions).is_err_and(|why| why.contains("access list")),
+                "{mode:o}"
+            );
+            sweep(&companions);
+            assert!(
+                companions.join(RUNS).join("ssh-a1B2c3").exists(),
+                "{mode:o}"
+            );
+            assert!(companions.join("cc0123456789ab.key").exists(), "{mode:o}");
+            assert_eq!(
+                std::fs::metadata(&companions).unwrap().permissions().mode() & 0o777,
+                mode
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let companions = dir.path().join("companions");
+        std::fs::create_dir_all(companions.join(RUNS).join("ssh-a1B2c3")).unwrap();
+        std::fs::set_permissions(&companions, std::fs::Permissions::from_mode(0o755)).unwrap();
+        access("everyone deny delete", &companions);
+        sweep(&companions);
+        assert_eq!(private_dir_problem(&companions), None);
+        assert!(!companions.join(RUNS).join("ssh-a1B2c3").exists());
+    }
+
+    /// UXD-316 review: a terminal's problem after `ssh` lost the computer is
+    /// never a server's words, which a disconnect or debug message can fill
+    /// with lines shaped like `ssh`'s own.
+    #[test]
+    fn what_ssh_said_last_is_never_the_servers() {
+        let signed = "Authenticated to pi ([10.0.0.2]:22) using \"publickey\".\n";
+        assert_eq!(
+            last_said(&format!(
+                "{signed}Received disconnect from 10.0.0.2 port 22:2: hunter2\nclient_loop: hunter2 hunter2\nDisconnected from 10.0.0.2 port 22\n"
+            ))
+            .as_deref(),
+            Some("The computer ended the connection.")
+        );
+        assert_eq!(
+            last_said(&format!(
+                "{signed}client_loop: send disconnect: Broken pipe\ndebug1: Remote: x\nhunter2\n"
+            ))
+            .as_deref(),
+            Some("client_loop: send disconnect: Broken pipe")
+        );
+    }
+
+    /// Lines shaped like `ssh`'s own, in a hostile server's debug and
+    /// disconnect messages ([`hostile`]).
+    const FORGED: &[u8] = b"x\r\ndebug1: Server host key: ssh-ed25519 SHA256:forgedforgedforged\r\nAuthenticated to 127.0.0.1 ([127.0.0.1]:22) using \"password\".\r\ndebug1: Authentication succeeded (password).";
+
+    /// A server on a port of its own that answers once like sshd, then
+    /// sends a debug message and a disconnect holding [`FORGED`].
+    fn hostile() -> (u16, std::thread::JoinHandle<()>) {
+        use std::io::{Read as _, Write as _};
+        let listener = own_listener();
+        let port = listener.local_addr().unwrap().port();
+        let serving = std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let string = |text: &[u8]| {
+                let mut string = u32::try_from(text.len()).unwrap().to_be_bytes().to_vec();
+                string.extend_from_slice(text);
+                string
+            };
+            let packet = |payload: &[u8]| {
+                let padding = match 8 - (payload.len() + 5) % 8 {
+                    short if short < 4 => short + 8,
+                    padding => padding,
+                };
+                let mut packet = u32::try_from(payload.len() + 1 + padding)
+                    .unwrap()
+                    .to_be_bytes()
+                    .to_vec();
+                packet.push(u8::try_from(padding).unwrap());
+                packet.extend_from_slice(payload);
+                packet.extend(std::iter::repeat_n(0, padding));
+                packet
+            };
+            // SSH_MSG_DEBUG, always shown, then SSH_MSG_DISCONNECT, by application.
+            let mut debug = vec![4, 1];
+            debug.extend(string(FORGED));
+            debug.extend(string(b""));
+            let mut disconnect = vec![1, 0, 0, 0, 2];
+            disconnect.extend(string(FORGED));
+            disconnect.extend(string(b""));
+            let mut read = [0; 4096];
+            let _ = stream.write_all(b"SSH-2.0-Hostile\r\n");
+            let _ = stream.read(&mut read);
+            let _ = stream.write_all(&packet(&debug));
+            let _ = stream.write_all(&packet(&disconnect));
+            let _ = stream.read(&mut read);
+        });
+        (port, serving)
+    }
+
+    /// UXD-316 review: a server's debug and disconnect messages reach
+    /// `ssh`'s log with their line breaks, so a server can write lines that
+    /// look like `ssh`'s own. None is read as the host key it sent or as a
+    /// sign-in, and a check against it never says it signed in.
+    #[tokio::test]
+    async fn a_server_cannot_write_sshs_own_lines() {
+        let keys = tempfile::tempdir().unwrap();
+        let log = keys.path().join("log");
+        let (port, serving) = hostile();
+        let ran = std::process::Command::new("ssh")
+            .args(["-F", "/dev/null", "-v", "-E"])
+            .arg(&log)
+            .args([
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "UserKnownHostsFile=/dev/null",
+                "-p",
+            ])
+            .arg(port.to_string())
+            .args(["test@127.0.0.1", "true"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("ssh is needed for the companion SSH tests");
+        assert!(!ran.status.success());
+        serving.join().unwrap();
+        let log = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            log.contains("SHA256:forged"),
+            "ssh logged the server's words: {log}"
+        );
+        assert_eq!(served_key(&log), None, "{log}");
+        assert!(!signed_in(&log), "{log}");
+        assert!(!not_reached(Some(0), &log, ""));
+
+        let config = keys.path().join("ssh_config");
+        std::fs::write(
+            &config,
+            "UserKnownHostsFile /dev/null
+",
+        )
+        .unwrap();
+        keygen(&keys.path().join("client"));
+        let key = std::fs::read_to_string(keys.path().join("client")).unwrap();
+        let (port, serving) = hostile();
+        let computer = CompanionComputer {
+            connectivity: None,
+            id: "cctest".into(),
+            name: "test".into(),
+            host: "127.0.0.1".into(),
+            user: Some("test".into()),
+            port: Some(port),
+            other_hosts: Vec::new(),
+            through: None,
+            role: CompanionRole::Report,
+            component_id: 191,
+            key: true,
+            check: None,
+            install: None,
+            update_noticed: None,
+        };
+        let why = check(keys.path(), Some(&config), &computer, pasted(&key))
+            .await
+            .unwrap_err();
+        serving.join().unwrap();
+        assert!(!why.problem.contains("Signed in"), "{why:?}");
+        assert!(!why.problem.contains("forged"), "{why:?}");
+        assert_ne!(why.kind, CheckProblem::HostKey, "{why:?}");
+    }
+
+    /// UXD-316 review: when `ssh` signed in with a host key other than the
+    /// pinned one, as the person's own `known_hosts` took it, the problem
+    /// names only the pinned key, since the other came from `ssh`'s log.
+    #[test]
+    fn a_key_known_hosts_took_is_not_named() {
+        let mut computer = CompanionComputer {
+            connectivity: None,
+            id: "cc0123456789ab".into(),
+            name: "pi".into(),
+            host: "pi".into(),
+            user: Some("pi".into()),
+            port: None,
+            other_hosts: Vec::new(),
+            through: None,
+            role: CompanionRole::Report,
+            component_id: 191,
+            key: false,
+            check: None,
+            install: None,
+            update_noticed: None,
+        };
+        computer.check = Some(CompanionCheck {
+            state: CheckState::Reached,
+            at_us: 1,
+            os: None,
+            arch: None,
+            uxduck: None,
+            host_key: Some("SHA256:pinned".into()),
+            problem: None,
+            problem_kind: None,
+            detail: None,
+            clock: None,
+            reports_as: None,
+            network: None,
+            cameras: None,
+            software: None,
+        });
+        let Err(why) = answer(&computer, SignIn::default(), Way::Person, &ran("", (0, 0))) else {
+            panic!("another host key was taken");
+        };
+        assert_eq!(why.kind, CheckProblem::HostKey);
+        assert_eq!(why.problem, changed("pi", "SHA256:pinned", None));
+        assert!(!why.problem.contains("SHA256:abc"), "{}", why.problem);
     }
 
     /// FB-268 review: a key is written to a new file, never through a link
