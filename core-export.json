@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "50ff2a0335587be0ea7a00888f861d21800ad327",
+  "sourceCommit": "c54c51892c13f1523db5890b0902c114b6bf0912",
   "licenseReady": true,
   "files": [
     {
@@ -186,7 +186,7 @@
     },
     {
       "path": "crates/uxduck-agent/src/turn.rs",
-      "sha256": "6956f62a4f14efab6ad7058f899306de500eb03101a688d7e9dee517265f3bcd",
+      "sha256": "0d3eb27b44d3197bd8b57a90cce3e9d6b7e693e12bab7335987abf415c1e7670",
       "executable": false
     },
     {
