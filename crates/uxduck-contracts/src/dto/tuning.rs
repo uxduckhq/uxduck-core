@@ -255,6 +255,10 @@ pub struct TuningState {
     pub vehicle_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<TuningUnsupported>,
+    /// With `unsupported`: why, in words to tell the person, naming what
+    /// Tuning works with and what this vehicle is. The Tuning tab shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub controllers: Vec<TuningControllerParts>,
     /// Its last AutoTune (S332).

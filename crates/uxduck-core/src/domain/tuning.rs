@@ -261,6 +261,44 @@ pub enum Unsupported {
     Helicopter,
     /// Rovers, boats, submarines, blimps and trackers.
     VehicleType,
+    /// Its parameters have not been read yet.
+    NotRead,
+}
+
+impl Unsupported {
+    /// Why, in words to tell a person (FB-339): what Tuning works with,
+    /// and that this vehicle is not one of them yet. The Tuning tab shows
+    /// it, and `tuning/state` carries it for the agent.
+    #[must_use]
+    pub fn reason(self, vehicle_type: &str) -> String {
+        let not_yet = match self {
+            Self::Autopilot => "This vehicle's autopilot isn't supported yet".to_owned(),
+            Self::Helicopter => {
+                "A traditional helicopter is tuned differently and isn't supported yet".to_owned()
+            }
+            Self::VehicleType => format!("{} isn't supported yet", kind_words(vehicle_type)),
+            Self::NotRead => {
+                return "Its parameters haven't been read yet. Its tuning shows once they are."
+                    .to_owned();
+            }
+        };
+        format!(
+            "Tuning works with ArduPilot and PX4 multicopters, planes and VTOLs. {not_yet}, so use Parameters for its gains."
+        )
+    }
+}
+
+/// A vehicle Tuning does not tune, from its heartbeat's `MAV_TYPE`.
+fn kind_words(vehicle_type: &str) -> String {
+    match vehicle_type {
+        "GroundRover" => "A ground rover".to_owned(),
+        "SurfaceBoat" => "A boat".to_owned(),
+        "Submarine" => "A submarine".to_owned(),
+        "Airship" => "A blimp".to_owned(),
+        "AntennaTracker" => "An antenna tracker".to_owned(),
+        "" => "This type of vehicle".to_owned(),
+        other => format!("This vehicle's type ({other})"),
+    }
 }
 
 /// Which controllers a vehicle is tuned by, from its autopilot and its
@@ -508,6 +546,43 @@ mod tests {
             controllers("Slugs", "Quadrotor"),
             Err(Unsupported::Autopilot)
         );
+    }
+
+    /// FB-339: a rover's Tuning, and the agent reading its tuning state,
+    /// say what Tuning works with and that a rover is not one yet.
+    #[test]
+    fn an_unsupported_vehicle_says_what_tuning_works_with() {
+        let rover = controllers("Ardupilotmega", "GroundRover").unwrap_err();
+        assert_eq!(
+            rover.reason("GroundRover"),
+            "Tuning works with ArduPilot and PX4 multicopters, planes and VTOLs. A ground rover isn't supported yet, so use Parameters for its gains."
+        );
+        let boat = controllers("Px4", "SurfaceBoat").unwrap_err();
+        assert!(
+            boat.reason("SurfaceBoat")
+                .contains("A boat isn't supported yet")
+        );
+        assert!(
+            Unsupported::VehicleType
+                .reason("FlappingWing")
+                .contains("This vehicle's type (FlappingWing) isn't supported yet")
+        );
+        let heli = controllers("Ardupilotmega", "Helicopter").unwrap_err();
+        assert!(heli.reason("Helicopter").contains("traditional helicopter"));
+        let other = controllers("Slugs", "Quadrotor").unwrap_err();
+        assert!(
+            other
+                .reason("Quadrotor")
+                .contains("autopilot isn't supported yet")
+        );
+        for why in [
+            Unsupported::Autopilot,
+            Unsupported::Helicopter,
+            Unsupported::VehicleType,
+            Unsupported::NotRead,
+        ] {
+            assert!(!why.reason("GroundRover").contains(';'), "{why:?}");
+        }
     }
 
     /// PX4 1.17's names, as its parameter metadata lists them.

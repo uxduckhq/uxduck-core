@@ -21141,6 +21141,11 @@ export type TuningState = {
      * The tuning changes in the last minute.
      */
     marks?: Array<TuningMark>;
+    /**
+     * With `unsupported`: why, in words to tell the person, naming what
+     * Tuning works with and what this vehicle is. The Tuning tab shows it.
+     */
+    reason?: string | null;
     unsupported?: TuningUnsupported | null;
     vehicleId: string;
 };

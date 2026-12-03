@@ -1,4 +1,5 @@
 {
   "vehicleId": "12f72d2c-5e0b-5c1f-9a55-3d0c1f2b8e41",
-  "unsupported": "helicopter"
+  "unsupported": "helicopter",
+  "reason": "Tuning works with ArduPilot and PX4 multicopters, planes and VTOLs. A traditional helicopter is tuned differently and isn't supported yet, so use Parameters for its gains."
 }

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "a834d7b6d81872b1ba1db0c1686273fceb078b95",
+  "sourceCommit": "e31d41ba27a6c6de308c7c32a0e5093bea6a2a30",
   "licenseReady": true,
   "files": [
     {
@@ -5381,7 +5381,7 @@
     },
     {
       "path": "crates/uxduck-contracts/fixtures/tuning_state.result.unsupported.json",
-      "sha256": "b3f2de5bd270b4d443100206a6a76d1e35794dc79f58ac1f1cd462ff862e4aa9",
+      "sha256": "918a72a14644345f09df3dd7a4d1f65a5b8fa92e8fbb121a2534d007c90c6510",
       "executable": false
     },
     {
@@ -6241,7 +6241,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/convert/tuning.rs",
-      "sha256": "3a210c20cf2b81cac03732bcbb62582d840068bdc592d6fc9ac2eff63c6d2f21",
+      "sha256": "c4e75fb7016853c9011446be8882e740d4c24fcb6e21df10c04d2e1c3609aed5",
       "executable": false
     },
     {
@@ -6561,7 +6561,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/tuning.rs",
-      "sha256": "476ad080bf57206f8d94bd3b93676468501076e2e045459eaa44447036adb5cb",
+      "sha256": "d04df75aa3b83cb4ff105da04ae59d1b3295e10e0350c5ebd82e364d94a4ffc8",
       "executable": false
     },
     {
@@ -6901,7 +6901,7 @@
     },
     {
       "path": "crates/uxduck-core/src/domain/tuning.rs",
-      "sha256": "6856c2c3182b4641489d0cd62afe62f66f926a0a9fff04289397d0dff821a607",
+      "sha256": "ce2db3de5ba7e58d638ee986202cfaa5255559dfcd888328bad5609780a5b99e",
       "executable": false
     },
     {
@@ -7781,7 +7781,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/tuning.rs",
-      "sha256": "d16f4e913065ee64a7295693ab1b07d83c6a24d607ab4cca61829ecf4352f028",
+      "sha256": "f12ae02424f8482effd529a1f7a11461c0b19e449bdeefb885088a8faf129efc",
       "executable": false
     },
     {
@@ -9931,7 +9931,7 @@
     },
     {
       "path": "packages/protocol/src/generated/types.gen.ts",
-      "sha256": "47723dc96bcb3d532ab193cfd9287a385f2c78f00f6bc59bf0dd650a9246e142",
+      "sha256": "380fde205b9c90c0d829e493939dfb40b1ede9819ad32880dfdd4d1b6c16c7cf",
       "executable": false
     },
     {

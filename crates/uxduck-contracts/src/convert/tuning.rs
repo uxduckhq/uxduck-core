@@ -64,6 +64,7 @@ impl From<core::Unsupported> for dto::TuningUnsupported {
             core::Unsupported::Autopilot => Self::Autopilot,
             core::Unsupported::Helicopter => Self::Helicopter,
             core::Unsupported::VehicleType => Self::VehicleType,
+            core::Unsupported::NotRead => Self::NotRead,
         }
     }
 }

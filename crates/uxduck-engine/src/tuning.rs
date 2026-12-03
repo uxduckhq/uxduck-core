@@ -12,14 +12,14 @@ use uxduck_contracts::dto::tuning::{
     TuningAutotune, TuningAxis, TuningAxisResponse, TuningAxisSummary, TuningLiveParams,
     TuningLiveResult, TuningMark, TuningParam, TuningPrepare, TuningPrepareParams, TuningProposal,
     TuningResponse, TuningResponseParams, TuningSample, TuningSource, TuningState, TuningStepState,
-    TuningSummary, TuningUnsupported, TuningVerdict,
+    TuningSummary, TuningVerdict,
 };
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_core::domain::client::Capability;
 use uxduck_core::domain::command::Command;
 use uxduck_core::domain::link::LinkPolicy;
 use uxduck_core::domain::parameter::parameter_id;
-use uxduck_core::domain::tuning::{self, Axis, Resolved};
+use uxduck_core::domain::tuning::{self, Axis, Resolved, Unsupported};
 use uxduck_core::domain::tuning_autotune;
 use uxduck_core::domain::tuning_response::{self as response, Sample, Source, Verdict};
 use uxduck_core::domain::tuning_steps::{self, Build};
@@ -36,12 +36,11 @@ use crate::runtime::CommandOrder;
 pub(crate) fn resolved(
     engine: &Engine,
     vehicle: &Vehicle,
-) -> Result<(Vec<Resolved>, BTreeMap<String, f64>), TuningUnsupported> {
-    let (autopilot, controllers) = tuning::controllers(&vehicle.autopilot, &vehicle.vehicle_type)
-        .map_err(TuningUnsupported::from)?;
+) -> Result<(Vec<Resolved>, BTreeMap<String, f64>), Unsupported> {
+    let (autopilot, controllers) = tuning::controllers(&vehicle.autopilot, &vehicle.vehicle_type)?;
     let values = vehicle_values(engine, vehicle.clone());
     if values.is_empty() {
-        return Err(TuningUnsupported::NotRead);
+        return Err(Unsupported::NotRead);
     }
     let resolved = controllers
         .into_iter()
@@ -67,7 +66,8 @@ fn state(engine: &Engine, vehicle: &Vehicle) -> TuningState {
     match resolved(engine, vehicle) {
         Err(why) => TuningState {
             vehicle_id: vehicle.id.clone(),
-            unsupported: Some(why),
+            unsupported: Some(why.into()),
+            reason: Some(why.reason(&vehicle.vehicle_type)),
             controllers: Vec::new(),
             autotune: None,
             flying: Vec::new(),
@@ -119,6 +119,7 @@ fn state(engine: &Engine, vehicle: &Vehicle) -> TuningState {
             TuningState {
                 vehicle_id: vehicle.id.clone(),
                 unsupported: None,
+                reason: None,
                 controllers,
                 autotune: engine.autotune_run(&vehicle.id),
                 flying: response
