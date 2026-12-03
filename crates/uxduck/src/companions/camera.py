@@ -57,7 +57,17 @@ USB_INTERFACE = re.compile(r"(\d+-\d+(?:\.\d+)*):\d+\.\d+")
 # A device id as companion.toml keeps it: usb:<bus path> or card:<ALSA id>.
 MICROPHONE_ID = re.compile(r"usb:[0-9]+-[0-9]+(?:\.[0-9]+)*|card:[A-Za-z0-9_-]+")
 GSTREAMER = "gst-launch-1.0"
-GSTREAMER_PACKAGES = "gstreamer1.0-tools, gstreamer1.0-alsa, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good and gstreamer1.0-rtsp"
+# What says which packages are installed and works out what installing more
+# takes (ADR-0067 M4). Sound's packages themselves come with each request, from
+# uxduck's own list, so there is one list.
+APT = ("apt-get", "apt-cache", "dpkg-query")
+PACKAGE_NAME = re.compile(r"[a-z0-9][a-z0-9.+-]+")
+# apt-get --simulate's line for a package it installs: name, the version
+# installed now when it upgrades one, and the version it installs.
+INST_LINE = re.compile(r"^Inst (\S+) (?:\[(\S+)\] )?\((\S+) ")
+# What sound's packages are installed to, for the free space.
+PACKAGES_DISK = pathlib.Path("/usr")
+APT_TIMEOUT_S = 120
 # The [cameras.<path>] tables UXDuck reads and writes in companion.toml
 # (ADR-0066 R10): standard tables of basic strings, one key to a line.
 CAMERAS_TABLE = re.compile(r'^\s*\[\s*cameras\.(?:"([^"\\]+)"|([A-Za-z0-9_-]+))\s*\]\s*(?:#.*)?$')
@@ -355,7 +365,7 @@ def is_ready(item):
     return bool(item.get("ready", item.get("available", False)))
 
 
-def read():
+def read(packages):
     status = {"paths": [], "watchdog": watchdog_status()}
     service, argv = mediamtx()
     if not service:
@@ -399,7 +409,7 @@ def read():
                 entry["sensor"] = sensor
         status["paths"].append(entry)
     recordings(status)
-    sound(status)
+    sound(status, packages)
     return status
 
 
@@ -494,10 +504,73 @@ def automatic(devices):
     return next((d["id"] for d in devices if d["usb"]), None)
 
 
-def sound(status):
+def apt_run(*args):
+    """One apt or dpkg command, in the C locale so its words can be read, asking nothing."""
+    return subprocess.run(list(args), capture_output=True, text=True, timeout=APT_TIMEOUT_S,
+                          env=dict(os.environ, LC_ALL="C", DEBIAN_FRONTEND="noninteractive"))
+
+
+def installed(names):
+    """Which of names dpkg has installed. dpkg-query says nothing of a name it has never seen."""
+    ran = apt_run("dpkg-query", "-W", "-f", "${Package}\t${db:Status-Abbrev}\n", *names)
+    return {line.split("\t")[0] for line in ran.stdout.splitlines() if line.split("\t")[1:2] and line.split("\t")[1].startswith("ii")}
+
+
+def kib_sizes(field, ran):
+    """Package to its size field, in KiB, from apt-cache show or dpkg-query."""
+    sizes, name = {}, None
+    for line in ran.stdout.splitlines():
+        if line.startswith("Package: "):
+            name = line.split(": ", 1)[1].strip()
+        elif line.startswith(field + ": ") and name and name not in sizes:
+            sizes[name] = int(line.split(": ", 1)[1].strip() or 0)
+    return sizes
+
+
+def measure(missing):
+    """What apt-get says installing missing takes here, from the package lists as they are:
+    the packages it adds and upgrades, what it downloads less what the cache holds, the disk
+    they take and the free space. unmeasured says why when it cannot."""
+    sim = apt_run("apt-get", "install", "--simulate", "-q", "--no-install-recommends", *missing)
+    if sim.returncode != 0:
+        unknown = re.findall(r"Unable to locate package (\S+)", sim.stderr)
+        if unknown:
+            return {"unmeasured": "Its package lists don't list " + " or ".join(sorted(set(unknown))) +
+                    " yet. Install sound support refreshes them first, and apt-get says the download then."}
+        said = [line for line in sim.stderr.splitlines() if line.startswith("E: ")]
+        return {"unmeasured": "apt-get couldn't work it out (" + (said[-1][3:] if said else "exit " + str(sim.returncode))[:300] + ")."}
+    adds, upgrades, versions = [], [], {}
+    for line in sim.stdout.splitlines():
+        match = INST_LINE.match(line)
+        if not match:
+            continue
+        name = match.group(1).split(":")[0]
+        versions[name] = match.group(3)
+        (upgrades if match.group(2) else adds).append(name)
+    uris = apt_run("apt-get", "install", "--print-uris", "-qq", "--no-install-recommends", *missing)
+    if uris.returncode != 0:
+        return {"unmeasured": "apt-get couldn't list what it downloads (exit " + str(uris.returncode) + ")."}
+    download = sum(int(line.split()[2]) for line in uris.stdout.splitlines() if line.startswith("'") and len(line.split()) >= 3)
+    new = kib_sizes("Installed-Size", apt_run("apt-cache", "show", "--no-all-versions",
+                                              *(n + "=" + versions[n] for n in adds + upgrades))) if versions else {}
+    old = kib_sizes("Installed-Size", apt_run("dpkg-query", "-W", "-f", "Package: ${Package}\nInstalled-Size: ${Installed-Size}\n",
+                                              *upgrades)) if upgrades else {}
+    disk = sum(new.get(n, 0) for n in adds) + sum(new.get(n, 0) - old.get(n, 0) for n in upgrades)
+    # Upgrades that shrink cannot outweigh what it adds, so disk is never below 0 in practice.
+    measured = {"adds": adds, "upgrades": upgrades, "downloadBytes": download, "diskBytes": max(disk, 0) * 1024}
+    try:
+        stat = os.statvfs(PACKAGES_DISK)
+        measured["freeBytes"] = stat.f_bavail * stat.f_frsize
+    except OSError:
+        pass
+    return {"measured": measured}
+
+
+def sound(status, packages):
     """Lists the microphones, attaches each camera's choice and the device it
-    gives now, and says when a camera wants sound and GStreamer is missing.
-    A file that does not read is said by recordings."""
+    gives now, and when a camera wants sound and a package it needs is
+    missing, says so with what installing it takes (ADR-0067 M4). A file
+    that does not read is said by recordings."""
     try:
         tables = camera_tables(COMPANION_TOML.read_text())
     except (OSError, UnicodeDecodeError):
@@ -516,9 +589,31 @@ def sound(status):
         # A camera on Automatic with no microphone plugged in needs nothing new (ADR-0067).
         if choice != "none" and (device or choice != "auto"):
             wanting.append(path["name"])
-    if wanting and not shutil.which(GSTREAMER):
-        status["soundProblem"] = ("Sound needs GStreamer on this computer, and " + GSTREAMER + " is not installed. Install " +
-                                  GSTREAMER_PACKAGES + ".")
+    if not wanting:
+        return
+    apt = all(shutil.which(tool) for tool in APT)
+    gst = shutil.which(GSTREAMER)
+    # Without dpkg, or when it does not answer, only gst-launch-1.0 itself can be looked for.
+    missing, unmeasured = ([] if gst else list(packages)), None
+    if apt:
+        try:
+            have = installed(packages)
+            missing = [p for p in packages if p not in have]
+        except (OSError, subprocess.TimeoutExpired) as error:
+            unmeasured = "dpkg-query couldn't say which are installed (" + type(error).__name__ + ": " + str(error)[:200] + ")."
+    if not missing:
+        return
+    lacks = (", ".join(missing) + (" is" if len(missing) == 1 else " are")) if gst else GSTREAMER + " is"
+    status["soundProblem"] = "Sound needs GStreamer on this computer, and " + lacks + " not installed. Install " + ", ".join(missing) + "."
+    support = {"packages": list(packages), "missing": missing, "apt": apt}
+    if unmeasured:
+        support["unmeasured"] = unmeasured
+    elif apt:
+        try:
+            support.update(measure(missing))
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            support["unmeasured"] = "apt-get couldn't work it out (" + type(error).__name__ + ": " + str(error)[:200] + ")."
+    status["soundSupport"] = support
 
 
 def write_table_key(table, key, value, saved):
@@ -943,10 +1038,13 @@ def list_recordings(found):
 
 def main():
     request = json.loads(sys.stdin.read() or "{}")
+    packages = request.get("soundPackages")
+    if not isinstance(packages, list) or not packages or not all(isinstance(p, str) and PACKAGE_NAME.fullmatch(p) for p in packages):
+        raise ValueError("The request names no packages sound needs. Update UXDuck on this computer.")
     changes = [key for key in ("apply", "linger", "watchdog", "record", "microphone") if request.get(key)]
     if len(changes) > 1:
         raise ValueError("Make one camera change at a time.")
-    found = read()
+    found = read(packages)
     if request.get("recordings"):
         if changes:
             raise ValueError("List the recordings on their own.")
@@ -968,7 +1066,7 @@ def main():
     elif request.get("microphone"):
         set_microphone(request["microphone"], found)
     if changes:
-        found = read()
+        found = read(packages)
     if applied:
         found["applied"] = applied
     print("cameras=" + json.dumps(found, ensure_ascii=True))

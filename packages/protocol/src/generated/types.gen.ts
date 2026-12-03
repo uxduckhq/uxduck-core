@@ -5091,6 +5091,12 @@ export type CompanionCameras = {
      */
     soundProblem?: string | null;
     /**
+     * The packages sound needs that the computer lacks, and what
+     * installing them takes, measured there (ADR-0067 M4). Only while a
+     * camera has a microphone to use and a package is missing.
+     */
+    soundSupport?: SoundSupport | null;
+    /**
      * The systemd unit running a `mediamtx` binary; absent when none runs.
      */
     unit?: string | null;
@@ -10245,16 +10251,33 @@ export type InspectedMessage = {
     } | null;
 };
 
-export type InstallAction = 'install' | 'update' | 'remove';
+export type InstallAction = 'install' | 'update' | 'remove' | 'sound';
 
 /**
  * `computer/installPlan`: exactly what it will do, before it runs.
  */
 export type InstallPlan = {
     action: InstallAction;
+    /**
+     * Install sound support: every package it adds, those they need
+     * included, as the computer measured it.
+     */
+    adds?: Array<string>;
+    /**
+     * The commands it runs, exactly.
+     */
+    commands?: Array<string>;
     groups?: Array<string>;
     keeps?: Array<string>;
     mavlinkPauses?: boolean;
+    /**
+     * What it needs and takes, such as internet and disk, for people.
+     */
+    needs?: Array<string>;
+    /**
+     * Install sound support: the packages it asks `apt-get` for.
+     */
+    packages?: Array<string>;
     /**
      * The polkit rule, whole, as it will be written.
      */
@@ -18580,6 +18603,62 @@ export type SoundInput = {
 };
 
 /**
+ * What installing sound's missing packages takes, as `apt-get` works it
+ * out on the computer.
+ */
+export type SoundMeasured = {
+    /**
+     * The packages it adds, those they need included.
+     */
+    adds: Array<string>;
+    /**
+     * How much more disk the packages take once installed.
+     */
+    diskBytes: number;
+    /**
+     * What it downloads, less what the computer's package cache holds.
+     */
+    downloadBytes: number;
+    /**
+     * The free space where they are installed.
+     */
+    freeBytes?: number | null;
+    /**
+     * Packages already there that it upgrades.
+     */
+    upgrades?: Array<string>;
+};
+
+/**
+ * What sound needs on a camera computer that lacks some of it (ADR-0067
+ * M4), for the optional Install sound support.
+ */
+export type SoundSupport = {
+    /**
+     * The computer installs packages with `apt-get` and `dpkg` (Debian,
+     * Ubuntu, Raspberry Pi OS). Without them UXDuck installs nothing.
+     */
+    apt?: boolean;
+    /**
+     * What `apt-get` says installing them takes, from the computer's
+     * package lists as they are.
+     */
+    measured?: SoundMeasured | null;
+    /**
+     * Of them, those the computer lacks.
+     */
+    missing: Array<string>;
+    /**
+     * Every package sound needs, in the order they are installed.
+     */
+    packages: Array<string>;
+    /**
+     * Why it could not be measured, for people.
+     */
+    unmeasured?: string | null;
+};
+
+/**
  * Horizontal speeds: ground speed, airspeed, wind.
  */
 export type SpeedUnit = 'meters-per-second' | 'kilometers-per-hour' | 'knots' | 'miles-per-hour';
@@ -22756,6 +22835,11 @@ export type VideoSound = {
      * Device on the Plane".
      */
     microphone?: string | null;
+    /**
+     * Its camera computer lacks `GStreamer` packages sound needs, which
+     * Install sound support on the vehicle's Setup adds (ADR-0067 M4).
+     */
+    needsPackages?: boolean;
     /**
      * Why it cannot be heard, for people, naming the vehicle, such as "No
      * microphone on the Plane's camera computer. Plug in a USB microphone."

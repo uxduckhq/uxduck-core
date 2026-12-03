@@ -67,6 +67,9 @@ pub enum InstallAction {
     Install,
     Update,
     Remove,
+    /// Install sound support: the packages a camera computer's sound
+    /// needs, with `apt-get` (ADR-0067 M4).
+    Sound,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -227,4 +230,17 @@ pub struct InstallPlan {
     pub groups: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<String>,
+    /// Install sound support: the packages it asks `apt-get` for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
+    /// Install sound support: every package it adds, those they need
+    /// included, as the computer measured it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adds: Vec<String>,
+    /// The commands it runs, exactly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
+    /// What it needs and takes, such as internet and disk, for people.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
 }

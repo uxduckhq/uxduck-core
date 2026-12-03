@@ -412,6 +412,24 @@ async fn two_cameras_on_one_microphone_the_second_is_refused_and_says_so() {
 }
 
 #[test]
+fn elements_names_every_element_sound_runs() {
+    let mut words = pipeline("alsasrc device=hw:1", [1, 2, 3, 4], 5, 42);
+    words.extend(joining(
+        "rtsp://127.0.0.1:8554",
+        "front_record",
+        "front_sound",
+        6,
+    ));
+    let used: std::collections::BTreeSet<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| *w != "!" && !w.contains(['=', '/']) && !w.ends_with('.'))
+        .collect();
+    let listed: std::collections::BTreeSet<&str> = ELEMENTS.into_iter().collect();
+    assert_eq!(used, listed);
+}
+
+#[test]
 fn the_pipeline_encodes_each_step_and_the_recording_as_the_adr_says() {
     let words = pipeline(
         "audiotestsrc is-live=true wave=sine freq=440",

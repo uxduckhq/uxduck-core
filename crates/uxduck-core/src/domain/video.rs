@@ -131,6 +131,10 @@ pub struct VideoSound {
     /// speaker's Microphone row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion: Option<VideoSoundCompanion>,
+    /// Its camera computer lacks `GStreamer` packages sound needs, which
+    /// Install sound support adds (ADR-0067 M4).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_packages: bool,
     /// Sound is coming now: a window listens or this computer records it
     /// (ADR-0067 M8).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

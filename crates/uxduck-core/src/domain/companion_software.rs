@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::companion::{CheckState, CompanionComputer, CompanionRole};
+use super::companion_cameras::SoundSupport;
 
 /// The service UXDuck installs on every computer it looks after. ADR-0066's
 /// recording modes reload it by this name.
@@ -109,13 +110,15 @@ pub struct FoundUnit {
     pub lines: Vec<String>,
 }
 
-/// What Install, Update or Remove does.
+/// What Install, Update or Remove does, or Install sound support.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum InstallAction {
     Install,
     Update,
     Remove,
+    /// The packages a camera computer's sound needs (ADR-0067 M4).
+    Sound,
 }
 
 impl InstallAction {
@@ -125,6 +128,7 @@ impl InstallAction {
             Self::Install => "Install",
             Self::Update => "Update",
             Self::Remove => "Remove",
+            Self::Sound => "Install sound support",
         }
     }
 }
@@ -472,6 +476,19 @@ pub struct Plan {
     /// The hand-made services it replaces, by file name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<String>,
+    /// Install sound support: the packages it asks `apt-get` for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
+    /// Install sound support: every package it adds, those they need
+    /// included, as the computer measured it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adds: Vec<String>,
+    /// The commands it runs, exactly, for people to read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
+    /// What it needs and takes, such as internet and disk, for people.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
 }
 
 /// A word the service's command line may hold: what `uxduck` takes, with
@@ -900,6 +917,15 @@ pub fn plan(
                 .unwrap_or("the user UXDuck signs in as")
         ));
     }
+    if action == InstallAction::Sound {
+        return sound_plan(
+            computer,
+            check
+                .cameras
+                .as_ref()
+                .and_then(|c| c.sound_support.as_ref()),
+        );
+    }
     let own = found.units.iter().find(|u| u.own);
     let hand: Vec<&FoundUnit> = found.units.iter().filter(|u| !u.own).collect();
     let mavlink_pauses = computer.role == CompanionRole::Forward
@@ -968,6 +994,10 @@ pub fn plan(
             args: Vec::new(),
             groups: Vec::new(),
             replaces: Vec::new(),
+            packages: Vec::new(),
+            adds: Vec::new(),
+            commands: Vec::new(),
+            needs: Vec::new(),
         });
     }
     let arch = check.arch.as_deref().unwrap_or_default();
@@ -1134,6 +1164,164 @@ pub fn plan(
         args,
         groups,
         replaces,
+        packages: Vec::new(),
+        adds: Vec::new(),
+        commands: Vec::new(),
+        needs: Vec::new(),
+    })
+}
+
+/// The command that refreshes the package lists, as Install sound support
+/// runs it as root (ADR-0067 M4).
+pub const SOUND_UPDATE: &str = "apt-get update";
+
+/// The command that installs sound's packages, without the packages they
+/// only recommend, before the packages' names.
+pub const SOUND_INSTALL: &str =
+    "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends";
+
+/// A size as `apt-get` says one, in decimal units.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a size for people, to one decimal"
+)]
+#[must_use]
+pub fn size(bytes: u64) -> String {
+    let b = bytes as f64;
+    if bytes < 1_000_000 {
+        format!("{:.0} kB", b / 1e3)
+    } else if bytes < 1_000_000_000 {
+        format!("{:.1} MB", b / 1e6)
+    } else {
+        format!("{:.2} GB", b / 1e9)
+    }
+}
+
+/// Install sound support (ADR-0067 M4): `apt-get` installs the packages
+/// a camera computer's sound lacks, as the computer measured them on its
+/// last cameras read, and what it added is removed if a step fails.
+#[allow(clippy::too_many_lines, reason = "the plan reads in the order it runs")]
+fn sound_plan(
+    computer: &CompanionComputer,
+    support: Option<&SoundSupport>,
+) -> Result<Plan, String> {
+    let name = &computer.name;
+    let Some(support) = support.filter(|s| !s.missing.is_empty()) else {
+        return Err(format!(
+            "{name} has every package its sound needs, as its cameras were last read. Read them again if sound still fails."
+        ));
+    };
+    let missing = &support.missing;
+    if !support.apt {
+        return Err(format!(
+            "{name} has no apt-get, so UXDuck can't install packages there. Install {} with its own package manager.",
+            and_list(missing)
+        ));
+    }
+    let mut steps = vec![
+        format!("Refresh {name}'s package lists"),
+        format!(
+            "Install {} and the packages they need, without the ones they only recommend",
+            and_list(missing)
+        ),
+        "Check that gst-launch-1.0 runs and has every element sound uses".to_owned(),
+    ];
+    steps.push(if missing.iter().any(|p| p == "gstreamer1.0-tools") {
+        "uxduck companion finds GStreamer by itself within a second and starts the sound. It is not restarted or reloaded.".to_owned()
+    } else {
+        "uxduck companion starts the sound by itself the next time it tries, within 30 s. It is not restarted or reloaded.".to_owned()
+    });
+    steps.push(format!(
+        "If a step fails, remove only the packages this added, with sudo dpkg --purge, and leave every package {name} had before"
+    ));
+    let mut needs = vec![format!(
+        "The vehicle needs internet while this runs, so {name} reaches its package servers."
+    )];
+    let mut warnings = Vec::new();
+    let mut adds = Vec::new();
+    match (&support.measured, &support.unmeasured) {
+        (Some(m), _) => {
+            adds.clone_from(&m.adds);
+            needs.push(if m.download_bytes == 0 {
+                format!(
+                    "It downloads nothing. {name}'s package cache holds the {} packages it adds.",
+                    m.adds.len()
+                )
+            } else {
+                format!(
+                    "It downloads {} for {} packages, measured with apt-get from {name}'s package lists. Refreshing them first can change this a little.",
+                    size(m.download_bytes),
+                    m.adds.len()
+                )
+            });
+            needs.push(match m.free_bytes {
+                Some(free) => format!(
+                    "It takes {} more disk. {} is free.",
+                    size(m.disk_bytes),
+                    size(free)
+                ),
+                None => format!(
+                    "It takes {} more disk. UXDuck couldn't read how much is free.",
+                    size(m.disk_bytes)
+                ),
+            });
+            if let Some(free) = m.free_bytes
+                && m.disk_bytes.saturating_add(m.download_bytes) > free
+            {
+                warnings.push(format!(
+                    "{name} has {} free, and this needs {} to download and {} once installed. apt-get stops when the disk is full, and then UXDuck removes what it added.",
+                    size(free),
+                    size(m.download_bytes),
+                    size(m.disk_bytes)
+                ));
+            }
+            if !m.upgrades.is_empty() {
+                warnings.push(format!(
+                    "It also upgrades {}, already on {name}, to the versions these packages need. They stay upgraded, even if a step fails.",
+                    and_list(&m.upgrades)
+                ));
+            }
+        }
+        (None, Some(why)) => needs.push(format!(
+            "UXDuck couldn't measure the download or the disk it takes. {why}"
+        )),
+        (None, None) => needs.push(
+            "UXDuck couldn't measure the download or the disk it takes. apt-get says both while it runs.".to_owned(),
+        ),
+    }
+    let had: Vec<String> = support
+        .packages
+        .iter()
+        .filter(|p| !missing.contains(p))
+        .cloned()
+        .collect();
+    let mut keeps = Vec::new();
+    if !had.is_empty() {
+        keeps.push(format!("{}, already installed", and_list(&had)));
+    }
+    keeps.push(format!(
+        "Every other package on {name}, and UXDuck and its settings"
+    ));
+    Ok(Plan {
+        action: InstallAction::Sound,
+        version: None,
+        target: None,
+        steps,
+        keeps,
+        warnings,
+        mavlink_pauses: false,
+        unit: String::new(),
+        polkit: String::new(),
+        args: Vec::new(),
+        groups: Vec::new(),
+        replaces: Vec::new(),
+        packages: missing.clone(),
+        adds,
+        commands: vec![
+            format!("sudo {SOUND_UPDATE}"),
+            format!("sudo {SOUND_INSTALL} {}", missing.join(" ")),
+        ],
+        needs,
     })
 }
 
@@ -1780,5 +1968,176 @@ WantedBy=multi-user.target
         )
         .unwrap_err();
         assert!(why.contains("newer"), "{why}");
+    }
+
+    fn with_sound(support: &serde_json::Value) -> CompanionComputer {
+        let mut c = computer(Some("0.21.0"), ready());
+        let check = c.check.as_mut().unwrap();
+        check.cameras = Some(
+            serde_json::from_value(serde_json::json!({ "paths": [], "soundSupport": support }))
+                .unwrap(),
+        );
+        c
+    }
+
+    const SOUND: [&str; 5] = [
+        "gstreamer1.0-tools",
+        "gstreamer1.0-alsa",
+        "gstreamer1.0-plugins-base",
+        "gstreamer1.0-plugins-good",
+        "gstreamer1.0-rtsp",
+    ];
+
+    fn every_word(plan: &Plan) -> Vec<&String> {
+        plan.steps
+            .iter()
+            .chain(&plan.keeps)
+            .chain(&plan.warnings)
+            .chain(&plan.needs)
+            .collect()
+    }
+
+    #[test]
+    fn sound_support_shows_the_packages_commands_and_what_the_computer_measured() {
+        let c = with_sound(&serde_json::json!({
+            "packages": SOUND,
+            "missing": ["gstreamer1.0-tools", "gstreamer1.0-rtsp"],
+            "apt": true,
+            "measured": {
+                "adds": ["libsoup-3.0-0", "gstreamer1.0-tools", "gstreamer1.0-rtsp"],
+                "upgrades": ["libgstreamer1.0-0"],
+                "downloadBytes": 2_500_000,
+                "diskBytes": 9_932_800,
+                "freeBytes": 12_000_000_000_u64,
+            },
+        }));
+        let plan = plan(
+            "0.21.0",
+            &c,
+            InstallAction::Sound,
+            &InstallInputs::default(),
+        )
+        .unwrap();
+        assert_eq!(plan.action, InstallAction::Sound);
+        assert_eq!(plan.packages, ["gstreamer1.0-tools", "gstreamer1.0-rtsp"]);
+        assert_eq!(
+            plan.adds,
+            ["libsoup-3.0-0", "gstreamer1.0-tools", "gstreamer1.0-rtsp"]
+        );
+        assert_eq!(
+            plan.commands,
+            [
+                "sudo apt-get update",
+                "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gstreamer1.0-tools gstreamer1.0-rtsp",
+            ]
+        );
+        assert!(plan.version.is_none() && plan.unit.is_empty() && !plan.mavlink_pauses);
+        assert!(plan.needs[0].contains("needs internet"));
+        assert_eq!(
+            plan.needs[1],
+            "It downloads 2.5 MB for 3 packages, measured with apt-get from Camera Pi's package lists. Refreshing them first can change this a little."
+        );
+        assert_eq!(
+            plan.needs[2],
+            "It takes 9.9 MB more disk. 12.00 GB is free."
+        );
+        assert!(plan.steps.iter().any(|s| s.contains("within a second")));
+        assert!(plan.steps.last().unwrap().contains("dpkg --purge"));
+        assert_eq!(
+            plan.keeps[0],
+            "gstreamer1.0-alsa, gstreamer1.0-plugins-base and gstreamer1.0-plugins-good, already installed"
+        );
+        assert_eq!(plan.warnings.len(), 1);
+        assert!(
+            plan.warnings[0].contains("libgstreamer1.0-0")
+                && plan.warnings[0].contains("stay upgraded")
+        );
+        for words in every_word(&plan) {
+            assert!(!words.contains(';'), "{words}");
+        }
+    }
+
+    #[test]
+    fn sound_support_with_a_plugin_missing_starts_on_the_next_try_and_warns_of_a_full_disk() {
+        let c = with_sound(&serde_json::json!({
+            "packages": SOUND,
+            "missing": ["gstreamer1.0-rtsp"],
+            "apt": true,
+            "measured": { "adds": ["gstreamer1.0-rtsp"], "downloadBytes": 180_000, "diskBytes": 600_000, "freeBytes": 500_000 },
+        }));
+        let plan = plan(
+            "0.21.0",
+            &c,
+            InstallAction::Sound,
+            &InstallInputs::default(),
+        )
+        .unwrap();
+        assert!(plan.steps.iter().any(|s| s.contains("within 30 s")));
+        assert_eq!(
+            plan.needs[1].split(" for ").next().unwrap(),
+            "It downloads 180 kB"
+        );
+        assert!(plan.warnings[0].starts_with("Camera Pi has 500 kB free, and this needs 180 kB to download and 600 kB once installed."));
+    }
+
+    #[test]
+    fn sound_support_says_so_when_the_computer_could_not_measure_it() {
+        let c = with_sound(&serde_json::json!({
+            "packages": SOUND,
+            "missing": SOUND,
+            "apt": true,
+            "unmeasured": "Its package lists don't list gstreamer1.0-rtsp yet.",
+        }));
+        let plan = plan(
+            "0.21.0",
+            &c,
+            InstallAction::Sound,
+            &InstallInputs::default(),
+        )
+        .unwrap();
+        assert!(plan.adds.is_empty());
+        assert_eq!(
+            plan.needs[1],
+            "UXDuck couldn't measure the download or the disk it takes. Its package lists don't list gstreamer1.0-rtsp yet."
+        );
+        assert_eq!(
+            plan.keeps,
+            ["Every other package on Camera Pi, and UXDuck and its settings"]
+        );
+    }
+
+    #[test]
+    fn sound_support_offers_nothing_to_run_without_apt_or_with_nothing_missing() {
+        let c = with_sound(&serde_json::json!({ "packages": SOUND, "missing": SOUND }));
+        let why = plan(
+            "0.21.0",
+            &c,
+            InstallAction::Sound,
+            &InstallInputs::default(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            why,
+            "Camera Pi has no apt-get, so UXDuck can't install packages there. Install gstreamer1.0-tools, gstreamer1.0-alsa, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good and gstreamer1.0-rtsp with its own package manager."
+        );
+        let none = computer(Some("0.21.0"), ready());
+        let why = plan(
+            "0.21.0",
+            &none,
+            InstallAction::Sound,
+            &InstallInputs::default(),
+        )
+        .unwrap_err();
+        assert!(why.starts_with("Camera Pi has every package its sound needs"));
+        assert!(!why.contains(';'));
+    }
+
+    #[test]
+    fn sizes_read_as_apt_get_says_them() {
+        assert_eq!(size(0), "0 kB");
+        assert_eq!(size(999), "1 kB");
+        assert_eq!(size(180_000), "180 kB");
+        assert_eq!(size(2_500_000), "2.5 MB");
+        assert_eq!(size(12_000_000_000), "12.00 GB");
     }
 }

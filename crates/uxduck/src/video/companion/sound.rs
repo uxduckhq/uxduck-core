@@ -58,6 +58,26 @@ pub const PACKAGES: [&str; 5] = [
     "gstreamer1.0-rtsp",
 ];
 
+/// Every `GStreamer` element sound runs, which Install sound support checks
+/// the computer has once its packages are in (M4). A test holds it to
+/// [`pipeline`] and [`joining`].
+pub const ELEMENTS: [&str; 14] = [
+    "alsasrc",
+    "audioconvert",
+    "audioresample",
+    "tee",
+    "queue",
+    "opusenc",
+    "rtpopuspay",
+    "udpsink",
+    "rtspclientsink",
+    "rtspsrc",
+    "rtph264depay",
+    "udpsrc",
+    "rtpjitterbuffer",
+    "rtpopusdepay",
+];
+
 /// How often the devices are read and the processes checked (M2).
 const EVERY: Duration = Duration::from_secs(1);
 /// The first wait before a process that ended is started again.

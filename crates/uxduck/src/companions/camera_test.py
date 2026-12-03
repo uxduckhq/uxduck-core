@@ -16,6 +16,8 @@ from unittest.mock import patch
 HERE = pathlib.Path(__file__).parent
 # The fake /proc and /sys trees uxduck companion's Rust reads too (ADR-0067 M2).
 MICROPHONES = HERE.parents[3] / "tests/fixtures/microphones"
+# What uxduck sends with every request, from sound.rs's PACKAGES.
+PACKAGES = ["gstreamer1.0-tools", "gstreamer1.0-alsa", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "gstreamer1.0-rtsp"]
 spec = importlib.util.spec_from_file_location("camera", HERE / "camera.py")
 camera = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(camera)
@@ -255,9 +257,13 @@ class CameraTests(unittest.TestCase):
         self.microphones_from("several")
         self.companion_toml('[cameras.front]\nfollow = true\n\n[cameras.rear]\nmicrophone = "none"\n\n'
                             '[cameras.side]\nmicrophone = "usb:9-9"  # on the mast\n\n[cameras.top]\nmicrophone = "card:Loopback"\n')
+        # This computer's own apt is not asked: without apt only gst-launch-1.0 is looked for.
+        no_apt = patch.object(camera, "APT", ("uxduck-test-no-apt-get",))
+        no_apt.start()
+        self.addCleanup(no_apt.stop)
         status = {"paths": [{"name": n} for n in ("front", "rear", "side", "top", "relay")]}
         with patch.object(camera, "GSTREAMER", "uxduck-test-no-gst-launch"):
-            camera.sound(status)
+            camera.sound(status, PACKAGES)
         self.assertEqual(status["microphones"], [
             {"id": "usb:3-1.2", "name": "USB PnP Sound Device", "card": "Device", "usb": True},
             {"id": "card:Loopback", "name": "Loopback PCM", "card": "Loopback", "usb": False},
@@ -268,31 +274,33 @@ class CameraTests(unittest.TestCase):
         self.assertIn("Sound needs GStreamer on this computer", status["soundProblem"])
         self.assertIn("gstreamer1.0-rtsp", status["soundProblem"])
         self.assertNotIn(";", status["soundProblem"])
+        self.assertEqual(status["soundSupport"], {"packages": PACKAGES, "missing": PACKAGES, "apt": False})
         # With gst-launch-1.0 on the computer nothing is said.
         gst = self.fake / "bin/gst-launch-1.0"
         gst.write_text("#!/bin/sh\n")
         gst.chmod(0o755)
         status = {"paths": [{"name": "front"}]}
-        camera.sound(status)
+        camera.sound(status, PACKAGES)
         self.assertNotIn("soundProblem", status)
+        self.assertNotIn("soundSupport", status)
         # Automatic with no microphone plugged in, or None, needs no GStreamer.
         self.microphones_from("none")
         self.companion_toml('[cameras.front]\n\n[cameras.rear]\nmicrophone = "none"\n')
         status = {"paths": [{"name": "front"}, {"name": "rear"}]}
         with patch.object(camera, "GSTREAMER", "uxduck-test-no-gst-launch"):
-            camera.sound(status)
+            camera.sound(status, PACKAGES)
         self.assertEqual(status, {"paths": [{"name": "front", "microphone": {"choice": "auto"}},
                                             {"name": "rear", "microphone": {"choice": "none"}}], "microphones": []})
         # A chosen device that is not plugged in still wants sound.
         self.companion_toml('[cameras.front]\nmicrophone = "usb:1-2"\n')
         status = {"paths": [{"name": "front"}]}
         with patch.object(camera, "GSTREAMER", "uxduck-test-no-gst-launch"):
-            camera.sound(status)
+            camera.sound(status, PACKAGES)
         self.assertIn("soundProblem", status)
         # No companion.toml: uxduck companion sends no camera, so none has a microphone.
         (self.root / "uxduck/companion.toml").unlink()
         status = {"paths": [{"name": "front"}]}
-        camera.sound(status)
+        camera.sound(status, PACKAGES)
         self.assertEqual(status, {"paths": [{"name": "front"}], "microphones": []})
 
     def test_a_microphone_is_written_on_its_own_line_with_a_backup_and_every_other_line_is_kept(self):
@@ -519,7 +527,8 @@ class CameraTests(unittest.TestCase):
         source = "".join(next((name + " = " + value + "\n" for name, value in places.items() if line.startswith(name + " = ")), line)
                          for line in (HERE / "camera.py").read_text().splitlines(keepends=True))
         self.assertEqual(source.count(str(self.root)), len(places))
-        result = subprocess.run([sys.executable, "-c", source], input="{}", capture_output=True, text=True, timeout=30)
+        result = subprocess.run([sys.executable, "-c", source], input=json.dumps({"soundPackages": PACKAGES}), capture_output=True, text=True,
+                                timeout=30 + 2 * camera.APT_TIMEOUT_S)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("hunter2", result.stdout)
         line = next(line for line in result.stdout.splitlines() if line.startswith("cameras="))
@@ -547,10 +556,111 @@ class CameraTests(unittest.TestCase):
 
     def test_one_change_at_a_time(self):
         with patch.object(sys, "stdin") as stdin:
-            stdin.read.return_value = json.dumps({"linger": True, "watchdog": "install"})
+            stdin.read.return_value = json.dumps({"linger": True, "watchdog": "install", "soundPackages": PACKAGES})
             with self.assertRaisesRegex(ValueError, "one camera change"):
                 camera.main()
         self.assertEqual(self.calls(), [])
+
+    def test_a_request_without_sound_packages_or_with_a_bad_name_is_refused(self):
+        for packages in (None, [], ["gstreamer1.0-tools", "x; rm -rf /"], "gstreamer1.0-tools"):
+            with patch.object(sys, "stdin") as stdin:
+                stdin.read.return_value = json.dumps({} if packages is None else {"soundPackages": packages})
+                with self.assertRaisesRegex(ValueError, "names no packages sound needs"):
+                    camera.main()
+        self.assertEqual(self.calls(), [])
+
+    def sound_wanted(self):
+        self.microphones_from("one-usb")
+        self.companion_toml('[cameras.cam]\nfollow = true\n')
+        tools = self.fake / "bin"
+        for name in ("apt-get", "apt-cache", "dpkg-query"):
+            (tools / name).write_text("#!/bin/sh\nexit 9\n")
+            (tools / name).chmod(0o755)
+
+    def test_sound_support_says_what_installing_the_missing_packages_takes(self):
+        self.sound_wanted()
+        gst = self.fake / "bin/gst-launch-1.0"
+        gst.write_text("#!/bin/sh\n")
+        gst.chmod(0o755)
+        asked = []
+        def apt(*args):
+            asked.append(args)
+            out = ""
+            if args[:2] == ("dpkg-query", "-W") and "db:Status-Abbrev" in args[3]:
+                out = ("gstreamer1.0-tools\tii \ngstreamer1.0-alsa\tii \ngstreamer1.0-plugins-base\tii \n"
+                       "gstreamer1.0-plugins-good\tun \n")
+            elif args[:3] == ("apt-get", "install", "--simulate"):
+                out = ("NOTE: This is only a simulation!\n"
+                       "Inst libsoup-3.0-0 (3.4.4-5 Ubuntu:24.04/noble [amd64])\n"
+                       "Inst libgstreamer1.0-0 [1.24.1-1] (1.24.2-1ubuntu0.1 Ubuntu:24.04/noble-updates [amd64])\n"
+                       "Inst gstreamer1.0-plugins-good:amd64 (1.24.2-1ubuntu1 Ubuntu:24.04/noble-updates [amd64])\n"
+                       "Inst gstreamer1.0-rtsp (1.24.0-1 Ubuntu:24.04/noble [amd64])\n"
+                       "Conf libsoup-3.0-0 (3.4.4-5 Ubuntu:24.04/noble [amd64])\n")
+            elif args[:3] == ("apt-get", "install", "--print-uris"):
+                out = ("'http://archive/libsoup.deb' libsoup.deb 300000 SHA256:aa\n"
+                       "'http://archive/good.deb' good.deb 2000000 SHA256:bb\n"
+                       "'http://archive/rtsp.deb' rtsp.deb 200000 SHA256:cc\n")
+            elif args[:2] == ("apt-cache", "show"):
+                out = ("Package: libsoup-3.0-0\nInstalled-Size: 1000\n\nPackage: libgstreamer1.0-0\nInstalled-Size: 5000\n\n"
+                       "Package: gstreamer1.0-plugins-good\nInstalled-Size: 8000\n\nPackage: gstreamer1.0-rtsp\nInstalled-Size: 500\n")
+            elif args[:2] == ("dpkg-query", "-W"):
+                out = "Package: libgstreamer1.0-0\nInstalled-Size: 4800\n"
+            return subprocess.CompletedProcess(args, 0, out, "")
+        status = {"paths": [{"name": "cam"}]}
+        with patch.object(camera, "apt_run", apt):
+            camera.sound(status, PACKAGES)
+        self.assertEqual(status["soundProblem"], "Sound needs GStreamer on this computer, and gstreamer1.0-plugins-good, "
+                         "gstreamer1.0-rtsp are not installed. Install gstreamer1.0-plugins-good, gstreamer1.0-rtsp.")
+        support = status["soundSupport"]
+        self.assertEqual(support["missing"], ["gstreamer1.0-plugins-good", "gstreamer1.0-rtsp"])
+        self.assertTrue(support["apt"])
+        measured = support["measured"]
+        self.assertEqual(measured["adds"], ["libsoup-3.0-0", "gstreamer1.0-plugins-good", "gstreamer1.0-rtsp"])
+        self.assertEqual(measured["upgrades"], ["libgstreamer1.0-0"])
+        self.assertEqual(measured["downloadBytes"], 2_500_000)
+        # What it adds, plus what the upgrade grows by, in KiB.
+        self.assertEqual(measured["diskBytes"], (1000 + 8000 + 500 + 200) * 1024)
+        self.assertGreater(measured["freeBytes"], 0)
+        self.assertIn(("apt-cache", "show", "--no-all-versions", "libsoup-3.0-0=3.4.4-5", "gstreamer1.0-plugins-good=1.24.2-1ubuntu1",
+                       "gstreamer1.0-rtsp=1.24.0-1", "libgstreamer1.0-0=1.24.2-1ubuntu0.1"), asked)
+        # Only the missing ones are asked for, never with recommends.
+        simulate = next(a for a in asked if a[:3] == ("apt-get", "install", "--simulate"))
+        self.assertEqual(simulate[3:], ("-q", "--no-install-recommends", "gstreamer1.0-plugins-good", "gstreamer1.0-rtsp"))
+
+    def test_sound_support_says_why_when_apt_cannot_say_what_it_takes(self):
+        self.sound_wanted()
+        def apt(*args):
+            if args[0] == "dpkg-query":
+                return subprocess.CompletedProcess(args, 1, "", "dpkg-query: no packages found matching gstreamer1.0-tools\n")
+            return subprocess.CompletedProcess(args, 100, "", "E: Unable to locate package gstreamer1.0-rtsp\n"
+                                               "E: Unable to locate package gstreamer1.0-tools\n")
+        status = {"paths": [{"name": "cam"}]}
+        with patch.object(camera, "apt_run", apt), patch.object(camera, "GSTREAMER", "uxduck-test-no-gst-launch"):
+            camera.sound(status, PACKAGES)
+        support = status["soundSupport"]
+        self.assertEqual(support["missing"], PACKAGES)
+        self.assertNotIn("measured", support)
+        self.assertEqual(support["unmeasured"], "Its package lists don't list gstreamer1.0-rtsp or gstreamer1.0-tools yet. "
+                         "Install sound support refreshes them first, and apt-get says the download then.")
+        self.assertIn("gst-launch-1.0 is not installed", status["soundProblem"].replace("uxduck-test-no-gst-launch", "gst-launch-1.0"))
+        def locked(*args):
+            if args[0] == "dpkg-query":
+                return subprocess.CompletedProcess(args, 0, "", "")
+            return subprocess.CompletedProcess(args, 100, "", "E: Could not get lock /var/lib/dpkg/lock-frontend\n")
+        status = {"paths": [{"name": "cam"}]}
+        with patch.object(camera, "apt_run", locked):
+            camera.sound(status, PACKAGES)
+        self.assertEqual(status["soundSupport"]["unmeasured"], "apt-get couldn't work it out (Could not get lock /var/lib/dpkg/lock-frontend).")
+        def slow(*args):
+            raise subprocess.TimeoutExpired(args, camera.APT_TIMEOUT_S)
+        status = {"paths": [{"name": "cam"}]}
+        with patch.object(camera, "apt_run", slow), patch.object(camera, "GSTREAMER", "uxduck-test-no-gst-launch"):
+            camera.sound(status, PACKAGES)
+        self.assertNotIn("measured", status["soundSupport"])
+        self.assertIn("TimeoutExpired", status["soundSupport"]["unmeasured"])
+        self.assertIn("dpkg-query couldn't say which are installed", status["soundSupport"]["unmeasured"])
+        for words in (status["soundProblem"], status["soundSupport"]["unmeasured"]):
+            self.assertNotIn(";", words)
 
     def test_watchdog_install_writes_its_unit_and_remove_deletes_everything(self):
         found = self.found(cam=("rpiCamera", False))

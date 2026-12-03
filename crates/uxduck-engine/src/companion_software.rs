@@ -67,6 +67,11 @@ fn confirm_in_flight(
             computer.name
         )));
     }
+    if params.action == InstallAction::Sound {
+        return Err(invalid(format!(
+            "Disarm {vehicle} first. Sound support is installed only on the ground."
+        )));
+    }
     if params.action == InstallAction::Remove {
         return Err(invalid(format!(
             "Disarm {vehicle} first. UXDuck is removed from its computers only on the ground."
@@ -185,7 +190,7 @@ impl Engine {
             .find(|c| c.id == params.computer_id)
             .ok_or_else(|| invalid("Companion computer not found."))?;
         let in_flight = params.despite_armed
-            && params.action != InstallAction::Remove
+            && !matches!(params.action, InstallAction::Remove | InstallAction::Sound)
             && !carries_mavlink(computer);
         if vehicle.armed {
             confirm_in_flight(&vehicle.name, computer, params)?;
@@ -231,16 +236,29 @@ impl Engine {
     /// An Install, Update or Remove's answer from the host: kept with the
     /// computer, then what it runs now, as a check would read it.
     pub fn companion_installed(&mut self, answer: InstallAnswer) {
-        if let Some(mut vehicle) = self.vehicle(&answer.vehicle_id).cloned()
-            && let Some(computer) = vehicle
+        if let Some(mut vehicle) = self.vehicle(&answer.vehicle_id).cloned() {
+            let through = through(&vehicle, &answer.computer_id);
+            if let Some(computer) = vehicle
                 .companions
                 .iter_mut()
                 .find(|c| c.id == answer.computer_id)
-        {
-            let mut record = answer.record;
-            record.at_us = self.clock.now_us();
-            computer.install = Some(record);
-            self.save_companions(None, vehicle);
+            {
+                // Sound support changes what the cameras read says, so they
+                // are read again once it ends, however it went (ADR-0067 M4).
+                if answer.record.action == software::InstallAction::Sound {
+                    let read = CompanionOrder::Cameras {
+                        vehicle_id: vehicle.id.clone(),
+                        computer: Box::new(computer.clone()),
+                        through,
+                        input: "{}".into(),
+                    };
+                    self.companion_then(&answer.computer_id, read);
+                }
+                let mut record = answer.record;
+                record.at_us = self.clock.now_us();
+                computer.install = Some(record);
+                self.save_companions(None, vehicle);
+            }
         }
         match answer.found {
             Some(found) => self.companion_checked(CheckAnswer {

@@ -35,6 +35,7 @@ use crate::adapters::credentials::{
     FileCredentials, create_private, create_private_dir, private_dir_problem,
 };
 use crate::daemon::engine_task::EngineHandle;
+use crate::video::companion::sound;
 
 mod builds;
 
@@ -1085,13 +1086,46 @@ fn failed(plan: &Plan, steps: Vec<InstallStep>, problem: String) -> InstallRecor
 
 /// The tar an Install, Update or Remove sends: `install.sh` and the files
 /// it reads, with the build for an Install or Update, downloaded and
-/// checked first. What fetching the build did is the first step.
+/// checked first. What fetching the build did is the first step. Install
+/// sound support sends `sound.sh` as `install.sh`, with the packages, the
+/// elements it checks for and `plan_name`, the computer's name it says.
 async fn payload(
     data_dir: &Path,
     source: &builds::Source,
     plan: &Plan,
+    plan_name: &str,
     steps: &mut Vec<InstallStep>,
 ) -> Result<Vec<u8>, String> {
+    let lines = |words: &[&str]| {
+        words
+            .iter()
+            .map(|w| (*w).to_owned() + "\n")
+            .collect::<String>()
+            .into_bytes()
+    };
+    let owned = |words: &[String]| lines(&words.iter().map(String::as_str).collect::<Vec<_>>());
+    if plan.action == InstallAction::Sound {
+        // The packages come from the computer's own cameras read, so only
+        // the ones sound needs are sent to run as root.
+        if let Some(other) = plan
+            .packages
+            .iter()
+            .find(|p| !sound::PACKAGES.contains(&p.as_str()))
+        {
+            return Err(format!(
+                "{other} is not a package sound needs. Read the cameras again. Nothing was changed."
+            ));
+        }
+        if plan.packages.is_empty() {
+            return Err("The plan names no package to install. Read the cameras again. Nothing was changed.".into());
+        }
+        return pack(vec![
+            ("install.sh", include_bytes!("companions/sound.sh").to_vec()),
+            ("packages", owned(&plan.packages)),
+            ("elements", lines(&sound::ELEMENTS)),
+            ("name", plan_name.as_bytes().to_vec()),
+        ]);
+    }
     let mut files: Vec<(&str, Vec<u8>)> = vec![
         (
             "install.sh",
@@ -1131,23 +1165,21 @@ async fn payload(
             ok: true,
             output: build.said,
         });
-        let lines = |words: &[String]| {
-            words
-                .iter()
-                .map(|w| w.clone() + "\n")
-                .collect::<String>()
-                .into_bytes()
-        };
         files.extend([
             ("version", version.clone().into_bytes()),
             ("sha256", build.sha256.into_bytes()),
             ("build.tar.gz", bytes),
             ("unit", plan.unit.clone().into_bytes()),
             ("polkit", plan.polkit.clone().into_bytes()),
-            ("groups", lines(&plan.groups)),
-            ("replaces", lines(&plan.replaces)),
+            ("groups", owned(&plan.groups)),
+            ("replaces", owned(&plan.replaces)),
         ]);
     }
+    pack(files)
+}
+
+/// The tar of `files`, each readable by its owner only.
+fn pack(files: Vec<(&str, Vec<u8>)>) -> Result<Vec<u8>, String> {
     let mut tar = tar::Builder::new(Vec::new());
     for (name, bytes) in files {
         let mut header = tar::Header::new_gnu();
@@ -1207,7 +1239,7 @@ async fn install(
     plan: &Plan,
 ) -> (InstallRecord, Option<Found>) {
     let mut steps = Vec::new();
-    let payload = match payload(data_dir, source, plan, &mut steps).await {
+    let payload = match payload(data_dir, source, plan, &computer.name, &mut steps).await {
         Ok(payload) => payload,
         Err(why) => return (failed(plan, steps, why), None),
     };
@@ -1282,8 +1314,17 @@ async fn install(
         let started = !said.is_empty();
         steps.extend(said);
         let version = plan.version.as_deref().unwrap_or_default();
+        let sound = plan.action == InstallAction::Sound;
         let (state, problem) = match end.as_deref() {
             Some("done") => (InstallState::Done, None),
+            Some("rolled-back") if sound => (
+                InstallState::RolledBack,
+                Some(format!(
+                    "{} UXDuck removed the packages it added, and every package {} had before is still there.",
+                    why.unwrap_or_else(|| "Installing sound support failed.".into()),
+                    computer.name
+                )),
+            ),
             Some("rolled-back") => (
                 InstallState::RolledBack,
                 Some(format!(
@@ -1294,6 +1335,13 @@ async fn install(
             Some(_) => (
                 InstallState::Failed,
                 Some(why.unwrap_or_else(|| "It failed on the computer.".into())),
+            ),
+            None if started && sound => (
+                InstallState::Failed,
+                Some(format!(
+                    "The link to {} ended before sound support finished. It goes on there by itself, and removes what it added if a step fails. Read its cameras to see what it has.",
+                    computer.name
+                )),
             ),
             None if started => (
                 InstallState::Failed,
@@ -1987,8 +2035,19 @@ async fn run_route(
     adapter: Option<(Adapter, &[u8])>,
     route: Route<'_>,
 ) -> Result<Ran, String> {
-    let network = adapter.map(|(_, input)| input);
+    let mut network = adapter.map(|(_, input)| input);
     let cameras = matches!(adapter, Some((Adapter::Cameras, _)));
+    // Every camera read names the packages sound needs, from the one list
+    // the companion's sound runs with, so the card says what is missing
+    // (ADR-0067 M4).
+    let with_packages;
+    if cameras {
+        let mut request: serde_json::Value = serde_json::from_slice(network.unwrap_or_default())
+            .map_err(|_| "Invalid camera request".to_owned())?;
+        request["soundPackages"] = sound::PACKAGES.as_slice().into();
+        with_packages = request.to_string().into_bytes();
+        network = Some(&with_packages);
+    }
     let installs = matches!(adapter, Some((Adapter::Install, _)));
     let mut timeout = Some(CHECK_TIMEOUT);
     let files = RunFiles::new(dir)?;
@@ -3964,6 +4023,188 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 ";
+
+    /// S462, ADR-0067 M4: Install sound support with Ubuntu's real apt in a
+    /// systemd container. Without its package servers it says so and changes
+    /// nothing. When a step fails after installing it removes only what it
+    /// added, and a package that was there before stays. Then it installs
+    /// `GStreamer` with every element sound runs. Needs Docker and the
+    /// internet: `cargo test -p uxduck --bin uxduck companions::tests::sound_support -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "needs Docker, the internet and a few minutes"]
+    #[allow(clippy::too_many_lines, reason = "one computer's whole story")]
+    async fn sound_support_installs_and_removes_only_what_it_added_in_a_systemd_container() {
+        use uxduck_core::domain::companion_software::{InstallInputs, plan};
+        let installed = |container: &Container, package: &str| {
+            std::process::Command::new("docker")
+                .args([
+                    "exec",
+                    &container.0,
+                    "dpkg-query",
+                    "-W",
+                    "-f",
+                    "${db:Status-Abbrev}",
+                    package,
+                ])
+                .output()
+                .unwrap()
+                .stdout
+                .starts_with(b"ii")
+        };
+        let packages = "dpkg-query -W -f '${binary:Package} ${db:Status-Abbrev}\\n' | awk '$2 ~ /^ii/ {print $1}' | sort";
+        let work = tempfile::tempdir().unwrap();
+        let (container, port, client) = computer_in_a_container(work.path());
+        // A package sound needs that the computer had before.
+        run_in(
+            &container,
+            "apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libgstreamer1.0-0 >/dev/null",
+        );
+        let source = releases("x86_64-unknown-linux-gnu", Vec::new()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let key = std::fs::read_to_string(&client).unwrap();
+        let mut computer = CompanionComputer {
+            connectivity: None,
+            id: "cctest".into(),
+            name: "camera computer".into(),
+            host: "127.0.0.1".into(),
+            user: Some("pi".into()),
+            port: Some(port),
+            other_hosts: Vec::new(),
+            through: None,
+            role: CompanionRole::Report,
+            component_id: 191,
+            key: true,
+            check: None,
+            install: None,
+            update_noticed: None,
+        };
+        let found = check(dir.path(), None, &computer, pasted(&key))
+            .await
+            .unwrap();
+        let mut reached = reached_with(found);
+        reached.cameras = Some(
+            serde_json::from_value(serde_json::json!({
+                "paths": [],
+                "soundSupport": {"packages": sound::PACKAGES, "missing": sound::PACKAGES, "apt": true}
+            }))
+            .unwrap(),
+        );
+        computer.check = Some(reached);
+        let sound_plan = plan(
+            "0.2.0",
+            &computer,
+            InstallAction::Sound,
+            &InstallInputs::default(),
+        )
+        .unwrap();
+        assert_eq!(sound_plan.packages, sound::PACKAGES);
+
+        // No package servers: it says so, and nothing is installed.
+        run_in(
+            &container,
+            "cp /etc/apt/sources.list.d/ubuntu.sources /root/ubuntu.sources && sed -i 's#URIs: .*#URIs: http://127.0.0.1:9/ubuntu/#' /etc/apt/sources.list.d/ubuntu.sources && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb",
+        );
+        let (record, found) = install(
+            dir.path(),
+            data.path(),
+            &source,
+            &computer,
+            pasted(&key),
+            &sound_plan,
+        )
+        .await;
+        eprintln!("{record:#?}");
+        assert_eq!(record.state, InstallState::Failed, "{record:#?}");
+        assert_eq!(
+            record.problem.as_deref(),
+            Some(
+                "camera computer couldn't reach its package servers. Connect the vehicle to the internet and try again."
+            ),
+            "{record:#?}"
+        );
+        assert!(found.is_some(), "the computer is read after it");
+        assert!(!installed(&container, "gstreamer1.0-tools"));
+        assert!(installed(&container, "libgstreamer1.0-0"));
+
+        // Installed, but gst-launch-1.0 does not run: only what it added goes.
+        run_in(
+            &container,
+            "mv /root/ubuntu.sources /etc/apt/sources.list.d/ubuntu.sources && printf '#!/bin/sh\\nexit 1\\n' > /usr/local/bin/gst-launch-1.0 && chmod 755 /usr/local/bin/gst-launch-1.0",
+        );
+        let before = run_in(&container, packages);
+        let (record, _) = install(
+            dir.path(),
+            data.path(),
+            &source,
+            &computer,
+            pasted(&key),
+            &sound_plan,
+        )
+        .await;
+        eprintln!("{record:#?}");
+        assert_eq!(record.state, InstallState::RolledBack, "{record:#?}");
+        let problem = record.problem.as_deref().unwrap();
+        assert!(problem.contains("gst-launch-1.0 does not run"), "{problem}");
+        assert!(
+            problem.contains("removed the packages it added"),
+            "{problem}"
+        );
+        assert_eq!(
+            record
+                .steps
+                .iter()
+                .map(|s| (s.title.as_str(), s.ok))
+                .collect::<Vec<_>>(),
+            [
+                ("Refresh the package lists", true),
+                (
+                    "Install gstreamer1.0-tools gstreamer1.0-alsa gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-rtsp without the packages they only recommend",
+                    true
+                ),
+                (
+                    "Check that gst-launch-1.0 runs and has every element sound uses",
+                    false
+                ),
+                ("Remove only the packages this added", true),
+            ],
+            "{record:#?}"
+        );
+        assert_eq!(
+            run_in(&container, packages),
+            before,
+            "every package it had before, and nothing else"
+        );
+        assert!(installed(&container, "libgstreamer1.0-0"));
+
+        // It installs, and GStreamer has every element sound runs.
+        run_in(&container, "rm /usr/local/bin/gst-launch-1.0");
+        let (record, found) = install(
+            dir.path(),
+            data.path(),
+            &source,
+            &computer,
+            pasted(&key),
+            &sound_plan,
+        )
+        .await;
+        eprintln!("{record:#?}");
+        assert_eq!(record.state, InstallState::Done, "{record:#?}");
+        assert!(record.steps.iter().all(|s| s.ok), "{record:#?}");
+        assert!(found.is_some());
+        for package in sound::PACKAGES {
+            assert!(installed(&container, package), "{package}");
+        }
+        run_in(
+            &container,
+            &format!(
+                "gst-launch-1.0 --version && for e in {}; do gst-inspect-1.0 $e >/dev/null || exit 1; done",
+                sound::ELEMENTS.join(" ")
+            ),
+        );
+        // Nothing it only recommends came with it.
+        assert!(!installed(&container, "gstreamer1.0-plugins-ugly"));
+    }
 
     /// S297: an update over Plane's hand-made service, which keeps the WHEP
     /// sender off the 4G modem. An update whose UXDuck does not start puts

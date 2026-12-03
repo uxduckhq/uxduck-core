@@ -188,6 +188,18 @@ impl Engine {
         (Some(vehicle.name.clone()), companion)
     }
 
+    /// Whether the computer serving a camera lacks `GStreamer` or a plugin
+    /// of it, as its last cameras read says, so Install sound support adds
+    /// them (ADR-0067 M4).
+    fn lacks_sound_packages(&self, companion: Option<&VideoSoundCompanion>) -> bool {
+        companion.is_some_and(|c| {
+            self.vehicle(&c.vehicle_id)
+                .and_then(|v| v.companions.iter().find(|k| k.id == c.computer_id))
+                .and_then(|k| k.check.as_ref()?.cameras.as_ref()?.sound_support.as_ref())
+                .is_some_and(|s| !s.missing.is_empty())
+        })
+    }
+
     /// Whether a camera's sound can be heard, and why not (ADR-0067 M13).
     /// None while it is not known: before its stream is, or while its
     /// server was not asked for sound.
@@ -211,6 +223,7 @@ impl Engine {
             codec: None,
             reason,
             companion: companion.clone(),
+            needs_packages: false,
             flowing: false,
             bitrate: None,
         };
@@ -244,14 +257,20 @@ impl Engine {
                 ),
                 SenderSoundState::Failed => {
                     let why = sender.reason.as_deref().unwrap_or_default();
-                    let reason = if why.contains("GStreamer") || why.contains("gst-launch") {
+                    let needs_packages = self.lacks_sound_packages(companion.as_ref())
+                        || why.contains("GStreamer")
+                        || why.contains("gst-launch");
+                    let reason = if needs_packages {
                         format!("Sound needs GStreamer on {computer}.")
                     } else if why.is_empty() {
                         format!("Sound for {camera} failed on {computer}.")
                     } else {
                         format!("Sound for {camera} failed on {computer}: {why}")
                     };
-                    sound(VideoSoundState::Failed, Some(reason))
+                    VideoSound {
+                        needs_packages,
+                        ..sound(VideoSoundState::Failed, Some(reason))
+                    }
                 }
             });
         }

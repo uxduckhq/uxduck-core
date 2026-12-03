@@ -143,6 +143,19 @@ impl From<&cc::CompanionCameras> for dto::CompanionCameras {
                 })
                 .collect(),
             sound_problem: v.sound_problem.clone(),
+            sound_support: v.sound_support.as_ref().map(|s| dto::SoundSupport {
+                packages: s.packages.clone(),
+                missing: s.missing.clone(),
+                apt: s.apt,
+                measured: s.measured.as_ref().map(|m| dto::SoundMeasured {
+                    adds: m.adds.clone(),
+                    upgrades: m.upgrades.clone(),
+                    download_bytes: m.download_bytes,
+                    disk_bytes: m.disk_bytes,
+                    free_bytes: m.free_bytes,
+                }),
+                unmeasured: s.unmeasured.clone(),
+            }),
         }
     }
 }

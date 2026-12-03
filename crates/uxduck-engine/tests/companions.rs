@@ -721,6 +721,7 @@ fn cameras(linger_at_risk: bool) -> CompanionCameras {
     CompanionCameras {
         microphones: Vec::new(),
         sound_problem: None,
+        sound_support: None,
         unit: Some("mediamtx.service".into()),
         config: Some("/etc/mediamtx/mediamtx.yml".into()),
         api: Some("127.0.0.1:9997".into()),
@@ -2045,6 +2046,150 @@ fn an_update_runs_in_flight_once_confirmed_on_a_computer_without_mavlink() {
             });
         }
     }
+}
+
+/// S462, ADR-0067 M4: Install sound support shows the packages, commands and
+/// sizes the computer measured, runs only while disarmed, one at a time, and
+/// has the cameras read again when it ends so the card shows what is there.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one sound install's whole story")]
+fn sound_support_installs_only_while_disarmed_and_reads_the_cameras_again() {
+    let keys = Keys::default();
+    let mut engine = engine(State::default(), &keys);
+    let mut ui = connect(&mut engine);
+    heard(&mut engine);
+    let ssh = Ssh::default();
+    engine.set_companions(Box::new(ssh.clone()));
+    let vehicle = ok(
+        &mut engine,
+        &mut ui,
+        "computer/add",
+        json!({"vehicleId":"v","host":"pi.local"}),
+    );
+    let id = vehicle["companions"][0]["id"].as_str().unwrap().to_owned();
+    let sound = json!({"vehicleId":"v","computerId":id,"action":"sound"});
+    older_computer(&mut engine, &id, "0.1.0", &[]);
+    assert!(
+        refused(&mut engine, &mut ui, "computer/installPlan", sound.clone())
+            .contains("has every package its sound needs")
+    );
+    let cameras = serde_json::from_value(json!({
+        "paths": [{"name": "cam", "source": "rpiCamera", "microphone": {"choice": "auto", "device": "usb:1-1"}}],
+        "microphones": [{"id": "usb:1-1", "name": "USB PnP Sound Device", "card": "Device", "usb": true}],
+        "soundProblem": "Sound needs GStreamer on this computer, and gst-launch-1.0 is not installed. Install gstreamer1.0-tools, gstreamer1.0-rtsp.",
+        "soundSupport": {
+            "packages": ["gstreamer1.0-tools", "gstreamer1.0-alsa", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "gstreamer1.0-rtsp"],
+            "missing": ["gstreamer1.0-tools", "gstreamer1.0-rtsp"],
+            "apt": true,
+            "measured": {"adds": ["gstreamer1.0-tools", "gstreamer1.0-rtsp"], "downloadBytes": 400_000, "diskBytes": 1_200_000, "freeBytes": 9_000_000_000_u64}
+        }
+    }))
+    .unwrap();
+    engine.companion_checked(CheckAnswer {
+        vehicle_id: "v".into(),
+        computer_id: id.clone(),
+        result: Ok(Found {
+            host_key: Some("SHA256:known".into()),
+            arch: Some("aarch64".into()),
+            uxduck: Some("0.1.0".into()),
+            cameras: Some(cameras),
+            software: Some(SoftwareFound {
+                systemd: true,
+                sudo: Some(true),
+                bits: Some(64),
+                ..SoftwareFound::default()
+            }),
+            ..Found::default()
+        }),
+    });
+    let plan = ok(&mut engine, &mut ui, "computer/installPlan", sound.clone());
+    assert_eq!(plan["action"], "sound");
+    assert_eq!(
+        plan["packages"],
+        json!(["gstreamer1.0-tools", "gstreamer1.0-rtsp"])
+    );
+    assert_eq!(
+        plan["commands"],
+        json!([
+            "sudo apt-get update",
+            "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gstreamer1.0-tools gstreamer1.0-rtsp"
+        ])
+    );
+    assert!(
+        plan["needs"][1].as_str().unwrap().contains("400 kB"),
+        "{plan}"
+    );
+    assert!(ssh.0.lock().unwrap().is_empty(), "a plan changes nothing");
+
+    observed(&mut engine, true);
+    assert!(
+        refused(&mut engine, &mut ui, "computer/install", sound.clone())
+            .contains("Sound support is installed only on the ground")
+    );
+    let despite = json!({"vehicleId":"v","computerId":id,"action":"sound","despiteArmed":true});
+    assert!(
+        refused(&mut engine, &mut ui, "computer/install", despite)
+            .contains("Sound support is installed only on the ground"),
+        "a hold does not install sound support in flight"
+    );
+    assert!(ssh.0.lock().unwrap().is_empty());
+    observed(&mut engine, false);
+
+    let running = ok(&mut engine, &mut ui, "computer/install", sound.clone());
+    assert_eq!(running["companions"][0]["install"]["action"], "sound");
+    assert_eq!(running["companions"][0]["install"]["state"], "running");
+    let orders = std::mem::take(&mut *ssh.0.lock().unwrap());
+    assert!(
+        matches!(&orders[..], [CompanionOrder::Install { plan, .. }] if plan.action == InstallAction::Sound && plan.version.is_none()),
+        "{orders:?}"
+    );
+    assert!(
+        refused(&mut engine, &mut ui, "computer/install", sound.clone())
+            .contains("already running")
+    );
+
+    engine.companion_installed(InstallAnswer {
+        vehicle_id: "v".into(),
+        computer_id: id.clone(),
+        record: InstallRecord {
+            action: InstallAction::Sound,
+            state: InstallState::RolledBack,
+            at_us: 0,
+            version: None,
+            steps: vec![InstallStep {
+                title: "Refresh the package lists".into(),
+                ok: false,
+                output: String::new(),
+            }],
+            problem: Some("pi couldn't reach its package servers.".into()),
+        },
+        found: Some(Found {
+            host_key: Some("SHA256:known".into()),
+            arch: Some("aarch64".into()),
+            uxduck: Some("0.1.0".into()),
+            software: Some(SoftwareFound {
+                systemd: true,
+                sudo: Some(true),
+                bits: Some(64),
+                ..SoftwareFound::default()
+            }),
+            ..Found::default()
+        }),
+    });
+    // The cameras are read again, changing nothing, so the card shows what is there now.
+    let orders = std::mem::take(&mut *ssh.0.lock().unwrap());
+    assert!(
+        matches!(&orders[..], [CompanionOrder::Cameras { input, .. }] if input == "{}"),
+        "{orders:?}"
+    );
+    let software = ok(
+        &mut engine,
+        &mut ui,
+        "computer/software",
+        json!({"vehicleId":"v"}),
+    );
+    assert_eq!(software["computers"][0]["install"]["state"], "rolled-back");
+    assert_eq!(software["computers"][0]["install"]["action"], "sound");
 }
 
 /// S297, ADR-0061 B10: a connected, disarmed vehicle whose computer runs an

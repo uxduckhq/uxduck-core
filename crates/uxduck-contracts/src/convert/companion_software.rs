@@ -37,6 +37,7 @@ impl From<c::InstallAction> for dto::InstallAction {
             c::InstallAction::Install => Self::Install,
             c::InstallAction::Update => Self::Update,
             c::InstallAction::Remove => Self::Remove,
+            c::InstallAction::Sound => Self::Sound,
         }
     }
 }
@@ -47,6 +48,7 @@ impl From<dto::InstallAction> for c::InstallAction {
             dto::InstallAction::Install => Self::Install,
             dto::InstallAction::Update => Self::Update,
             dto::InstallAction::Remove => Self::Remove,
+            dto::InstallAction::Sound => Self::Sound,
         }
     }
 }
@@ -109,6 +111,10 @@ impl From<c::Plan> for dto::InstallPlan {
             polkit: v.polkit,
             groups: v.groups,
             replaces: v.replaces,
+            packages: v.packages,
+            adds: v.adds,
+            commands: v.commands,
+            needs: v.needs,
         }
     }
 }

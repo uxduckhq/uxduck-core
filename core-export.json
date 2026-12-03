@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "2d3e63d49a77469532e91ccbf1ff88b71a14d888",
+  "sourceCommit": "c7673fb3e0d0fb9d6181fbea2cc07a4f494041d1",
   "licenseReady": true,
   "files": [
     {
@@ -6106,12 +6106,12 @@
     },
     {
       "path": "crates/uxduck-contracts/src/convert/companion_cameras.rs",
-      "sha256": "e7d74576de082d5dc9bbdcafe5654c3a7563f9f676fbe0ecbe6f45ce43bd8031",
+      "sha256": "50e9f4ac3a22a075c521260f2ad44c7a9a1e2c17d32f8d4c9473f074b45084d9",
       "executable": false
     },
     {
       "path": "crates/uxduck-contracts/src/convert/companion_software.rs",
-      "sha256": "d4da4251b9f841d7ead881bf8a024c80b29f36a0137821340fe086e277586044",
+      "sha256": "ad58da260f8f17314516a430c35b38c6ff3252edca1380d8c8632336b75719f0",
       "executable": false
     },
     {
@@ -6251,7 +6251,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/convert/video.rs",
-      "sha256": "ed7b962a05765d0138d8f93b4f3a1f935402ed1a6c6ac5bf95d367df7cc3acd4",
+      "sha256": "e06492215739c83f0ee10554de02e524740a76750c50dae12acd40938b7b75d1",
       "executable": false
     },
     {
@@ -6296,12 +6296,12 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/companion_cameras.rs",
-      "sha256": "803d5f8088acbcd0d74d660b1c50d3b3a80f03769239ef0c5ce9ceba64a496c0",
+      "sha256": "f3d0a56a2db77487b1bae961786bd284db50fdbeb447bcd23b750e25af35d7d3",
       "executable": false
     },
     {
       "path": "crates/uxduck-contracts/src/dto/companion_software.rs",
-      "sha256": "737f107754400a7f6217cdb42ed08bd42992015a2f95ceb8a888470af89bc362",
+      "sha256": "1ddba62d37e4b1e1bed1adeb0f7c40432f6165a1f7b32c01453951fe45f3d7e6",
       "executable": false
     },
     {
@@ -6576,7 +6576,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/video.rs",
-      "sha256": "2a94f73e74d9d3a4e5ad84daaa89ebcbc6834b6c2ab322717636f1c06c19a7d4",
+      "sha256": "32db85f4d5ac6f3279519aa48c7d25a5a880e082787d17d70a47af7c536700d7",
       "executable": false
     },
     {
@@ -6696,12 +6696,12 @@
     },
     {
       "path": "crates/uxduck-core/src/domain/companion_cameras.rs",
-      "sha256": "6898ca5ea2b0e9727e9d70737d21aece9619a55ed8e267cf829e3873d68b2cc1",
+      "sha256": "1ac24b9d957b05be26332deb95377dde0558e0ac5ca59a1c6350adbb29cb3a23",
       "executable": false
     },
     {
       "path": "crates/uxduck-core/src/domain/companion_software.rs",
-      "sha256": "d47792aa383d214cd2144c1dd767c9d7f150d355e076cc8ce63366767aeb9f68",
+      "sha256": "99e0dbc70cc707556cb0494fbdf676e01a270b3def5c4d6d70cf6eeb36be0eb9",
       "executable": false
     },
     {
@@ -6926,7 +6926,7 @@
     },
     {
       "path": "crates/uxduck-core/src/domain/video.rs",
-      "sha256": "460935e9d058546ae380b8b2582ded1dfd0c9b1897390a52d6934d8bcf2515cb",
+      "sha256": "50522638f0e4cd2cc6ca87bf1fa8ff29243effce8d11bebef9d57378ea1c64fb",
       "executable": false
     },
     {
@@ -7056,12 +7056,12 @@
     },
     {
       "path": "crates/uxduck-engine/src/companion_software.rs",
-      "sha256": "2c217e74b02afd3cfa0707dcc845857484bb545bee48b9f644ed290d99f44a96",
+      "sha256": "76f50caed115ff66ca04f3cb6090280d424db35fbf7ab65c441a95f9448a8ddd",
       "executable": false
     },
     {
       "path": "crates/uxduck-engine/src/companions.rs",
-      "sha256": "0867724e2a13a97921c44d733dcd5a6c87f2d5d1ab2939ec2a0a7a13b1ce3c82",
+      "sha256": "ae4af7e8332eb27032d690a70326b49eb4c52932433e827ad69d4fc8da67f1ff",
       "executable": false
     },
     {
@@ -7816,7 +7816,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/video_sound.rs",
-      "sha256": "178fb4eb01221dbbe9de54e2c4505522562a827192984573ca87ac63c96d38df",
+      "sha256": "1409395b5c9ffaa0f0d6ef76b4c7bd916a7529f93fd4c952d2ac58b8d07a94f5",
       "executable": false
     },
     {
@@ -7836,7 +7836,7 @@
     },
     {
       "path": "crates/uxduck-engine/tests/companions.rs",
-      "sha256": "3f132c143ff421c0d1366290672d0983b4dd548971343f37ac1e1242b26bcc17",
+      "sha256": "9cd714d4554fa177a88fc0512d251c245d07858d2466dbb38ef4e1d9028d351e",
       "executable": false
     },
     {
@@ -8971,7 +8971,7 @@
     },
     {
       "path": "crates/uxduck/src/companions.rs",
-      "sha256": "47c46a23b674a36fd167ac52bc6196f47e9b266776c83b99b98d83631cb4df73",
+      "sha256": "5a9cf2ca88deea325871bc35b652646cb1cc9d7539d255b15b12a9eaf070ffdf",
       "executable": false
     },
     {
@@ -8981,12 +8981,12 @@
     },
     {
       "path": "crates/uxduck/src/companions/camera.py",
-      "sha256": "cc67cc16d5e50bdf3e7fff7207adff1105e9a620e849cde96e75f1b72f27ad3d",
+      "sha256": "845416e1647bd8825484e47e8812607e1d53294be739fc2e82ead7c66fc3d726",
       "executable": false
     },
     {
       "path": "crates/uxduck/src/companions/camera_test.py",
-      "sha256": "05d2d8a44e7f625dcf6c1c1bc60d44029622e3e180b5bd3b7aa579ca463101d2",
+      "sha256": "1257dff07c2f0cabcfc57932ed8d3f20ca62d6af0f4bd733a2927c7bf5ccd729",
       "executable": false
     },
     {
@@ -9012,6 +9012,11 @@
     {
       "path": "crates/uxduck/src/companions/network_test.py",
       "sha256": "6f8cd1be259b81542e0a77e322e366fd38fb2f4626afbd1dcabb72e62e49b153",
+      "executable": false
+    },
+    {
+      "path": "crates/uxduck/src/companions/sound.sh",
+      "sha256": "9c8d08972dabb9e8384986e0854d00b89d61d77455d73aa004d7c84f8e2d4056",
       "executable": false
     },
     {
@@ -9561,12 +9566,12 @@
     },
     {
       "path": "crates/uxduck/src/video/companion/sound.rs",
-      "sha256": "59c5e20858b8bf47f76d805f424dba04d3c49436f1094f43cb88268fc538e440",
+      "sha256": "19c177e802d7ed0fd57ad4a63a67ca4830f51d870b5b89b3cdb3ea6a9bc8fa3a",
       "executable": false
     },
     {
       "path": "crates/uxduck/src/video/companion/sound/tests.rs",
-      "sha256": "2ded0c7ff134d7b6198f22a203e06195bce45ff22f6f0ed60d8f5299487f59c7",
+      "sha256": "13c10c889adc8ae0e496c5a763887ef696a7499871cf3c18e1e444aa2d6e4fae",
       "executable": false
     },
     {
@@ -9926,7 +9931,7 @@
     },
     {
       "path": "packages/protocol/src/generated/types.gen.ts",
-      "sha256": "15fe1df528c9f1500f9ac7fcb4e1a012935089771b9c8a1d662b8e8f8a9ad8ad",
+      "sha256": "47723dc96bcb3d532ab193cfd9287a385f2c78f00f6bc59bf0dd650a9246e142",
       "executable": false
     },
     {

@@ -1001,6 +1001,15 @@ impl Engine {
 
     /// Frees a computer whose operation answered with nothing to read, and
     /// sends what waited for it.
+    /// Has `order`, a read that changes nothing, sent once the computer's
+    /// running operation answers, unless a person's operation waits first.
+    pub(crate) fn companion_then(&mut self, computer_id: &str, order: CompanionOrder) {
+        self.companions
+            .waiting
+            .entry(computer_id.to_owned())
+            .or_insert((order, false));
+    }
+
     pub(crate) fn companions_free(&mut self, computer_id: &str) {
         self.companions.busy.remove(computer_id);
         self.companions.reading.remove(computer_id);

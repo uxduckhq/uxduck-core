@@ -171,6 +171,7 @@ impl From<&core::VideoSource> for dto::VideoSource {
                     computer_id: c.computer_id.clone(),
                     path: c.path.clone(),
                 }),
+                needs_packages: s.needs_packages,
                 flowing: s.flowing,
                 bitrate: s.bitrate,
             }),

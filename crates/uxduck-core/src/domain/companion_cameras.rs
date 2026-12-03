@@ -298,6 +298,57 @@ pub struct CompanionCameras {
     /// missing (ADR-0067 M4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound_problem: Option<String>,
+    /// The packages sound needs that the computer lacks, and what
+    /// installing them takes, measured there (ADR-0067 M4). Only while a
+    /// camera has a microphone to use and a package is missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_support: Option<SoundSupport>,
+}
+
+/// What sound needs on a camera computer that lacks some of it (ADR-0067
+/// M4), for the optional Install sound support.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundSupport {
+    /// Every package sound needs, in the order they are installed.
+    #[serde(default)]
+    pub packages: Vec<String>,
+    /// Of them, those the computer lacks.
+    #[serde(default)]
+    pub missing: Vec<String>,
+    /// The computer installs packages with `apt-get` and `dpkg` (Debian,
+    /// Ubuntu, Raspberry Pi OS). Without them UXDuck installs nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub apt: bool,
+    /// What `apt-get` says installing them takes, from the computer's
+    /// package lists as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<SoundMeasured>,
+    /// Why it could not be measured, for people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unmeasured: Option<String>,
+}
+
+/// What installing sound's missing packages takes, as `apt-get` works it
+/// out on the computer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundMeasured {
+    /// The packages it adds, those they need included.
+    #[serde(default)]
+    pub adds: Vec<String>,
+    /// Packages already there that it upgrades to the versions they need.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upgrades: Vec<String>,
+    /// What it downloads, less what the computer's package cache holds.
+    #[serde(default)]
+    pub download_bytes: u64,
+    /// How much more disk the packages take once installed.
+    #[serde(default)]
+    pub disk_bytes: u64,
+    /// The free space where they are installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_bytes: Option<u64>,
 }
 
 /// A sound capture device on a companion computer (ADR-0067 M2).
@@ -658,6 +709,7 @@ mod tests {
             record_problem: None,
             microphones: Vec::new(),
             sound_problem: None,
+            sound_support: None,
             applied: None,
             problem: None,
         };
