@@ -61,8 +61,13 @@ fn request(component: u8, message: u32, param2: f32) -> Vec<u8> {
     )
 }
 
+/// What each path should be once the flight controller has had time to be
+/// heard, so the start's wait for it does not hide what a test sets.
 fn on(recorder: &Recorder) -> Vec<bool> {
-    recorder.wanted().map(|(_, on)| on).collect()
+    recorder
+        .wanted(UNHEARD_MS)
+        .map(|(_, on)| on.expect("decided once the wait is over"))
+        .collect()
 }
 
 fn said(frames: &[Vec<u8>]) -> Vec<(u8, Message)> {
@@ -278,6 +283,41 @@ fn a_recorder_that_starts_again_mid_flight_records_at_the_first_heartbeat() {
     assert_eq!(on(&again), [false]);
     again.heard(&heartbeat(true), 50);
     assert_eq!(on(&again), [true], "armed when it is heard is an arm");
+}
+
+#[test]
+fn an_armed_recorder_leaves_the_recording_as_it_is_until_the_flight_controller_is_heard() {
+    let modes = [Mode::Armed, Mode::Always, Mode::Off];
+    let mut recorder = Recorder::new(&config(&modes), 1_000);
+    let wanted = |recorder: &Recorder, now_ms| -> Vec<Option<bool>> {
+        recorder.wanted(now_ms).map(|(_, on)| on).collect()
+    };
+    assert_eq!(wanted(&recorder, 1_000), [None, Some(true), Some(false)]);
+    assert_eq!(
+        wanted(&recorder, 1_000 + UNHEARD_MS - 1),
+        [None, Some(true), Some(false)]
+    );
+    recorder.heard(&heartbeat(true), 2_000);
+    assert_eq!(
+        wanted(&recorder, 2_000),
+        [Some(true), Some(true), Some(false)],
+        "the first heartbeat decides"
+    );
+
+    let unheard = Recorder::new(&config(&modes), 1_000);
+    assert_eq!(
+        wanted(&unheard, 1_000 + UNHEARD_MS),
+        [Some(false), Some(true), Some(false)],
+        "a flight controller never heard counts as disarmed"
+    );
+
+    let mut started = Recorder::new(&config(&[Mode::Armed]), 0);
+    started.heard(&start(), 100);
+    assert_eq!(
+        wanted(&started, 100),
+        [Some(true)],
+        "the ground's Start is at once"
+    );
 }
 
 #[test]
@@ -684,6 +724,63 @@ async fn deleting_earlier_recordings_and_a_disk_nearly_full_are_warnings_said_wh
         store.segments().unwrap().len(),
         1,
         "the current recording is never deleted"
+    );
+}
+
+/// A recorder started against a `MediaMTX` that already records, as after a
+/// restart of `uxduck companion` in flight, and the router it reports to.
+async fn recording_when_started(root: &Path) -> (Fake, UdpSocket, std::net::SocketAddr) {
+    let mut conf = record_conf(root, 4_000_000, "5m");
+    conf["record"] = true.into();
+    let fake = Fake::start(&[("cam0_record", conf)]).await;
+    let router = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let mut config = config(&[Mode::Armed]);
+    config.mavlink = format!("udp:{}", router.local_addr().unwrap());
+    config.mediamtx_api = fake.url.clone();
+    config.check().unwrap();
+    tokio::spawn(run(
+        config.clone(),
+        tokio::sync::watch::channel(config).1,
+        tokio::sync::watch::channel(BTreeMap::new()).0,
+        Sounds {
+            status: tokio::sync::watch::channel(sound::Status::default()).1,
+            gst: PathBuf::from("/nonexistent/gst-launch-1.0"),
+        },
+    ));
+    let mut buffer = vec![0; 65_536];
+    let (_, recorder) = tokio::time::timeout(Duration::from_secs(5), router.recv_from(&mut buffer))
+        .await
+        .unwrap()
+        .unwrap();
+    (fake, router, recorder)
+}
+
+#[tokio::test]
+async fn a_restart_in_flight_keeps_recording_into_the_same_file() {
+    let root = tempfile::tempdir().unwrap();
+    let (fake, router, recorder) = recording_when_started(root.path()).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(
+        fake.records().is_empty(),
+        "nothing is changed before the flight controller is heard"
+    );
+    router.send_to(&heartbeat(true), recorder).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(
+        fake.records().is_empty(),
+        "still armed, so still the same file"
+    );
+    assert_eq!(fake.path("cam0_record")["record"], true);
+
+    let root = tempfile::tempdir().unwrap();
+    let (fake, _router, _) = recording_when_started(root.path()).await;
+    let records = fake
+        .wait_for_records(1, Duration::from_millis(UNHEARD_MS + 3_000))
+        .await;
+    assert_eq!(
+        records,
+        [("cam0_record".to_owned(), false)],
+        "a flight controller never heard stops it"
     );
 }
 

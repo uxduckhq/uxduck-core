@@ -8,6 +8,9 @@
 //! start, and `off` waits for the ground. A reload (SIGHUP) applies a
 //! changed mode without a restart. The flight controller's `HEARTBEAT` comes from the vehicle's
 //! MAVLink router, so recording follows arming with no ground station there.
+//! Until the first one after a start, for up to [`UNHEARD_MS`], an Armed-mode
+//! path keeps what `MediaMTX` has, so a restart in flight records on into the
+//! same file.
 //!
 //! Each path is also a MAVLink camera on the vehicle's system id, component
 //! 100 for the first, so the ground can start and stop it and see its
@@ -68,6 +71,14 @@ const VENDOR: &str = "UXDuck companion";
 /// while recording, the capture status (the camera protocol's once a
 /// second).
 const EVERY: Duration = Duration::from_secs(1);
+
+/// How long, after starting, an Armed-mode recorder leaves `MediaMTX`'s
+/// `record` as it found it while it waits for the flight controller's first
+/// `HEARTBEAT`: five of the heartbeats MAVLink sends once a second. A
+/// restart in flight, such as an update, then carries on in the same file.
+/// A flight controller not heard by then counts as disarmed, so a recording
+/// is never left on with nothing to stop it.
+const UNHEARD_MS: u64 = 5_000;
 
 /// The recorder, from `[mavlink]` and the cameras with a `record_path` in
 /// `/etc/uxduck/companion.toml`.
@@ -182,6 +193,7 @@ pub struct Recorder {
     system: u8,
     units: Vec<Unit>,
     armed: Option<bool>,
+    started_ms: u64,
 }
 
 impl Recorder {
@@ -206,14 +218,22 @@ impl Recorder {
             system: config.system_id,
             units,
             armed: None,
+            started_ms: now_ms,
         }
     }
 
     /// Whether each path should be recording, in the configuration's order.
-    pub fn wanted(&self) -> impl Iterator<Item = (&str, bool)> {
-        self.units
-            .iter()
-            .map(|unit| (unit.path.as_str(), unit.since_ms.is_some()))
+    /// None leaves it as it is: an Armed-mode path before the flight
+    /// controller is first heard, for up to [`UNHEARD_MS`].
+    pub fn wanted(&self, now_ms: u64) -> impl Iterator<Item = (&str, Option<bool>)> {
+        let unheard = self.armed.is_none() && now_ms.saturating_sub(self.started_ms) < UNHEARD_MS;
+        self.units.iter().map(move |unit| {
+            let leave = unheard && unit.mode == Mode::Armed && !unit.by_ground;
+            (
+                unit.path.as_str(),
+                (!leave).then_some(unit.since_ms.is_some()),
+            )
+        })
     }
 
     /// The space on a path's recording filesystem, and whether there is
@@ -611,11 +631,12 @@ pub async fn run(
                 }
             }
         }
-        let wanted: Vec<(String, bool)> = recorder
-            .wanted()
+        let wanted: Vec<(String, Option<bool>)> = recorder
+            .wanted(now_ms())
             .map(|(path, on)| (path.to_owned(), on))
             .collect();
         for (index, ((path, on), kept)) in wanted.iter().zip(&mut kept).enumerate() {
+            let Some(on) = on else { continue };
             if !check_disk && kept.applied == Some(*on) {
                 continue;
             }

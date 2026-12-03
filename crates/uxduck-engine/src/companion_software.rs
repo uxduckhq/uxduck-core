@@ -78,7 +78,7 @@ fn confirm_in_flight(
     Err(ApiError::new(
         ErrorKind::ConfirmationRequired,
         format!(
-            "{vehicle} is armed. {} UXDuck on {} restarts it there, so its video to the ground stops for a few seconds, or longer if the new version is not running within {within} s and the one before is put back. A recording on the vehicle carries on in a new file, and one the ground started in Off mode stops. Confirm to do it in flight.",
+            "{vehicle} is armed. {} UXDuck on {} restarts it there, so its video to the ground stops for a few seconds, or longer if the new version is not running within {within} s and the one before is put back. A recording on the vehicle carries on, in a new file when it records sound, and one the ground started in Off mode stops. Confirm to do it in flight.",
             if params.action == InstallAction::Install {
                 "Installing"
             } else {

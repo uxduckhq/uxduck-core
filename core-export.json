@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "e1777279e07049153b02c5a677784f1f04c1e783",
+  "sourceCommit": "8ba80f2068d9457de34903c00a4b7f6b7e9a7b9b",
   "licenseReady": true,
   "files": [
     {
@@ -7056,7 +7056,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/companion_software.rs",
-      "sha256": "9799a414d4cce0fc5ec8b6f370b1bb8b75707b154b95605b4c0b878dbcea51ba",
+      "sha256": "2c217e74b02afd3cfa0707dcc845857484bb545bee48b9f644ed290d99f44a96",
       "executable": false
     },
     {
@@ -9616,7 +9616,7 @@
     },
     {
       "path": "crates/uxduck/src/video/onboard_recording.rs",
-      "sha256": "99f570959c900c11c9b3062c29919638b46b3abae12c968ec6db5ae6d7b5ba40",
+      "sha256": "34c07117e7193b324d8575fa24fc0c69c3d5931efb92f74a55c5820d762de1f1",
       "executable": false
     },
     {
@@ -9626,7 +9626,7 @@
     },
     {
       "path": "crates/uxduck/src/video/onboard_recording/tests.rs",
-      "sha256": "42d871390ec7f6a87ae24be95011f700d507ea54b958d611cced7f29efa6620b",
+      "sha256": "62cb5beb6d4f42b13d7bc29d4b0f8a436ad0a8aee5864e8f4cfd1645dc9bd7b2",
       "executable": false
     },
     {
