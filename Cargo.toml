@@ -67,7 +67,10 @@ mavio = { version = "0.5.10", default-features = false, features = ["std", "dlct
 rusqlite = { version = "0.43", features = ["bundled"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Floats read back exactly as written (UXD-310): without it about one in ten
+# coordinates the daemon works out came back from the app a bit off, so a
+# plan sent back as it was did not match.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # Reading the stored types' source in a test (stored_fields.rs).
 syn = { version = "3", features = ["full"] }
 mavinspect = { version = "0.6.6", default-features = false }

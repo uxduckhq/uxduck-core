@@ -14579,8 +14579,15 @@ export type PlanStepParams = {
     expectedVersion: number;
     id: string;
     /**
+     * Back to the nearest kept revision with exactly this body, undone or
+     * redone to (`plan/undo` only): "Back to when I opened it". Refused
+     * when no kept revision has it. Takes the place of `toVersion`.
+     */
+    toBody?: PlanBody | null;
+    /**
      * Back to the revision the plan had at this version (`plan/undo`
-     * only): "Back to when I opened it".
+     * only), counting each version since as one step. Undo, redo and a
+     * kept warning move the version too, so prefer `toBody`.
      */
     toVersion?: number | null;
 };

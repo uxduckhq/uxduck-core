@@ -395,10 +395,16 @@ pub struct PlanStepParams {
     #[schemars(schema_with = "crate::safe::integer")]
     pub expected_version: u64,
     /// Back to the revision the plan had at this version (`plan/undo`
-    /// only): "Back to when I opened it".
+    /// only), counting each version since as one step. Undo, redo and a
+    /// kept warning move the version too, so prefer `toBody`.
     #[schemars(schema_with = "crate::safe::optional_integer")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_version: Option<u64>,
+    /// Back to the nearest kept revision with exactly this body, undone or
+    /// redone to (`plan/undo` only): "Back to when I opened it". Refused
+    /// when no kept revision has it. Takes the place of `toVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_body: Option<PlanBody>,
 }
 
 /// `plan/place`: the nearest place's name, found by the app.

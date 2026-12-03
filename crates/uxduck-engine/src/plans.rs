@@ -111,9 +111,13 @@ pub(crate) fn handle(
             id,
             expected_version,
             to_version,
+            to_body,
         }) => {
             require(Capability::Config)?;
             let plan = editable(engine, &id, expected_version)?.clone();
+            if let Some(body) = to_body {
+                return back_to(engine, connection, plan, &PlanBody::from(&body));
+            }
             let steps = match to_version {
                 // Every revision since then: each edit bumped the version
                 // once, undo and redo too, so this is an upper bound that
@@ -871,6 +875,42 @@ fn step(
             revision,
         },
     );
+    to_value(&PlanDto::from(&plan))
+}
+
+/// Back to `body`, "Back to when I opened it" (UXD-310): the nearest kept
+/// revision with it, undone to, or redone to when an undo went past it.
+/// Counting versions overshot, since undo, redo and a kept warning move
+/// the version as an edit does. Refused when no kept revision has it.
+fn back_to(
+    engine: &mut Engine,
+    connection: ConnectionId,
+    mut plan: Plan,
+    body: &PlanBody,
+) -> Result<Value, ApiError> {
+    if plan.body == *body {
+        return to_value(&PlanDto::from(&plan));
+    }
+    let revisions = engine
+        .state
+        .plan_revisions
+        .get(&plan.id)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(back) = revisions.undo.iter().rev().position(|kept| kept == body) {
+        let steps = u32::try_from(back + 1).unwrap_or(u32::MAX);
+        return step(engine, connection, plan, PlanRevision::Undo { steps });
+    }
+    let Some(forward) = revisions.redo.iter().rev().position(|kept| kept == body) else {
+        return Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            "the plan as it was when you opened it is no longer in its history, so it stays as it is",
+        ));
+    };
+    for _ in 0..=forward {
+        step(engine, connection, plan.clone(), PlanRevision::Redo)?;
+        plan = self::plan(engine, &plan.id)?.clone();
+    }
     to_value(&PlanDto::from(&plan))
 }
 
