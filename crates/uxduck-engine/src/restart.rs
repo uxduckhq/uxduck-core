@@ -239,7 +239,7 @@ fn inspector(engine: &Engine, request: &ClientRequest) -> Result<Value, ApiError
             engine.clock.now_us(),
         )?);
     }
-    let (ClientRequest::MavlinkInspect(MavlinkInspectParams { vehicle_id })
+    let (ClientRequest::MavlinkInspect(MavlinkInspectParams { vehicle_id, .. })
     | ClientRequest::MavlinkHistory(MavlinkHistoryParams { vehicle_id, .. })) = request
     else {
         return Err(ApiError::new(
@@ -263,7 +263,17 @@ fn inspector(engine: &Engine, request: &ClientRequest) -> Result<Value, ApiError
             };
             to_value(&engine.system.mavlink_history(&of, params)?)
         }
-        _ => to_value(&engine.system.mavlink_inspect(&ids)),
+        ClientRequest::MavlinkInspect(params) => {
+            let from = crate::mavlink_inspect::Sender {
+                system_id: params.system_id,
+                component_id: params.component_id,
+            };
+            to_value(&engine.system.mavlink_inspect(&ids, from))
+        }
+        _ => Err(ApiError::new(
+            ErrorKind::Internal,
+            "not an inspector method",
+        )),
     }
 }
 

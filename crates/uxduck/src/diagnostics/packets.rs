@@ -5,6 +5,7 @@ use uxduck_contracts::dto::inspect::{
     InspectDirection, MavlinkHistoryParams, MavlinkHistoryResult, PastMessage,
 };
 use uxduck_contracts::errors::{ApiError, ErrorKind};
+use uxduck_engine::mavlink_inspect::Sender;
 use uxduck_mavlink::framing::{header, payload};
 
 fn message(
@@ -50,10 +51,14 @@ pub fn history(
         now,
     )?;
     let size = limit(params.limit)?;
+    let wanted = Sender {
+        system_id: params.system_id,
+        component_id: params.component_id,
+    };
     if params.direction == InspectDirection::Sent {
         return sent(
             link,
-            system,
+            (system, wanted),
             params,
             (from, to),
             &key,
@@ -64,7 +69,11 @@ pub fn history(
     let page = crate::tlog_index::packet_page(
         dir,
         link,
-        (system, Some((gcs, uxduck_mavlink::GCS_COMPONENT_ID))),
+        (
+            system,
+            wanted,
+            Some((gcs, uxduck_mavlink::GCS_COMPONENT_ID)),
+        ),
         (!params.all_messages).then_some(params.id),
         (from, to),
         before.as_deref(),
@@ -124,7 +133,7 @@ pub fn history(
 
 fn sent(
     link: &str,
-    system: Option<u8>,
+    (system, wanted): (Option<u8>, Sender),
     params: &MavlinkHistoryParams,
     range: (u64, u64),
     key: &str,
@@ -166,6 +175,7 @@ fn sent(
                 && f.packet.at_us >= range.0
                 && f.packet.at_us <= range.1
                 && system.is_none_or(|id| id == f.packet.system_id)
+                && wanted.matches(f.packet.system_id, f.packet.component_id)
                 && (params.all_messages || params.id == f.packet.message_id)
         })
         .take(size + 1)

@@ -10186,7 +10186,7 @@ export type InspectedLog = {
 };
 
 /**
- * The latest message of one type, one way.
+ * The latest message of one type, one way, from one sender.
  */
 export type InspectedMessage = {
     /**
@@ -11948,6 +11948,12 @@ export type MavlinkHistoryParams = {
      * error.
      */
     before?: string | null;
+    /**
+     * Only messages from this MAVLink component id, such as 1 for an
+     * autopilot, 154 for a gimbal or 191 for a companion computer. Every
+     * component when omitted.
+     */
+    componentId?: number | null;
     direction?: InspectDirection;
     /**
      * Inclusive Unix microseconds. Detailed queries default to the last minute;
@@ -11970,6 +11976,10 @@ export type MavlinkHistoryParams = {
      * Query this connection, including a forward with no vehicle of its own.
      */
     linkId?: string | null;
+    /**
+     * Only messages from this MAVLink system id. Every system when omitted.
+     */
+    systemId?: number | null;
     toUs?: number | null;
     /**
      * A vehicle or, for recorded packet queries, `linkId` must be supplied.
@@ -12003,12 +12013,22 @@ export type MavlinkHistoryResult = {
  * `mavlink/inspect`.
  */
 export type MavlinkInspectParams = {
+    /**
+     * Only messages from this MAVLink component id, such as 1 for an
+     * autopilot, 154 for a gimbal or 191 for a companion computer. Every
+     * component when omitted.
+     */
+    componentId?: number | null;
+    /**
+     * Only messages from this MAVLink system id. Every system when omitted.
+     */
+    systemId?: number | null;
     vehicleId: string;
 };
 
 /**
- * `mavlink/inspect`: one entry per message type and direction, received
- * first, then by name.
+ * `mavlink/inspect`: one entry per message type, direction and sender,
+ * received first, then by name.
  */
 export type MavlinkInspectResult = {
     /**

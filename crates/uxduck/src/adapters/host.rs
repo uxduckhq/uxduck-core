@@ -568,9 +568,10 @@ impl System for Host {
     fn mavlink_inspect(
         &self,
         vehicle_ids: &[String],
+        from: uxduck_engine::mavlink_inspect::Sender,
     ) -> uxduck_contracts::dto::inspect::MavlinkInspectResult {
         use uxduck_engine::runtime::Clock as _;
-        crate::inspect::snapshot(vehicle_ids, super::system::SystemClock.now_us())
+        crate::inspect::snapshot(vehicle_ids, super::system::SystemClock.now_us(), from)
     }
 
     fn vehicle_heartbeat_us(&self, vehicle_ids: &[String]) -> Option<u64> {

@@ -21,7 +21,7 @@ use uxduck_contracts::dto::inspect::InspectDirection;
 use uxduck_contracts::dto::trace::Transport;
 use uxduck_core::domain::vehicle::{Observation, Presence};
 use uxduck_core::policy::admission::Trust;
-use uxduck_engine::mavlink_inspect::Inspector;
+use uxduck_engine::mavlink_inspect::{Inspector, Sender};
 use uxduck_engine::param_definitions::{DefinitionsArrived, DefinitionsOrder, DefinitionsPort};
 use uxduck_engine::runtime::{
     Clock, Forget, MemoryCredentials, NoAgent, NoLinks, NoSystem, Ports, Random,
@@ -215,7 +215,9 @@ fn inspected_name(id: &str) -> Value {
         &acme_status(),
         10,
     );
-    let seen = table.read(&[id.to_owned()], 20).decode(None);
+    let seen = table
+        .read(&[id.to_owned()], 20, Sender::default())
+        .decode(None);
     serde_json::to_value(&seen.messages[0]).unwrap()["name"].clone()
 }
 

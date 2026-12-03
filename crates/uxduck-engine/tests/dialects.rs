@@ -22,7 +22,7 @@ use uxduck_contracts::dto::trace::Transport;
 use uxduck_core::domain::vehicle::{Observation, Presence};
 use uxduck_core::events::Event;
 use uxduck_core::policy::admission::Trust;
-use uxduck_engine::mavlink_inspect::Inspector;
+use uxduck_engine::mavlink_inspect::{Inspector, Sender};
 use uxduck_engine::runtime::{
     Clock, Forget, MemoryCredentials, NoAgent, NoLinks, NoSystem, Persistence, Ports, Random,
 };
@@ -202,7 +202,9 @@ fn inspected(id: &str, message_id: u32, payload: &[u8]) -> Value {
         payload,
         10,
     );
-    let seen = table.read(&[id.to_owned()], 20).decode(None);
+    let seen = table
+        .read(&[id.to_owned()], 20, Sender::default())
+        .decode(None);
     serde_json::to_value(&seen.messages[0]).unwrap()
 }
 

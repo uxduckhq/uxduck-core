@@ -13,7 +13,7 @@ use uxduck_contracts::dto::inspect::{
     InspectDirection, MavlinkHistoryParams, MavlinkHistoryResult, MavlinkInspectResult, PastMessage,
 };
 use uxduck_contracts::errors::{ApiError, ErrorKind};
-use uxduck_engine::mavlink_inspect::{self, Fallback, Inspector};
+use uxduck_engine::mavlink_inspect::{self, Fallback, Inspector, Sender};
 use uxduck_mavlink::framing::Header;
 
 static TABLE: LazyLock<Mutex<Inspector>> =
@@ -33,14 +33,15 @@ pub fn record(
         .record(vehicle_id, direction, header, payload, at_us);
 }
 
-/// What the inspector shows for a vehicle known by these ids, at `now_us`:
-/// received first, then sent, then relayed, each by name.
-pub fn snapshot(vehicle_ids: &[String], now_us: u64) -> MavlinkInspectResult {
+/// What the inspector shows for a vehicle known by these ids, at `now_us`,
+/// from the senders `from` matches: received first, then sent, then
+/// relayed, each by name.
+pub fn snapshot(vehicle_ids: &[String], now_us: u64, from: Sender) -> MavlinkInspectResult {
     // Copied out under the lock; decoded after it.
     let seen = TABLE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .read(vehicle_ids, now_us);
+        .read(vehicle_ids, now_us, from);
     seen.decode(fallback())
 }
 
@@ -69,24 +70,49 @@ pub fn history(
     let bad = || ApiError::new(ErrorKind::InvalidValue, "not a cursor from this history");
     let limit = mavlink_inspect::page_size(params.limit);
     let before = params.before.as_deref();
+    let from = Sender {
+        system_id: params.system_id,
+        component_id: params.component_id,
+    };
     match params.direction {
         InspectDirection::Sent | InspectDirection::Relayed => {
             let earlier = TABLE
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .history(vehicle_ids, params.direction, params.id, before, limit)
+                .history(
+                    vehicle_ids,
+                    params.direction,
+                    params.id,
+                    from,
+                    before,
+                    limit,
+                )
                 .map_err(|_| bad())?;
             Ok(earlier.decode(fallback()))
         }
+        // The link's tlogs hold what this vehicle's system sent: another
+        // system's messages are no part of this vehicle's history.
+        InspectDirection::Received if params.system_id.is_some_and(|id| id != system_id) => {
+            Ok(MavlinkHistoryResult {
+                from_log: true,
+                ..Default::default()
+            })
+        }
         InspectDirection::Received => {
-            let (found, older) =
-                crate::tlog_index::page(tlogs, link_id, system_id, params.id, before, limit)
-                    .map_err(|error| match error {
-                        crate::tlog_index::PageError::BadCursor => bad(),
-                        crate::tlog_index::PageError::Unreadable(why) => {
-                            ApiError::new(ErrorKind::Internal, why)
-                        }
-                    })?;
+            let (found, older) = crate::tlog_index::page(
+                tlogs,
+                link_id,
+                (system_id, params.component_id),
+                params.id,
+                before,
+                limit,
+            )
+            .map_err(|error| match error {
+                crate::tlog_index::PageError::BadCursor => bad(),
+                crate::tlog_index::PageError::Unreadable(why) => {
+                    ApiError::new(ErrorKind::Internal, why)
+                }
+            })?;
             let fallback = fallback();
             let own = uxduck_mavlink::custom::for_vehicle(vehicle_ids);
             Ok(MavlinkHistoryResult {
@@ -154,7 +180,7 @@ mod tests {
             message_id: 0,
         };
         record(id, InspectDirection::Received, header, &payload, 10 * S);
-        let result = snapshot(&[id.to_owned()], 10 * S + S / 2);
+        let result = snapshot(&[id.to_owned()], 10 * S + S / 2, Sender::default());
         assert!(result.decoded);
         let message = &result.messages[0];
         assert_eq!(message.name, "HEARTBEAT");
@@ -180,7 +206,7 @@ mod tests {
             message_id: 47_123,
         };
         record(id, InspectDirection::Received, header, &[0x34, 0x12], S);
-        let result = snapshot(&[id.to_owned()], S);
+        let result = snapshot(&[id.to_owned()], S, Sender::default());
         uxduck_mavlink::named::unregister("inspect-vendor-test");
         let message = &result.messages[0];
         assert_eq!(message.name, "INSPECT_VENDOR_TEST");

@@ -519,12 +519,16 @@ impl System for Host {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
-    fn mavlink_inspect(&self, vehicle_ids: &[String]) -> MavlinkInspectResult {
+    fn mavlink_inspect(
+        &self,
+        vehicle_ids: &[String],
+        from: mavlink_inspect::Sender,
+    ) -> MavlinkInspectResult {
         let now_us = self.clock.now_us();
         self.inspector
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .read(vehicle_ids, now_us)
+            .read(vehicle_ids, now_us, from)
             .decode(None)
     }
     fn replay_available(&self, what: &ReplayRead) -> Option<bool> {
@@ -680,6 +684,10 @@ impl System for Host {
                 vehicle.vehicle_ids,
                 params.direction,
                 params.id,
+                mavlink_inspect::Sender {
+                    system_id: params.system_id,
+                    component_id: params.component_id,
+                },
                 params.before.as_deref(),
                 mavlink_inspect::page_size(params.limit),
             )

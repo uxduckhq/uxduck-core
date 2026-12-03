@@ -1182,15 +1182,16 @@ pub trait System: Send {
         uxduck_contracts::dto::controller::ControllerInputsResult::default()
     }
     /// The latest message of each MAVLink type heard from a vehicle and
-    /// sent to it, for the inspector, under its id and its earlier ones
-    /// (`vehicle_ids`, its id first), from the root's
+    /// sent to it, from each sender `from` matches, for the inspector, under
+    /// its id and its earlier ones (`vehicle_ids`, its id first), from the root's
     /// [`crate::mavlink_inspect::Inspector`]. Nothing, undecoded, by
     /// default: a host that keeps no such table.
     fn mavlink_inspect(
         &self,
         vehicle_ids: &[String],
+        from: crate::mavlink_inspect::Sender,
     ) -> uxduck_contracts::dto::inspect::MavlinkInspectResult {
-        let _ = vehicle_ids;
+        let _ = (vehicle_ids, from);
         uxduck_contracts::dto::inspect::MavlinkInspectResult::default()
     }
     /// Latest received vehicle heartbeat under its lasting or earlier ids.

@@ -1,6 +1,7 @@
 //! The MAVLink inspector: the latest message of each type a vehicle sent,
 //! UXDuck sent to it and UXDuck relayed to it from another ground station,
-//! with its rate and fields, polled while the tab is open.
+//! with its rate and fields, polled while the tab is open. Each sender of a
+//! type is its own entry: an autopilot's HEARTBEAT and a gimbal's are two.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,14 @@ use serde_json::{Map, Value};
 #[serde(rename_all = "camelCase")]
 pub struct MavlinkInspectParams {
     pub vehicle_id: String,
+    /// Only messages from this MAVLink system id. Every system when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_id: Option<u8>,
+    /// Only messages from this MAVLink component id, such as 1 for an
+    /// autopilot, 154 for a gimbal or 191 for a companion computer. Every
+    /// component when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component_id: Option<u8>,
 }
 
 /// Which way a message went.
@@ -40,7 +49,7 @@ pub enum InspectDirection {
     Relayed,
 }
 
-/// The latest message of one type, one way.
+/// The latest message of one type, one way, from one sender.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectedMessage {
@@ -95,8 +104,8 @@ fn fields(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({ "type": ["object", "null"], "additionalProperties": {} })
 }
 
-/// `mavlink/inspect`: one entry per message type and direction, received
-/// first, then by name.
+/// `mavlink/inspect`: one entry per message type, direction and sender,
+/// received first, then by name.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MavlinkInspectResult {
@@ -120,6 +129,14 @@ pub struct MavlinkHistoryParams {
     /// The MAVLink message id.
     #[serde(default)]
     pub id: u32,
+    /// Only messages from this MAVLink system id. Every system when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_id: Option<u8>,
+    /// Only messages from this MAVLink component id, such as 1 for an
+    /// autopilot, 154 for a gimbal or 191 for a companion computer. Every
+    /// component when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component_id: Option<u8>,
     /// Query this connection, including a forward with no vehicle of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_id: Option<String>,

@@ -28,6 +28,7 @@ use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use uxduck_engine::mavlink_inspect::Sender;
 use uxduck_mavlink::framing;
 
 /// How much of a log is read at a time, going back.
@@ -257,9 +258,10 @@ fn whole(bytes: &[u8], file_start: bool, tail: bool) -> Option<(usize, usize)> {
     })
 }
 
-/// Up to `limit` messages of `message_id` from `system_id`, newest first,
-/// from the link's tlogs in `dir`, before `before` (a previous page's
-/// cursor), and the cursor for the page after them.
+/// Up to `limit` messages of `message_id` from `system_id`, and from
+/// `component_id` when one is given, newest first, from the link's tlogs in
+/// `dir`, before `before` (a previous page's cursor), and the cursor for the
+/// page after them.
 ///
 /// A page that has read [`LOOK_BYTES`] answers with what it has, which may
 /// be nothing, and a cursor: the next page goes on from there. No cursor
@@ -271,7 +273,7 @@ fn whole(bytes: &[u8], file_start: bool, tail: bool) -> Option<(usize, usize)> {
 pub fn page(
     dir: &Path,
     link_id: &str,
-    system_id: u8,
+    (system_id, component_id): (u8, Option<u8>),
     message_id: u32,
     before: Option<&str>,
     limit: usize,
@@ -308,6 +310,7 @@ pub fn page(
                     continue;
                 };
                 if (header.system_id, header.message_id) == (system_id, message_id)
+                    && component_id.is_none_or(|id| id == header.component_id)
                     && let Some(payload) = framing::payload(frame)
                 {
                     part.push((at, at_us, header.component_id, payload));
@@ -379,13 +382,14 @@ pub struct PacketPage {
 
 /// Bounded to 32 MiB across at most 64 files per call. Peers are not present
 /// in legacy tlogs and must not be reconstructed from current configuration.
-/// `(system, sender)`: only frames from `system`, if given, and none from
-/// `sender`, a system and component: UXDuck's own, which its tlogs hold
-/// beside what it received (ADR-0050 L1).
+/// `(system, from, sender)`: only frames from `system`, if given, and from
+/// the senders `from` matches, and none from `sender`, a system and
+/// component: UXDuck's own, which its tlogs hold beside what it received
+/// (ADR-0050 L1).
 pub fn packet_page(
     dir: &Path,
     link: &str,
-    (system, sender): (Option<u8>, Option<(u8, u8)>),
+    (system, from, sender): (Option<u8>, Sender, Option<(u8, u8)>),
     message: Option<u32>,
     range: (u64, u64),
     before: Option<&str>,
@@ -450,6 +454,7 @@ pub fn packet_page(
                 || at_us > range.1
                 || before.is_some_and(|b| (*seconds, position) >= b)
                 || system.is_some_and(|id| id != header.system_id)
+                || !from.matches(header.system_id, header.component_id)
                 || sender == Some((header.system_id, header.component_id))
                 || message.is_some_and(|id| id != header.message_id)
             {
@@ -523,7 +528,8 @@ mod tests {
     fn all_pages(dir: &Path, link: &str, system: u8, message: u32) -> (Vec<Found>, usize) {
         let (mut all, mut pages, mut before) = (Vec::new(), 0, None::<String>);
         loop {
-            let (found, older) = page(dir, link, system, message, before.as_deref(), 50).unwrap();
+            let (found, older) =
+                page(dir, link, (system, None), message, before.as_deref(), 50).unwrap();
             pages += 1;
             all.extend(found);
             match older {
@@ -733,7 +739,7 @@ mod tests {
         log.extend_from_slice(&[0x55; 64]);
         uxduck_mavlink::tlog::record(&mut log, 200, &sim::heartbeat_frame(1, 1, 0)).unwrap();
         std::fs::write(dir.path().join("lk-100.tlog"), &log).unwrap();
-        let damaged = page(dir.path(), "lk", 1, 0, None, 50).unwrap_err();
+        let damaged = page(dir.path(), "lk", (1, None), 0, None, 50).unwrap_err();
         let PageError::Unreadable(why) = damaged else {
             panic!("{damaged:?}");
         };
@@ -744,12 +750,19 @@ mod tests {
         // Not where a record begins.
         let inside = cursor(100, good as u64 - 5);
         assert!(matches!(
-            page(dir.path(), "lk", 1, 0, Some(&inside), 50),
+            page(dir.path(), "lk", (1, None), 0, Some(&inside), 50),
             Err(PageError::Unreadable(_))
         ));
         // Where one does: the ten before the damage.
-        let (found, older) =
-            page(dir.path(), "lk", 1, 0, Some(&cursor(100, good as u64)), 50).unwrap();
+        let (found, older) = page(
+            dir.path(),
+            "lk",
+            (1, None),
+            0,
+            Some(&cursor(100, good as u64)),
+            50,
+        )
+        .unwrap();
         assert_eq!((found.len(), older), (10, None));
     }
 
@@ -773,7 +786,7 @@ mod tests {
         let first = packet_page(
             dir.path(),
             "detail",
-            (Some(1), None),
+            (Some(1), Sender::default(), None),
             Some(0),
             range,
             None,
@@ -795,7 +808,7 @@ mod tests {
         let second = packet_page(
             dir.path(),
             "detail",
-            (Some(1), None),
+            (Some(1), Sender::default(), None),
             Some(0),
             range,
             first.older.as_deref(),
@@ -807,7 +820,16 @@ mod tests {
             [100_000_002, 100_000_001]
         );
         assert!(second.older.is_none());
-        let all = packet_page(dir.path(), "detail", (None, None), None, range, None, 20).unwrap();
+        let all = packet_page(
+            dir.path(),
+            "detail",
+            (None, Sender::default(), None),
+            None,
+            range,
+            None,
+            20,
+        )
+        .unwrap();
         assert_eq!(all.records.len(), 12);
     }
 
@@ -827,12 +849,20 @@ mod tests {
         }
         std::fs::write(dir.path().join("both-100.tlog"), log).unwrap();
         let range = (0, u64::MAX);
-        let everything = packet_page(dir.path(), "both", (None, None), None, range, None, 20);
+        let everything = packet_page(
+            dir.path(),
+            "both",
+            (None, Sender::default(), None),
+            None,
+            range,
+            None,
+            20,
+        );
         assert_eq!(everything.unwrap().records.len(), 12);
         let received = packet_page(
             dir.path(),
             "both",
-            (None, Some((255, 190))),
+            (None, Sender::default(), Some((255, 190))),
             None,
             range,
             None,
@@ -882,26 +912,73 @@ mod tests {
         );
 
         let at = |found: &[Found]| found.iter().map(|f| f.at_us).collect::<Vec<_>>();
-        let (first, older) = page(dir.path(), "lk-page", 1, 0, None, 3).unwrap();
+        let (first, older) = page(dir.path(), "lk-page", (1, None), 0, None, 3).unwrap();
         assert_eq!(at(&first), [203, 202, 201]);
-        let (second, older) = page(dir.path(), "lk-page", 1, 0, older.as_deref(), 3).unwrap();
+        let (second, older) =
+            page(dir.path(), "lk-page", (1, None), 0, older.as_deref(), 3).unwrap();
         assert_eq!(at(&second), [200, 102, 101]);
-        let (third, older) = page(dir.path(), "lk-page", 1, 0, older.as_deref(), 3).unwrap();
+        let (third, older) =
+            page(dir.path(), "lk-page", (1, None), 0, older.as_deref(), 3).unwrap();
         assert_eq!(at(&third), [100]);
         assert_eq!(older, None);
         // The other system's, apart.
-        let (theirs, _) = page(dir.path(), "lk-page", 2, 0, None, 10).unwrap();
+        let (theirs, _) = page(dir.path(), "lk-page", (2, None), 0, None, 10).unwrap();
         assert_eq!(at(&theirs), [203, 202, 201, 200]);
         assert!(theirs.iter().all(|f| f.system_id == 2));
         assert_eq!(
-            page(dir.path(), "lk-page", 1, 0, Some("m3"), 3).unwrap_err(),
+            page(dir.path(), "lk-page", (1, None), 0, Some("m3"), 3).unwrap_err(),
             PageError::BadCursor
         );
         // Closed, the file is read back as before.
         close("lk-page");
         assert_eq!(position("lk-page"), None);
-        let (all, older) = page(dir.path(), "lk-page", 1, 0, None, 10).unwrap();
+        let (all, older) = page(dir.path(), "lk-page", (1, None), 0, None, 10).unwrap();
         assert_eq!(at(&all), [203, 202, 201, 200, 102, 101, 100]);
         assert_eq!(older, None);
+    }
+
+    /// FB-346: the inspector's sender filter reaches the tlogs, so an
+    /// autopilot's and a gimbal's HEARTBEAT page apart.
+    #[test]
+    fn a_page_keeps_to_one_component_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = Vec::new();
+        for n in 0..3u8 {
+            let autopilot = sim::heartbeat_frame(1, 1, n);
+            let gimbal = sim::heartbeat_frame(1, 154, n);
+            for frame in [&autopilot, &gimbal] {
+                uxduck_mavlink::tlog::record(&mut log, 100_000_000 + u64::from(n), frame).unwrap();
+            }
+        }
+        std::fs::write(dir.path().join("senders-100.tlog"), log).unwrap();
+        let components = |found: &[Found]| found.iter().map(|f| f.component_id).collect::<Vec<_>>();
+        let (all, _) = page(dir.path(), "senders", (1, None), 0, None, 10).unwrap();
+        assert_eq!(components(&all), [154, 1, 154, 1, 154, 1]);
+        let (gimbal, older) = page(dir.path(), "senders", (1, Some(154)), 0, None, 10).unwrap();
+        assert_eq!(components(&gimbal), [154, 154, 154]);
+        assert_eq!(older, None);
+        let packets = packet_page(
+            dir.path(),
+            "senders",
+            (
+                Some(1),
+                Sender {
+                    system_id: None,
+                    component_id: Some(1),
+                },
+                None,
+            ),
+            Some(0),
+            (0, u64::MAX),
+            None,
+            10,
+        )
+        .unwrap();
+        let headers: Vec<_> = packets
+            .records
+            .iter()
+            .map(|r| framing::header(&r.frame).unwrap().component_id)
+            .collect();
+        assert_eq!(headers, [1, 1, 1]);
     }
 }
