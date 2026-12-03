@@ -944,6 +944,65 @@ fn a_circle_given_only_its_center_is_placed_there_and_a_center_elsewhere_is_refu
     );
 }
 
+/// A line or an area takes no centre: its point is the middle of its
+/// points. One sent with a `center` is refused and says so, rather than the
+/// centre being dropped without a word.
+#[test]
+fn a_line_or_an_area_sent_with_a_center_is_refused_rather_than_dropped() {
+    let mut engine = engine();
+    let mut window = join(&mut engine, "operator-ui");
+    let point = |lat: f64, lon: f64| json!({ "latitudeDeg": lat, "longitudeDeg": lon });
+    let line = json!([point(50.0, -1.0), point(50.0, -0.99)]);
+    let area = json!([point(50.0, -1.0), point(50.0, -0.99), point(50.01, -0.99)]);
+
+    for (kind, points, words) in [
+        ("line", &line, "a line takes no centre"),
+        ("area", &area, "an area takes no centre"),
+    ] {
+        let sent = call(
+            &mut engine,
+            &mut window,
+            "marker/add",
+            json!({ "shape": { "type": kind, "points": points, "center": point(51.0, -2.0) } }),
+        );
+        let message = sent["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.starts_with(words), "{kind}: {sent}");
+        assert!(message.contains("leave out the centre"), "{message}");
+        assert!(!message.contains(';'), "{message}");
+    }
+    assert!(
+        engine.state().markers.is_empty(),
+        "neither refused one added"
+    );
+
+    let road = call(
+        &mut engine,
+        &mut window,
+        "marker/add",
+        json!({ "shape": { "type": "line", "points": line } }),
+    );
+    let id = road["result"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        road["result"]["shape"],
+        json!({ "type": "line", "points": line }),
+        "without a centre a line is added as before"
+    );
+    let moved = call(
+        &mut engine,
+        &mut window,
+        "marker/update",
+        json!({ "id": id, "expectedVersion": 1, "shape": { "type": "area", "points": area, "center": point(51.0, -2.0) } }),
+    );
+    assert!(
+        moved["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("an area takes no centre"),
+        "{moved}"
+    );
+    assert_eq!(engine.state().markers[&id].version, 1, "nothing changed");
+}
+
 #[test]
 fn a_line_an_area_and_a_circle_are_markers_in_colours_and_move_whole() {
     let mut engine = engine();

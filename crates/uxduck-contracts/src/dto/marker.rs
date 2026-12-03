@@ -22,7 +22,7 @@ pub enum MarkerLook {
 }
 
 /// A building's outline (ADR-0052 B2), in metres about the marker's point,
-/// as if the building faced north; the marker's `headingDeg` turns it.
+/// as if the building faced north. The marker's `headingDeg` turns it.
 /// Moving a building changes its point, turning it its heading, and
 /// resizing it this alone.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -45,8 +45,8 @@ pub enum MarkerOutline {
 
 /// A line, an area or a circle drawn on the map (ADR-0053 D1), in
 /// latitude and longitude. The marker's point is the shape's middle: a
-/// line's halfway point along it, an area's centre; moving the point moves
-/// the whole shape. A circle is about the marker's point.
+/// line's halfway point along it, or an area's centre. Moving the point
+/// moves the whole shape. A circle is about the marker's point.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "type",
@@ -55,10 +55,25 @@ pub enum MarkerOutline {
 )]
 pub enum MarkerShape {
     /// 2 or more points in order, such as a road or a power line.
-    Line { points: Vec<LatLon> },
-    /// 3 or more corners in order round it, not crossing itself; it closes
+    Line {
+        points: Vec<LatLon>,
+        /// Never kept. A line's point is the middle of its points, so a
+        /// `center` sent with one is refused rather than dropped. Left out
+        /// of the schema, as nobody should send it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(skip)]
+        center: Option<LatLon>,
+    },
+    /// 3 or more corners in order round it, not crossing itself. It closes
     /// by itself.
-    Area { points: Vec<LatLon> },
+    Area {
+        points: Vec<LatLon>,
+        /// Never kept, as for a line. An area's point is the middle of its
+        /// corners.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(skip)]
+        center: Option<LatLon>,
+    },
     /// 1 m to 50 km about the marker's point. `center` is that point, given
     /// on `marker/add` or `marker/update` in place of the marker's
     /// `latitudeDeg` and `longitudeDeg`, or as the same place as them. A
@@ -93,7 +108,7 @@ pub enum MarkerColour {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum MarkerSource {
-    /// Where the person put it; it stays there.
+    /// Where the person put it. It stays there.
     #[default]
     Manual,
     /// This computer's location (ADR-0030), while a person has turned it on.
@@ -103,7 +118,7 @@ pub enum MarkerSource {
     Serial {
         /// The port, as `serial/list` lists it.
         port: String,
-        /// Its speed; absent, UXDuck tries the usual ones.
+        /// Its speed. When absent, UXDuck tries the usual ones.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         baud: Option<u32>,
     },
@@ -121,9 +136,9 @@ pub enum MarkerSource {
 pub enum MarkerLiveState {
     /// Open, and no position yet.
     Waiting,
-    /// Positions arrive; the latest is `fix`.
+    /// Positions arrive, and the latest is `fix`.
     Live,
-    /// The source cannot be read; `reason` says why. A fix from before is
+    /// The source cannot be read, and `reason` says why. A fix from before is
     /// kept, as last seen.
     Failed,
 }
@@ -200,24 +215,24 @@ pub struct Marker {
     /// Set by hand, or the last position kept for it.
     pub latitude_deg: f64,
     pub longitude_deg: f64,
-    /// Where it faces, degrees clockwise from true north; absent when it has
-    /// no heading. A live marker faces as its source says, this when it
+    /// Where it faces, degrees clockwise from true north, or absent when it
+    /// has no heading. A live marker faces as its source says, this when it
     /// says nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading_deg: Option<f64>,
     #[serde(default, skip_serializing_if = "is_manual")]
     pub source: MarkerSource,
-    /// Shown to watch links (M9); on unless turned off.
+    /// Shown to watch links (M9), on unless turned off.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub watch_links: bool,
-    /// A building's outline; only a building has one.
+    /// A building's outline. Only a building has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<MarkerOutline>,
     /// A building's height in metres above the highest ground under it
     /// (ADR-0052 B3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_m: Option<f64>,
-    /// A line, an area or a circle; a point without one.
+    /// A line, an area or a circle, or absent for a point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<MarkerShape>,
     /// Absent: a point is the usual dark disc, a shape blue.

@@ -92,9 +92,11 @@ impl From<m::MarkerShape> for dto::MarkerShape {
         match v {
             m::MarkerShape::Line { points } => Self::Line {
                 points: out(points),
+                center: None,
             },
             m::MarkerShape::Area { points } => Self::Area {
                 points: out(points),
+                center: None,
             },
             m::MarkerShape::Circle { radius_m } => Self::Circle {
                 radius_m,
@@ -108,10 +110,10 @@ impl From<dto::MarkerShape> for m::MarkerShape {
     fn from(v: dto::MarkerShape) -> Self {
         let into = |points: Vec<crate::dto::plan::LatLon>| points.iter().map(Into::into).collect();
         match v {
-            dto::MarkerShape::Line { points } => Self::Line {
+            dto::MarkerShape::Line { points, .. } => Self::Line {
                 points: into(points),
             },
-            dto::MarkerShape::Area { points } => Self::Area {
+            dto::MarkerShape::Area { points, .. } => Self::Area {
                 points: into(points),
             },
             dto::MarkerShape::Circle { radius_m, .. } => Self::Circle { radius_m },

@@ -320,12 +320,27 @@ fn placed(
     latitude_deg: Option<f64>,
     longitude_deg: Option<f64>,
 ) -> Result<(Option<f64>, Option<f64>), ApiError> {
-    let Some(uxduck_contracts::dto::marker::MarkerShape::Circle {
-        center: Some(centre),
-        ..
-    }) = drawn
-    else {
-        return Ok((latitude_deg, longitude_deg));
+    use uxduck_contracts::dto::marker::MarkerShape as Drawn;
+    let centre = match drawn {
+        Some(Drawn::Circle {
+            center: Some(centre),
+            ..
+        }) => centre,
+        Some(Drawn::Line {
+            center: Some(_), ..
+        }) => {
+            return Err(invalid(
+                "a line takes no centre. Its point is the middle of its points, so leave out the centre",
+            ));
+        }
+        Some(Drawn::Area {
+            center: Some(_), ..
+        }) => {
+            return Err(invalid(
+                "an area takes no centre. Its point is the middle of its corners, so leave out the centre",
+            ));
+        }
+        _ => return Ok((latitude_deg, longitude_deg)),
     };
     let (latitude, longitude) = (centre.latitude_deg, centre.longitude_deg);
     match (latitude_deg, longitude_deg) {

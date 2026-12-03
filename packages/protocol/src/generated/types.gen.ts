@@ -11646,8 +11646,8 @@ export type Marker = {
      */
     dashed?: boolean;
     /**
-     * Where it faces, degrees clockwise from true north; absent when it has
-     * no heading. A live marker faces as its source says, this when it
+     * Where it faces, degrees clockwise from true north, or absent when it
+     * has no heading. A live marker faces as its source says, this when it
      * says nothing.
      */
     headingDeg?: number | null;
@@ -11669,7 +11669,7 @@ export type Marker = {
     look: MarkerLook;
     name: string;
     /**
-     * A building's outline; only a building has one.
+     * A building's outline. Only a building has one.
      */
     outline?: MarkerOutline | null;
     /**
@@ -11677,13 +11677,13 @@ export type Marker = {
      */
     outlineOnly?: boolean;
     /**
-     * A line, an area or a circle; a point without one.
+     * A line, an area or a circle, or absent for a point.
      */
     shape?: MarkerShape | null;
     source?: MarkerSource;
     version: number;
     /**
-     * Shown to watch links (M9); on unless turned off.
+     * Shown to watch links (M9), on unless turned off.
      */
     watchLinks?: boolean;
 };
@@ -11806,7 +11806,7 @@ export type MarkerLook = 'person' | 'ground-station' | 'boat' | 'car' | 'flag' |
 
 /**
  * A building's outline (ADR-0052 B2), in metres about the marker's point,
- * as if the building faced north; the marker's `headingDeg` turns it.
+ * as if the building faced north. The marker's `headingDeg` turns it.
  * Moving a building changes its point, turning it its heading, and
  * resizing it this alone.
  */
@@ -11828,8 +11828,8 @@ export type MarkerOutline = {
 /**
  * A line, an area or a circle drawn on the map (ADR-0053 D1), in
  * latitude and longitude. The marker's point is the shape's middle: a
- * line's halfway point along it, an area's centre; moving the point moves
- * the whole shape. A circle is about the marker's point.
+ * line's halfway point along it, or an area's centre. Moving the point
+ * moves the whole shape. A circle is about the marker's point.
  */
 export type MarkerShape = {
     points: Array<LatLon>;
@@ -11872,7 +11872,7 @@ export type MarkerSource = {
     type: 'computer';
 } | {
     /**
-     * Its speed; absent, UXDuck tries the usual ones.
+     * Its speed. When absent, UXDuck tries the usual ones.
      */
     baud?: number | null;
     /**
