@@ -1012,6 +1012,44 @@ impl Engine {
         }
     }
 
+    /// A camera read or change that signed in, where the camera adapter on
+    /// the computer failed. The computer is as its last check read it, so
+    /// its system is kept and `problem` goes to its cameras, where the
+    /// person asked, not to its System.
+    pub fn companion_cameras_failed(
+        &mut self,
+        vehicle_id: String,
+        computer_id: String,
+        problem: String,
+    ) {
+        let check = self
+            .vehicle(&vehicle_id)
+            .and_then(|v| v.companions.iter().find(|c| c.id == computer_id))
+            .and_then(|c| c.check.clone());
+        let result = match check {
+            Some(check) => Ok(Found {
+                os: check.os,
+                arch: check.arch,
+                uxduck: check.uxduck,
+                host_key: None,
+                clock: check.clock,
+                reports_as: None,
+                network: None,
+                cameras: Some(CompanionCameras {
+                    problem: Some(problem),
+                    ..check.cameras.unwrap_or_default()
+                }),
+                software: check.software,
+            }),
+            None => Err(CheckFailure::from(problem)),
+        };
+        self.companion_checked(CheckAnswer {
+            vehicle_id,
+            computer_id,
+            result,
+        });
+    }
+
     /// A check's answer from the host. The pinned host key is kept through
     /// a failure, so a refused change still names the one it expected, and
     /// the last networks and cameras read are kept until read again.

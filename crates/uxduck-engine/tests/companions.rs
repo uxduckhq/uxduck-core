@@ -2136,3 +2136,58 @@ fn an_older_uxduck_is_noticed_once_per_version_and_only_on_the_ground() {
             .all(|n| n.1 == NotificationState::Resolved)
     );
 }
+
+/// A camera read or change whose adapter failed on the computer says so on
+/// its cameras and keeps its System as the last check read it: a 0.21.0
+/// computer card showed the cameras' failure as its System.
+#[test]
+fn a_camera_failure_is_the_cameras_and_keeps_the_system() {
+    let keys = Keys::default();
+    let mut engine = engine(State::default(), &keys);
+    let mut ui = connect(&mut engine);
+    heard(&mut engine);
+    let ssh = Ssh::default();
+    engine.set_companions(Box::new(ssh.clone()));
+    let vehicle = ok(
+        &mut engine,
+        &mut ui,
+        "computer/add",
+        json!({"vehicleId":"v","host":"pi.local"}),
+    );
+    let id = vehicle["companions"][0]["id"].as_str().unwrap().to_owned();
+    engine.companion_checked(CheckAnswer {
+        vehicle_id: "v".into(),
+        computer_id: id.clone(),
+        result: Ok(Found {
+            host_key: Some("SHA256:known".into()),
+            os: Some("Debian GNU/Linux 13 (trixie)".into()),
+            arch: Some("aarch64".into()),
+            cameras: Some(cameras(false)),
+            ..Found::default()
+        }),
+    });
+    let reading = ok(
+        &mut engine,
+        &mut ui,
+        "computer/cameras",
+        json!({"vehicleId":"v","computerId":id}),
+    );
+    assert_eq!(reading["companions"][0]["check"]["state"], "checking");
+    let problem = "Reading or changing the cameras failed. The computer needs Linux with systemd, Python 3 and MediaMTX's API. Changes need passwordless sudo.";
+    engine.companion_cameras_failed("v".into(), id, problem.into());
+    let check = engine.state().vehicles["v"].companions[0]
+        .check
+        .clone()
+        .unwrap();
+    assert_eq!(
+        check.state,
+        uxduck_core::domain::companion::CheckState::Reached
+    );
+    assert_eq!(check.problem, None);
+    assert_eq!(check.os.as_deref(), Some("Debian GNU/Linux 13 (trixie)"));
+    assert_eq!(check.arch.as_deref(), Some("aarch64"));
+    assert_eq!(check.host_key.as_deref(), Some("SHA256:known"));
+    let read = check.cameras.unwrap();
+    assert_eq!(read.problem.as_deref(), Some(problem));
+    assert_eq!(read.paths, cameras(false).paths);
+}

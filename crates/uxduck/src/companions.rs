@@ -604,7 +604,7 @@ impl Host {
         let engine = self.engine.clone();
         tokio::spawn(async move {
             let result = match saved {
-                Err(why) => Err(CheckFailure::from(why)),
+                Err(why) => Err(Unpinned::from(why)),
                 Ok(((key, own), through_key)) => {
                     let through = through.as_deref().map(|computer| Through {
                         computer,
@@ -624,15 +624,24 @@ impl Host {
                         &input,
                     )
                     .await
-                    .map_err(CheckFailure::from)
                 }
             };
-            let answer = CheckAnswer {
-                vehicle_id,
-                computer_id: computer.id,
-                result,
+            let computer_id = computer.id;
+            let _ = match result {
+                Err(Unpinned::Cameras(problem)) => {
+                    engine
+                        .run(move |e| e.companion_cameras_failed(vehicle_id, computer_id, problem))
+                        .await
+                }
+                result => {
+                    let answer = CheckAnswer {
+                        vehicle_id,
+                        computer_id,
+                        result: result.map_err(|unpinned| CheckFailure::from(unpinned.to_string())),
+                    };
+                    engine.run(move |e| e.companion_checked(answer)).await
+                }
             };
-            let _ = engine.run(move |e| e.companion_checked(answer)).await;
         });
     }
 
@@ -947,7 +956,7 @@ async fn pinned(
     sign_in: SignIn<'_>,
     adapter: Adapter,
     input: &str,
-) -> Result<Found, String> {
+) -> Result<Found, Unpinned> {
     let what = match adapter {
         Adapter::Network => "networks",
         Adapter::Cameras => "cameras",
@@ -964,7 +973,8 @@ async fn pinned(
     if !trust_pinned(dir, computer, pinned, &trusted).await? {
         return Err(format!(
             "The pinned SSH host key is missing from known_hosts. Check the computer with its raw host key before setting up its {what}."
-        ));
+        )
+        .into());
     }
     for way in pinned_ways(sign_in.pasted, sign_in.own) {
         let ran = run_adapter(
@@ -987,7 +997,8 @@ async fn pinned(
             }) {
                 return Err(format!(
                     "The companion's SSH host key no longer matches. No {what} were changed."
-                ));
+                )
+                .into());
             }
             // Only a refusal before signing in, when nothing ran, is tried
             // again another way.
@@ -995,7 +1006,7 @@ async fn pinned(
                 continue;
             }
             if adapter == Adapter::Cameras {
-                return Err(camera_failure(&stderr));
+                return Err(Unpinned::Cameras(camera_failure(&stderr)));
             }
             return Err("Network setup failed. The companion needs Linux with NetworkManager, Python 3 and busctl. Saving needs passwordless sudo. Check its network values and service logs.".into());
         }
@@ -1011,13 +1022,46 @@ async fn pinned(
             if !confirmed.output.status.success() {
                 return Err("The routing change could not be confirmed. Automatic rollback starts after 90 seconds on the companion.".into());
             }
-            return answer(computer, sign_in, way, &confirmed).map_err(|failure| failure.problem);
+            return answer(computer, sign_in, way, &confirmed)
+                .map_err(|failure| failure.problem.into());
         }
-        return answer(computer, sign_in, way, &ran).map_err(|failure| failure.problem);
+        return answer(computer, sign_in, way, &ran).map_err(|failure| failure.problem.into());
     }
-    Err(format!(
-        "SSH could not sign in. Check the computer again before setting up its {what}."
-    ))
+    Err(
+        format!("SSH could not sign in. Check the computer again before setting up its {what}.")
+            .into(),
+    )
+}
+
+/// Why a network or camera change did not happen.
+#[derive(Debug)]
+enum Unpinned {
+    /// SSH did not reach, trust or sign in to the computer, or what ran
+    /// there could not be read: what a check says of it too.
+    Computer(String),
+    /// It signed in and the camera adapter there failed. The computer is
+    /// as its last check read it, so this is its cameras' problem.
+    Cameras(String),
+}
+
+impl From<String> for Unpinned {
+    fn from(problem: String) -> Self {
+        Self::Computer(problem)
+    }
+}
+
+impl From<&str> for Unpinned {
+    fn from(problem: &str) -> Self {
+        Self::Computer(problem.to_owned())
+    }
+}
+
+impl std::fmt::Display for Unpinned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Computer(problem) | Self::Cameras(problem) => f.write_str(problem),
+        }
+    }
 }
 
 /// What an Install, Update or Remove runs on the computer, with a tar of
@@ -3082,7 +3126,8 @@ mod tests {
             r#"{"connectivity":{"uri":"https://example.test/204","interval":60}}"#,
         )
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("host key no longer matches"), "{error}");
     }
 
@@ -3128,9 +3173,55 @@ mod tests {
             r#"{"apply":{"path":"cam","settings":{"width":1536,"height":864,"fps":50,"mode":"2304:1296:10:P","idrPeriod":50,"bitrate":2000000}},"linger":false}"#,
         )
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("host key no longer matches"), "{error}");
         assert!(error.contains("No cameras were changed"), "{error}");
+    }
+
+    /// A camera change the adapter refuses after signing in is the
+    /// cameras' problem, not the computer's: in 0.21.0 it became a failed
+    /// check, and the card's System showed it in place of the system.
+    #[tokio::test]
+    async fn a_camera_adapter_failure_after_signing_in_is_the_cameras() {
+        let server = start("host", None);
+        let keys = tempfile::tempdir().unwrap();
+        let config = keys.path().join("ssh_config");
+        std::fs::write(&config, "UserKnownHostsFile /dev/null\n").unwrap();
+        let mut computer = computer(&server);
+        let key = client_key(&server);
+        let found = check(keys.path(), Some(&config), &computer, pasted(&key))
+            .await
+            .unwrap();
+        computer.check = Some(CompanionCheck {
+            state: CheckState::Reached,
+            at_us: 1,
+            os: None,
+            arch: None,
+            uxduck: None,
+            host_key: found.host_key,
+            problem: None,
+            problem_kind: None,
+            detail: None,
+            clock: None,
+            reports_as: None,
+            network: None,
+            cameras: None,
+            software: None,
+        });
+        let error = pinned(
+            keys.path(),
+            &computer,
+            pasted(&key),
+            Adapter::Cameras,
+            r#"{"apply":{"path":"cam","settings":{"width":1536,"height":864,"fps":50,"mode":"2304:1296:10:P","idrPeriod":50,"bitrate":2000000}},"linger":true}"#,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(&error, Unpinned::Cameras(problem) if problem == "Make one camera change at a time."),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]
@@ -5700,7 +5791,8 @@ WantedBy=multi-user.target
         ] {
             let error = pinned(keys.path(), &computer, pasted(&key), adapter, input)
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 error,
                 "Can't reach test. 127.0.0.1: connection refused. Nothing was changed on it.",

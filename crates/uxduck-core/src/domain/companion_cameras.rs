@@ -259,7 +259,7 @@ pub fn check_picture(settings: &PictureSettings, sensor: Option<&str>) -> Result
 }
 
 /// What `MediaMTX` on a computer serves, as its local API said.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompanionCameras {
     /// The systemd unit running a `mediamtx` binary; absent when none runs.

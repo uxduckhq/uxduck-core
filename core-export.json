@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "8ba80f2068d9457de34903c00a4b7f6b7e9a7b9b",
+  "sourceCommit": "2d3e63d49a77469532e91ccbf1ff88b71a14d888",
   "licenseReady": true,
   "files": [
     {
@@ -51,7 +51,7 @@
     },
     {
       "path": "Cargo.lock",
-      "sha256": "ed11b9e42ec5f1afa4429664e3ff190ad6abdc221616261f64b5ec09f3baa4ad",
+      "sha256": "4f89edd6c1c92ccab05d69dbf8f369509bf262e1279721430e9df5de876156d2",
       "executable": false
     },
     {
@@ -6696,7 +6696,7 @@
     },
     {
       "path": "crates/uxduck-core/src/domain/companion_cameras.rs",
-      "sha256": "c384fb37db288f32d60896cd965610eb4cdb41b5340037f7c6e710f3cda4b0d8",
+      "sha256": "6898ca5ea2b0e9727e9d70737d21aece9619a55ed8e267cf829e3873d68b2cc1",
       "executable": false
     },
     {
@@ -7061,7 +7061,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/companions.rs",
-      "sha256": "1610f7dc8a54bb918734be5574adab36524d60a1b9fbee50cd2db2474eea51c7",
+      "sha256": "0867724e2a13a97921c44d733dcd5a6c87f2d5d1ab2939ec2a0a7a13b1ce3c82",
       "executable": false
     },
     {
@@ -7836,7 +7836,7 @@
     },
     {
       "path": "crates/uxduck-engine/tests/companions.rs",
-      "sha256": "928f9bb5ebb9b77f9f1c744e820cc8f8111e29098ecbe6d6ce10eb61256ea919",
+      "sha256": "3f132c143ff421c0d1366290672d0983b4dd548971343f37ac1e1242b26bcc17",
       "executable": false
     },
     {
@@ -8971,7 +8971,7 @@
     },
     {
       "path": "crates/uxduck/src/companions.rs",
-      "sha256": "36174c27da2c32ade32e91bca6fb6931589ff068910909d19e974eae4be12519",
+      "sha256": "47c46a23b674a36fd167ac52bc6196f47e9b266776c83b99b98d83631cb4df73",
       "executable": false
     },
     {
@@ -9976,7 +9976,7 @@
     },
     {
       "path": "plugins/Cargo.lock",
-      "sha256": "2c6920e18a018a9c72f8e38b75fb1e8a2e2e0997fd95b779b9b2468e952f8edb",
+      "sha256": "e80d9f2be8319bc73c8089e6da32ffca646f02e5263c95ae44d8b840abf5947e",
       "executable": false
     },
     {
