@@ -1,19 +1,18 @@
-# Labelled logins in free feedback text, for a follow-up to FB-229. No
-# test reads this file yet. The samples under "Hide" hold "hunter2" as
-# their secret, and the ones under "Keep" must come out unchanged. Samples
-# are separated by blank lines, and a line starting with # is a comment.
+# Labelled logins in free feedback text (UXD-280, split from FB-229's
+# #1063). Each sample holds "hunter2" as its secret, and the scrub must
+# take it out. Samples are separated by blank lines, and a line starting
+# with # is a comment. scrub-labels-keep.txt holds what must stay.
 #
-# Known gaps found while writing them (#1063, rounds 4 to 7):
-# - An unquoted passphrase of plain words, "password: my long phrase",
-#   reads like "My password: is not saved".
-# - A one-word value after a bare label that starts its line,
-#   "Session: started", reads like YAML's "pass: hunter2".
-# - Mid-line weak labels ("session: 8f3a…"), prefixed session cookies
-#   (laravel_session=), BASIC_AUTH=, Proxy-Authorization:, authkey=,
-#   dbpass= and PASSWORD1=, against Controls bindings such as HotKey: F5
-#   and ArmKey=Space, which must stay.
-
-# Hide
+# Known gaps:
+# - An unquoted passphrase of plain words after a label and a space,
+#   "password: my long phrase", reads like "My password: is not saved",
+#   so only a plain word that ends its line goes.
+# - After = or a label with no space, only the first word goes, as in
+#   password=my long phrase.
+# - A number after a label that only sometimes names a login, as in
+#   pass=1234, stays, because ArduPilot parameters read the same way
+#   (SERIAL1_PASS2=0).
+# - A bearer token of letters only stays, as in "Bearer of bad news".
 
 SECRET_KEY=hunter2
 
@@ -245,76 +244,100 @@ dbPassword=hunter2
 
 {"dbPassword":"hunter2"}
 
+# The review of a45c048 (#1063) found these missed.
 
-# Keep
+after login the log said session: hunter2 and stopped
 
-Compass: calibrated
+laravel_session=hunter2
 
-Signal: -71
+Cookie: laravel_session=hunter2; XSRF-TOKEN=hunter2
 
-Author: Ben
+BASIC_AUTH=hunter2
 
-passed: all
+Proxy-Authorization: Basic hunter2
 
-the key: press it
+authkey=hunter2
 
-Pre-arm checks pass: GPS ok, compass ok
+appkey=hunter2
 
-Bearer of bad news
+dbpass=hunter2
 
-My password: is not saved, the app forgot it
+userpwd=hunter2
 
-The token: expired after a minute
+PASSWORD1=hunter2
 
-Secret: no idea why
+password_confirmation=hunter2
 
-auth: failed with code 401
+PHPSESSID=hunter2
 
-basic mode on
+connect.sid=hunter2
 
-{"password":"","user":"bob"}
+# Labels in other languages.
 
-keyframe=1
+contraseña: hunter2
 
-signal=-71
+Passwort: hunter2
 
-login failed twice
+Kennwort=hunter2
 
-ACRO_BAL_PITCH,1
-ACRO_BAL_ROLL,1
-AHRS_EKF_TYPE,3
-ARMING_CHECK,1
-ARSPD_BYPASS,0
-BATT_CAPACITY,5200
-BATT_MONITOR,4
-BRD_SAFETY_DEFLT,0
-COMPASS_AUTODEC,1
-COMPASS_USE,1
-COMPASS_USE2,1
-COMPASS_USE3,0
-EK3_SRC1_YAW,1
-FRAME_CLASS,1
-FS_THR_ENABLE,1
-KEY_MAP,0
-LOG_BITMASK,176126
-RC_OPTIONS,0
-SERIAL1_BAUD,57
-SERIAL1_PASS2,0
-SERIAL1_PROTOCOL,2
-SERIAL_PASS1,0
-SERIAL_PASS2,-1
-SERIAL_PASSTIMO,15
-SIGNAL_MIN,-90
-SYSID_THISMAV,1
-WPNAV_SPEED,500
+mot de passe : hunter2
 
-COMPASS_USE      1
-COMPASS_OFS_X    -12.5
-ARSPD_BYPASS     0
-SERIAL1_PASS2    0
-KEY_MAP          3
-SIGNAL_MIN       -90
-FLTMODE1         5
+senha: hunter2
 
-COMPASS_USE=1 ARSPD_BYPASS=1 SERIAL1_PASS2=0 SIGNAL_MIN=-90 KEY_MAP=3 keyframe=1 signal=-71
+пароль: hunter2
 
+hasło: hunter2
+
+wachtwoord: hunter2
+
+lösenord: hunter2
+
+şifre: hunter2
+
+密码：hunter2
+
+パスワード: hunter2
+
+비밀번호: hunter2
+
+kata sandi: hunter2
+
+mật khẩu: hunter2
+
+{"mot de passe":"hunter2"}
+
+# The review of aedd1c4 (#1375) found these missed.
+# Thai, whose tone mark is no letter.
+
+รหัสผ่าน: hunter2
+
+# Turkish capitals, whose dotted I lowers to i and a combining dot.
+
+ŞİFRE: hunter2
+
+# A no-break space after the colon, a narrow one before it, and
+# ideographic spaces around a full-width colon.
+
+password: hunter2
+
+password : hunter2
+
+パスワード　：　hunter2
+
+# Labels written decomposed (NFD).
+
+contraseña: hunter2
+
+lösenord: hunter2
+
+mật khẩu: hunter2
+
+# A full-width equals sign.
+
+password＝hunter2
+
+# A JSON key whose opening quote was cut off.
+
+password": "hunter2"
+
+{password": "hunter2", "user": "bob"}

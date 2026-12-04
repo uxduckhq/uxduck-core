@@ -26,6 +26,9 @@ sha2.workspace = true
 thiserror.workspace = true
 # KML polygons and lines read into plans (S125).
 quick-xml.workspace = true
+# Logins' labels in feedback read in any script and spelling (UXD-280).
+icu_normalizer.workspace = true
+icu_properties.workspace = true
 
 [dev-dependencies]
 # What the in-app agent reads of a result, to keep it within its cap.

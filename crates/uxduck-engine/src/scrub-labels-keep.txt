@@ -1,0 +1,105 @@
+# Free feedback text with a label that must come out of the scrub
+# unchanged (UXD-280). Samples are separated by blank lines, and a line
+# starting with # is a comment. scrub-labels-hide.txt holds what must go.
+#
+# A plain word that ends its line after a label goes, as YAML's
+# "pass: letmein" would, so "Session: started" and "auth: failed" lose
+# their last word. Hiding a word too many costs less than a password.
+
+Compass: calibrated
+
+Signal: -71
+
+Author: Ben
+
+passed: all
+
+the key: press it
+
+Pre-arm checks pass: GPS ok, compass ok
+
+Bearer of bad news
+
+My password: is not saved, the app forgot it
+
+The token: expired after a minute
+
+Secret: no idea why
+
+auth: failed with code 401
+
+basic mode on
+
+{"password":"","user":"bob"}
+
+keyframe=1
+
+signal=-71
+
+login failed twice
+
+ACRO_BAL_PITCH,1
+ACRO_BAL_ROLL,1
+AHRS_EKF_TYPE,3
+ARMING_CHECK,1
+ARSPD_BYPASS,0
+BATT_CAPACITY,5200
+BATT_MONITOR,4
+BRD_SAFETY_DEFLT,0
+COMPASS_AUTODEC,1
+COMPASS_USE,1
+COMPASS_USE2,1
+COMPASS_USE3,0
+EK3_SRC1_YAW,1
+FRAME_CLASS,1
+FS_THR_ENABLE,1
+KEY_MAP,0
+LOG_BITMASK,176126
+RC_OPTIONS,0
+SERIAL1_BAUD,57
+SERIAL1_PASS2,0
+SERIAL1_PROTOCOL,2
+SERIAL_PASS1,0
+SERIAL_PASS2,-1
+SERIAL_PASSTIMO,15
+SIGNAL_MIN,-90
+SYSID_THISMAV,1
+WPNAV_SPEED,500
+
+COMPASS_USE      1
+COMPASS_OFS_X    -12.5
+ARSPD_BYPASS     0
+SERIAL1_PASS2    0
+KEY_MAP          3
+SIGNAL_MIN       -90
+FLTMODE1         5
+
+COMPASS_USE=1 ARSPD_BYPASS=1 SERIAL1_PASS2=0 SIGNAL_MIN=-90 KEY_MAP=3 keyframe=1 signal=-71
+
+# Controls bindings, servo values and checks the review of a45c048 (#1063)
+# found hidden.
+
+HotKey: F5
+
+ArmKey=Space
+
+DisarmKey: Ctrl+D
+
+{"key":"KeyW"}
+
+pw=1500
+
+servo pw=1500 on channel 3
+
+# The review of aedd1c4 (#1375) found these hidden: a file's line and
+# column, and a count of tokens.
+
+src/auth/token.ts:42:5
+
+at refreshToken (src/auth/token.ts:42:5)
+
+{"tokens": 1500}
+
+Tokens: 1500 used
+
+max_tokens=4096

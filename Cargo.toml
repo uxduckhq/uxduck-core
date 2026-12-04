@@ -46,6 +46,10 @@ crc32fast = "1.5"
 lzma-rs = "0.3"
 # ArduPilot's apm.pdef.xml parameter definitions (S67).
 quick-xml = "0.42"
+# A login's label in feedback is read composed (NFC) and with its marks, in
+# any script (UXD-280). Both were already in the tree through url.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_properties = "2.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 # The rustls reqwest builds on, for a WHEP address's pinned certificate
 # (ADR-0064 W10): the same 0.23 and aws-lc-rs.

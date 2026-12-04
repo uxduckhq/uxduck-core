@@ -887,9 +887,15 @@ fn url_authority(text: &str, from: usize) -> (Range<usize>, &str, usize) {
 }
 
 /// Removes what looks like an address, a device path, an e-mail address, a
-/// key or a token from free text such as a log line or an error message.
+/// key or a token from free text such as a log line or an error message,
+/// and what follows a login's label, as in `password: …` (UXD-280).
 #[must_use]
 pub fn scrub_text(text: &str) -> String {
+    without_labelled_logins(&scrub_words(text))
+}
+
+/// Text scrubbed word by word, the words between whitespace.
+fn scrub_words(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut start = 0;
     for (i, c) in text.char_indices() {
@@ -942,6 +948,443 @@ fn scrub_spaceless(text: &str) -> String {
     } else {
         "[redacted]".to_owned()
     }
+}
+
+/// Words that make a name a login's label wherever they stand in it, its
+/// parts joined (`DB_PASSWORD`, `x-api-key`, `JSESSIONID`, `pass_word`),
+/// in English and in the languages people write feedback in, a phrase with
+/// its spaces left out.
+const LOGIN_WORDS: [&str; 43] = [
+    "password",
+    "passwd",
+    "passphrase",
+    "passcode",
+    "secret",
+    "token",
+    "apikey",
+    "appkey",
+    "authkey",
+    "accesskey",
+    "privatekey",
+    "sessionid",
+    "sessid",
+    "credential",
+    "contraseña",
+    "contrasena",
+    "passwort",
+    "kennwort",
+    "wachtwoord",
+    "senha",
+    "пароль",
+    "hasło",
+    "haslo",
+    "salasana",
+    "lösenord",
+    "losenord",
+    "passord",
+    "adgangskode",
+    "heslo",
+    "jelszó",
+    "jelszo",
+    "şifre",
+    "sifre",
+    "密码",
+    "密碼",
+    "パスワード",
+    "비밀번호",
+    "סיסמה",
+    "รหัสผ่าน",
+    "motdepasse",
+    "katasandi",
+    "mậtkhẩu",
+    "كلمةالمرور",
+];
+
+/// Logins' labels written as several words.
+const LOGIN_PHRASES: [&str; 4] = ["mot de passe", "kata sandi", "mật khẩu", "كلمة المرور"];
+
+/// Words that make a name a login's label only as its last part
+/// (`SESSION`, `X-Auth-Key`), so `KEY_MAP` and `SESSION_COUNT` stay.
+const WEAK_LOGIN_WORDS: [&str; 9] = [
+    "key",
+    "pass",
+    "session",
+    "sid",
+    "sig",
+    "signature",
+    "login",
+    "auth",
+    "bearer",
+];
+
+/// English words ending in `pass`, which `dbpass` and `rtsppass` are not.
+const PASS_WORDS: [&str; 7] = [
+    "bypass",
+    "compass",
+    "encompass",
+    "overpass",
+    "underpass",
+    "surpass",
+    "trespass",
+];
+
+/// Names of keys a Controls binding is written with, as in `HotKey: F5`
+/// or `ArmKey=Space`, besides one character, F1 to F24, `KeyW` and
+/// `Digit1`.
+const KEY_NAMES: [&str; 36] = [
+    "space",
+    "enter",
+    "return",
+    "tab",
+    "esc",
+    "escape",
+    "backspace",
+    "delete",
+    "del",
+    "insert",
+    "ins",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
+    "pgup",
+    "pgdn",
+    "up",
+    "down",
+    "left",
+    "right",
+    "arrowup",
+    "arrowdown",
+    "arrowleft",
+    "arrowright",
+    "shift",
+    "ctrl",
+    "control",
+    "alt",
+    "option",
+    "cmd",
+    "command",
+    "meta",
+    "super",
+    "win",
+    "capslock",
+];
+
+/// What a name says about the value after it.
+enum Label {
+    /// A login: its value goes unless it is a plain word in prose, or a
+    /// number after a name that counts tokens (`"tokens": 1500`).
+    Login { counts: bool },
+    /// A word that names a login only sometimes: its value also stays when
+    /// it is a number (`SERIAL1_PASS2=0`) or, after a key, a key's name.
+    Weak { key: bool },
+    /// A header whose whole value is a login: the rest of its line goes.
+    Line,
+}
+
+/// Text with the value after a login's label hidden (UXD-280):
+/// `password: …`, `"apiKey": "…"`, `SESSION=…`, `Authorization: …` and
+/// a bearer token. It runs on what the word scrub left and only replaces
+/// spans with `[redacted]`, so nothing that scrub hid comes back. Each
+/// separator reads only its name, its value and the blanks after it, and a
+/// separator inside a hidden span is not read again, so the text is read in
+/// time that grows with its length alone.
+fn without_labelled_logins(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (at, c) in text.char_indices() {
+        if at < copied {
+            continue;
+        }
+        let hidden = match c {
+            ':' | '：' | '=' | '＝' => labelled_value(text, at, c.len_utf8()),
+            'b' | 'B' => bearer_token(text, at),
+            _ => None,
+        };
+        if let Some(hidden) = hidden {
+            out.push_str(&text[copied..hidden.start]);
+            out.push_str("[redacted]");
+            copied = hidden.end;
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// Whitespace within a line, no-break and ideographic spaces included.
+fn is_blank(c: char) -> bool {
+    c.is_whitespace() && c != '\n'
+}
+
+/// The span to hide after the separator at `at`, when the name before it
+/// labels a login. A quoted value goes whole, a header's to its line's end,
+/// and otherwise the word after it. In prose, `label: value` with a
+/// space, a plain word that does not end its line is kept, as in
+/// "My password: is not saved", and so is a line and column after a file's
+/// name, as in `src/auth/token.ts:42:5`.
+fn labelled_value(text: &str, at: usize, separator: usize) -> Option<Range<usize>> {
+    let before = text[..at].trim_end_matches(is_blank);
+    let quote = before
+        .chars()
+        .next_back()
+        .filter(|c| matches!(c, '"' | '\''));
+    let (name, ahead) = match quote {
+        Some(quote) => {
+            let inner = &before[..before.len() - 1];
+            match inner
+                .rfind([quote, '\n'])
+                .filter(|&open| inner[open..].starts_with(quote))
+            {
+                Some(open) => (&inner[open + 1..], &inner[..open]),
+                None => name_before(inner),
+            }
+        }
+        None => name_before(before),
+    };
+    let label = label_of(name, ahead)?;
+    let value_at = text.len() - text[at + separator..].trim_start_matches(is_blank).len();
+    let rest = &text[value_at..];
+    if starts_with_marker(rest) {
+        return None;
+    }
+    let quoted = rest.chars().next().filter(|c| matches!(c, '"' | '\''));
+    let (start, word) = if let Some(quoted) = quoted {
+        let inner = &rest[1..];
+        let len = closing_quote(inner, quoted);
+        let value = &inner[..len];
+        let closed = inner[len..].starts_with(quoted);
+        (value_at + 1, if closed { value } else { value.trim_end() })
+    } else if matches!(label, Label::Line) {
+        let line = rest.find('\n').map_or(rest, |end| &rest[..end]);
+        (value_at, line.trim_end())
+    } else {
+        (value_at, value_word(rest))
+    };
+    if word.is_empty() {
+        return None;
+    }
+    let strict = quote.is_some()
+        || quoted.is_some()
+        || value_at == at + separator
+        || text[at..].starts_with(['=', '＝']);
+    let prose_word =
+        !strict && word.chars().all(char::is_alphabetic) && !ends_line(&text[start + word.len()..]);
+    let line_and_column = value_at == at + separator
+        && text[at..].starts_with(':')
+        && word.split_once(':').is_some_and(|(line, column)| {
+            [line, column]
+                .iter()
+                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        });
+    let hide = match label {
+        Label::Line => true,
+        Label::Login { counts } => !(prose_word || line_and_column || counts && is_number(word)),
+        Label::Weak { key } => {
+            !(prose_word || line_and_column || is_number(word) || key && names_a_key(word))
+        }
+    };
+    hide.then(|| start..start + word.len())
+}
+
+/// Whether text after a value holds nothing more on its line than blanks
+/// and closing punctuation. It reads only up to the first other character.
+fn ends_line(text: &str) -> bool {
+    text.chars()
+        .find(|&c| !is_blank(c) && !VALUE_END.contains(&c))
+        .is_none_or(|c| c == '\n')
+}
+
+/// The name that ends text, and the text before it.
+fn name_before(text: &str) -> (&str, &str) {
+    let start = text.len()
+        - text
+            .chars()
+            .rev()
+            .take_while(|&c| is_name_char(c))
+            .map(char::len_utf8)
+            .sum::<usize>();
+    (&text[start..], &text[..start])
+}
+
+/// The span of the token after a `bearer` word, when it is no plain word,
+/// as in "sent bearer eyJhb…" but not "Bearer of bad news".
+fn bearer_token(text: &str, at: usize) -> Option<Range<usize>> {
+    let word = text.get(at..at + 6)?;
+    if !word.eq_ignore_ascii_case("bearer")
+        || text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+    {
+        return None;
+    }
+    let after = &text[at + 6..];
+    let value = after.trim_start_matches(is_blank);
+    if value.len() == after.len() || starts_with_marker(value) {
+        return None;
+    }
+    let token = value_word(value);
+    let start = text.len() - value.len();
+    (token.chars().any(char::is_alphanumeric) && !token.chars().all(char::is_alphabetic))
+        .then(|| start..start + token.len())
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.') || is_mark(c)
+}
+
+/// A Unicode mark, such as a combining accent or Thai's tone marks.
+fn is_mark(c: char) -> bool {
+    use icu_properties::CodePointMapData;
+    use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
+    !c.is_ascii()
+        && GeneralCategoryGroup::Mark.contains(CodePointMapData::<GeneralCategory>::new().get(c))
+}
+
+/// Text composed (NFC) and in lower case, a Turkish dotted capital I as
+/// `i`, so a label matches however its letters are written.
+fn folded(text: &str) -> String {
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
+        .normalize(text)
+        .chars()
+        .flat_map(|c| {
+            if c == 'İ' {
+                'i'.to_lowercase()
+            } else {
+                c.to_lowercase()
+            }
+        })
+        .collect()
+}
+
+/// What a name labels, from its parts: split at punctuation and where a
+/// lower-case letter or digit meets a capital, composed and in lower case.
+fn label_of(name: &str, ahead: &str) -> Option<Label> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut previous: Option<char> = None;
+    for c in icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
+        .normalize(name)
+        .chars()
+    {
+        if !c.is_alphanumeric() && !is_mark(c) {
+            previous = None;
+            continue;
+        }
+        let new_part = previous.is_none()
+            || c.is_ascii_uppercase()
+                && previous.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit());
+        if new_part {
+            parts.push(String::new());
+        }
+        if let Some(part) = parts.last_mut() {
+            part.push_str(&folded(c.encode_utf8(&mut [0; 4])));
+        }
+        previous = Some(c);
+    }
+    let last = parts.last()?.trim_end_matches(|c: char| c.is_ascii_digit());
+    if matches!(last, "authorization" | "cookie") {
+        return Some(Label::Line);
+    }
+    let joined = parts.concat();
+    let login = LOGIN_WORDS.iter().any(|word| joined.contains(word))
+        || parts.iter().any(|part| part.ends_with("pwd"))
+        || LOGIN_PHRASES.iter().any(|phrase| {
+            phrase.rsplit_once(' ').is_some_and(|(lead, end)| {
+                parts.len() == 1 && parts[0] == end && {
+                    let from = ahead
+                        .char_indices()
+                        .rev()
+                        .nth(3 * lead.chars().count())
+                        .map_or(0, |(i, _)| i);
+                    folded(&ahead[from..]).ends_with(&format!("{lead} "))
+                }
+            })
+        });
+    if login {
+        return Some(Label::Login {
+            counts: parts.iter().any(|part| part == "tokens"),
+        });
+    }
+    let weak =
+        WEAK_LOGIN_WORDS.contains(&last) || last.ends_with("pass") && !PASS_WORDS.contains(&last);
+    weak.then_some(Label::Weak { key: last == "key" })
+}
+
+/// What may close a value without being part of it.
+const VALUE_END: [char; 10] = ['.', ',', ';', ':', '!', '?', ')', ']', '}', '>'];
+
+/// The value word at the start of text: up to whitespace or a quote, or a
+/// `&` or `;` before the next `name=`, without closing punctuation.
+fn value_word(text: &str) -> &str {
+    let end = text
+        .char_indices()
+        .find(|&(i, c)| {
+            c.is_whitespace()
+                || matches!(c, '"' | '\'')
+                || matches!(c, '&' | ';') && starts_a_pair(&text[i + 1..])
+        })
+        .map_or(text.len(), |(i, _)| i);
+    text[..end].trim_end_matches(VALUE_END)
+}
+
+fn starts_a_pair(text: &str) -> bool {
+    let text = text.trim_start_matches(' ');
+    let name = text.len() - text.trim_start_matches(is_name_char).len();
+    name > 0 && text[name..].starts_with('=')
+}
+
+/// Where a quoted value ends: at its closing quote, past any escaped one,
+/// or, when it has none, at its line's end.
+fn closing_quote(text: &str, quote: char) -> usize {
+    let mut escaped = false;
+    for (i, c) in text.char_indices() {
+        if c == '\n' || c == quote && !escaped {
+            return i;
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    text.len()
+}
+
+/// A marker the word scrub left, such as `[redacted]` or `[address]`.
+fn starts_with_marker(text: &str) -> bool {
+    text.strip_prefix('[').is_some_and(|rest| {
+        let letters = rest.len()
+            - rest
+                .trim_start_matches(|c: char| c.is_ascii_lowercase())
+                .len();
+        letters > 0 && rest[letters..].starts_with(']')
+    })
+}
+
+fn is_number(word: &str) -> bool {
+    let digits = word.strip_prefix(['-', '+']).unwrap_or(word);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, "0"));
+    !whole.is_empty()
+        && !fraction.is_empty()
+        && whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
+}
+
+/// A key or a combination of keys, as in `F5`, `Space` or `Ctrl+K`.
+fn names_a_key(word: &str) -> bool {
+    word.split('+').all(|key| {
+        let key = key.to_ascii_lowercase();
+        key.chars().count() == 1
+            || KEY_NAMES.contains(&key.as_str())
+            || key
+                .strip_prefix('f')
+                .and_then(|n| n.parse::<u8>().ok())
+                .is_some_and(|n| (1..=24).contains(&n))
+            || key
+                .strip_prefix("key")
+                .is_some_and(|k| k.len() == 1 && k.bytes().all(|b| b.is_ascii_alphabetic()))
+            || key
+                .strip_prefix("digit")
+                .is_some_and(|k| k.len() == 1 && k.bytes().all(|b| b.is_ascii_digit()))
+    })
 }
 
 /// Text with each bracketed IPv6 address, as in `[2001:db8::1]:45680` or
@@ -2685,6 +3128,250 @@ mod tests {
         let mut bundle = json!({ "password": "hunter2", "apiKey": "hunter2", "note": "rtsp://admin:hunter2@cam/main" });
         scrub(&mut bundle);
         assert!(!bundle.to_string().contains("hunter2"), "{bundle}");
+    }
+
+    /// UXD-280: the value after a login's label never goes with feedback,
+    /// ordinary text after a label stays, and the label scrub only ever
+    /// hides spans of what the word scrub left.
+    #[test]
+    fn a_labelled_login_never_goes_with_feedback() {
+        let hide = samples(include_str!("scrub-labels-hide.txt"));
+        let leaks: Vec<(&String, String)> = hide
+            .iter()
+            .map(|sample| (sample, scrub_text(sample)))
+            .filter(|(_, scrubbed)| scrubbed.contains("hunter2"))
+            .collect();
+        assert!(
+            leaks.is_empty(),
+            "{} of {} leak: {leaks:#?}",
+            leaks.len(),
+            hide.len()
+        );
+        let keep = samples(include_str!("scrub-labels-keep.txt"));
+        let changed: Vec<(&String, String)> = keep
+            .iter()
+            .map(|sample| (sample, scrub_text(sample)))
+            .filter(|(sample, scrubbed)| *sample != scrubbed)
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "{} of {} change: {changed:#?}",
+            changed.len(),
+            keep.len()
+        );
+        for sample in hide.iter().chain(&keep) {
+            let words = scrub_words(sample);
+            let now = scrub_text(sample);
+            let mut from = 0;
+            for piece in now.split("[redacted]") {
+                let found = words[from..].find(piece);
+                assert!(
+                    found.is_some(),
+                    "{sample:?}: {now:?} is not {words:?} with spans hidden"
+                );
+                from += found.unwrap_or_default() + piece.len();
+            }
+        }
+    }
+
+    /// UXD-280: a login goes however its label is written and wherever the
+    /// label stands, and the label stays.
+    #[test]
+    fn labelled_logins_go_in_every_spelling() {
+        let labels = [
+            "password",
+            "Password",
+            "PASSWORD",
+            "db_password",
+            "dbPassword",
+            "WiFi-Password",
+            "pass_word",
+            "passwd",
+            "PASSWORD1",
+            "password_confirmation",
+            "passphrase",
+            "secret",
+            "client_secret",
+            "SECRET_KEY",
+            "token",
+            "api_token",
+            "x-auth-token",
+            "apikey",
+            "api_key",
+            "X-Api-Key",
+            "appkey",
+            "authkey",
+            "private_key",
+            "aws_secret_access_key",
+            "JSESSIONID",
+            "PHPSESSID",
+            "session",
+            "laravel_session",
+            "connect.sid",
+            "sid",
+            "sig",
+            "X-Signature",
+            "login",
+            "auth",
+            "BASIC_AUTH",
+            "key",
+            "signingKey",
+            "Ocp-Apim-Subscription-Key",
+            "pass",
+            "dbpass",
+            "MQTT_PASS",
+            "pwd",
+            "userpwd",
+            "Kennwort",
+            "contraseña",
+            "пароль",
+            "密码",
+            "mot de passe",
+            "Bearer",
+        ];
+        let secrets = [
+            "hunter2",
+            "Tr0ub4dor&3",
+            "x9#Kq$2zP",
+            "correct-horse-7",
+            "8f3a9c21d4e5",
+            "p@ss:w0rd!",
+            "été2026",
+        ];
+        let forms: [fn(&str, &str) -> String; 12] = [
+            |label, secret| format!("{label}: {secret}"),
+            |label, secret| format!("{label}:{secret}"),
+            |label, secret| format!("{label}={secret}"),
+            |label, secret| format!("{label} = {secret}"),
+            |label, secret| format!("{label}: \"{secret}\""),
+            |label, secret| format!("{{\"{label}\":\"{secret}\"}}"),
+            |label, secret| format!("{{\"{label}\": \"{secret}\", \"user\": \"bob\"}}"),
+            |label, secret| format!("export {label}='{secret}'"),
+            |label, secret| format!("GET /api?stream=1&{label}={secret}&view=2"),
+            |label, secret| format!("the log says {label}: {secret} then stops"),
+            |label, secret| format!("config:\n  user: pilot\n  {label}: {secret}\n  port: 554"),
+            |label, secret| format!("[server]\n{label} = {secret}\n"),
+        ];
+        let mut leaks = Vec::new();
+        for label in labels {
+            for secret in secrets {
+                for form in forms {
+                    let sample = form(label, secret);
+                    let scrubbed = scrub_text(&sample);
+                    let left = secret
+                        .split(|c: char| !c.is_alphanumeric())
+                        .filter(|part| part.chars().count() >= 3)
+                        .any(|part| scrubbed.contains(part));
+                    let label_shown = scrub_words(&sample).contains(label);
+                    if left || label_shown && !scrubbed.contains(label) {
+                        leaks.push((sample, scrubbed));
+                    }
+                }
+            }
+        }
+        assert!(
+            leaks.is_empty(),
+            "{} of {} leak or lose their label: {leaks:#?}",
+            leaks.len(),
+            labels.len() * secrets.len() * forms.len()
+        );
+    }
+
+    /// UXD-280: the label scrub reads a line once, so four times the text
+    /// takes about four times as long, however many labels the line holds.
+    #[test]
+    fn a_long_line_of_labels_is_read_once() {
+        for unit in ["key=1 ", "pass: a ", "\"tokens\": 1500, ", "x\": \"y\" "] {
+            let time = |bytes: usize| {
+                let text = unit.repeat(bytes / unit.len());
+                let started = std::time::Instant::now();
+                let scrubbed = without_labelled_logins(&text);
+                (started.elapsed(), scrubbed.len())
+            };
+            let (small, _) = time(1 << 20);
+            let (large, _) = time(4 << 20);
+            assert!(
+                large < small * 10,
+                "{unit:?}: 1 MB took {small:?} and 4 MB {large:?}"
+            );
+        }
+    }
+
+    /// UXD-280: a plain word that ends its line after a label goes, as a
+    /// one-word password in YAML or an env file would.
+    #[test]
+    fn a_plain_word_ending_its_line_after_a_label_goes() {
+        for plain in ["letmein", "correcthorse"] {
+            for label in ["password", "pass", "token", "login"] {
+                assert_eq!(
+                    scrub_text(&format!("{label}: {plain}")),
+                    format!("{label}: [redacted]")
+                );
+                assert_eq!(
+                    scrub_text(&format!("camera:\n  {label}: {plain}\n  port: 554")),
+                    format!("camera:\n  {label}: [redacted]\n  port: 554")
+                );
+            }
+        }
+    }
+
+    /// UXD-280: parameter dumps, Controls bindings and prose after a label
+    /// stay whole.
+    #[test]
+    fn parameters_bindings_and_prose_after_a_label_stay() {
+        let forms: [fn(&str, &str) -> String; 3] = [
+            |label, value| format!("{label}: {value}"),
+            |label, value| format!("{label}={value}"),
+            |label, value| format!("{{\"{label}\":\"{value}\"}}"),
+        ];
+        let mut changed = Vec::new();
+        let parameters = [
+            "SERIAL1_PASS2",
+            "SERIAL_PASS1",
+            "SERIAL_PASSTIMO",
+            "KEY_MAP",
+            "RC_KEY",
+            "SIGNAL_MIN",
+            "COMPASS_USE",
+            "ARSPD_BYPASS",
+            "LOG_SESSION",
+            "SESSION_COUNT",
+        ];
+        for name in parameters {
+            for separator in ["=", ",", " ", "\t", ": ", " = "] {
+                for value in ["0", "1", "-1", "176126", "-12.5"] {
+                    let sample = format!("{name}{separator}{value}");
+                    if scrub_text(&sample) != sample {
+                        changed.push(sample);
+                    }
+                }
+            }
+        }
+        for label in ["HotKey", "ArmKey", "key", "toggle_key", "Mode key"] {
+            for binding in ["F5", "Space", "Ctrl+K", "Shift+F12", "KeyW", "Digit1", "a"] {
+                for form in forms {
+                    let sample = form(label, binding);
+                    if scrub_text(&sample) != sample {
+                        changed.push(sample);
+                    }
+                }
+            }
+        }
+        for label in [
+            "password", "token", "secret", "auth", "key", "pass", "session", "login", "密码",
+        ] {
+            for prose in [
+                "is not saved, the app forgot it",
+                "expired after a minute",
+                "failed with code 401",
+            ] {
+                let sample = format!("My {label}: {prose}");
+                if scrub_text(&sample) != sample {
+                    changed.push(sample);
+                }
+            }
+        }
+        assert!(changed.is_empty(), "{} change: {changed:#?}", changed.len());
     }
 
     #[test]
