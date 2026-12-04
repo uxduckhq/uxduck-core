@@ -929,14 +929,55 @@ impl System for Host {
     }
 
     fn serial_ports(&self) -> Vec<SerialPortInfo> {
-        uxduck_mavlink::links::serial_ports()
+        let mut ports: Vec<SerialPortInfo> = uxduck_mavlink::links::serial_ports()
             .into_iter()
             .map(|p| SerialPortInfo {
                 device: p.device,
                 usb: p.usb,
                 description: p.description,
             })
-            .collect()
+            .collect();
+        // A development seam: `UXDUCK_SERIAL_USB=<device>=<vid>:<pid>`, comma
+        // separated, lists a device such as `uxduck dev fake-board`'s
+        // pseudo-terminal with that USB id, so a board in its bootloader is
+        // tried with no board (FB-344). A release ignores it.
+        if cfg!(debug_assertions)
+            && let Ok(listed) = std::env::var("UXDUCK_SERIAL_USB")
+        {
+            for entry in listed.split(',') {
+                let Some((device, id)) = entry.trim().rsplit_once('=') else {
+                    continue;
+                };
+                let Some((vendor_id, product_id)) = id.split_once(':').and_then(|(v, p)| {
+                    Some((
+                        u16::from_str_radix(v, 16).ok()?,
+                        u16::from_str_radix(p, 16).ok()?,
+                    ))
+                }) else {
+                    continue;
+                };
+                ports.retain(|p| p.device != device);
+                ports.push(SerialPortInfo {
+                    device: device.to_owned(),
+                    usb: Some(uxduck_core::domain::link::UsbId {
+                        vendor_id,
+                        product_id,
+                        serial_number: None,
+                    }),
+                    description: None,
+                });
+            }
+        }
+        ports
+    }
+
+    fn serial_device(&self, device: &str) -> String {
+        if cfg!(unix)
+            && let Ok(path) = std::fs::canonicalize(device)
+        {
+            return path.to_string_lossy().into_owned();
+        }
+        device.to_owned()
     }
 
     fn power_saving(&self) -> Option<PowerSaving> {

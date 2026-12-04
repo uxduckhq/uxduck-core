@@ -8246,7 +8246,7 @@ export type FirmwareBoard = {
 /**
  * Why a firmware install did not finish; `detail` says it in words.
  */
-export type FirmwareFailure = 'too-large' | 'crc' | 'no-bootloader' | 'unsupported' | 'bootloader' | 'no-release' | 'download' | 'bad-file' | 'port' | 'not-reconnected' | 'board-mismatch' | 'dfu';
+export type FirmwareFailure = 'too-large' | 'crc' | 'no-bootloader' | 'unsupported' | 'bootloader' | 'no-release' | 'download' | 'bad-file' | 'port' | 'not-reconnected' | 'board-mismatch' | 'dfu' | 'vehicle-heard';
 
 /**
  * `setup/firmware`'s file: a `.apj` or `.px4`, its bytes in base64.
@@ -17408,6 +17408,10 @@ export type Setup = {
     startedBy?: Author | null;
     step: SetupStep;
     updatedAtUs: number;
+    /**
+     * The vehicle, or `port:<device>` for a firmware install on a board
+     * that is no vehicle (FB-344).
+     */
     vehicleId: string;
     version: number;
 };
@@ -17438,10 +17442,17 @@ export type SetupConfirmParams = {
 
 /**
  * `setup/firmware`: installs firmware on a vehicle whose board is on a USB
- * port of the computer running UXDuck Desktop. Either `release` (with
- * `vehicleType`) or `file`.
+ * port of the computer running UXDuck Desktop, or on the board on
+ * `device` that is no vehicle, such as one in its bootloader with no
+ * firmware (FB-344). Either `vehicleId` or `device`, and either
+ * `release` or `file`.
  */
 export type SetupFirmwareParams = {
+    /**
+     * A serial device, as `serial/list` lists it, whose board is no
+     * vehicle. Its install is the Setup of `port:<device>`.
+     */
+    device?: string | null;
     file?: FirmwareFileParams | null;
     /**
      * A variant of the board by the firmware server's name for it.
@@ -17451,10 +17462,11 @@ export type SetupFirmwareParams = {
      * `stable`, `beta`, `dev`, or an earlier stable's version (`4.6.2`).
      */
     release?: string | null;
-    vehicleId: string;
+    vehicleId?: string | null;
     /**
-     * `copter`, `heli`, `plane`, `rover`, `sub`, `blimp` or `tracker`;
-     * with `release`, the vehicle's own type by default.
+     * `copter`, `heli`, `plane`, `rover`, `sub`, `blimp` or `tracker`,
+     * for a `release` only: the vehicle's own type by default, and
+     * needed with `device`. A `file` needs none.
      */
     vehicleType?: string | null;
 };
@@ -17472,9 +17484,16 @@ export type SetupParams = {
 };
 
 /**
- * `setup/firmwareReleases`: what can be installed on a vehicle.
+ * `setup/firmwareReleases`: what can be installed on a vehicle, or on
+ * the board on `device` that is no vehicle. Either `vehicleId` or
+ * `device`.
  */
 export type SetupReleasesParams = {
+    /**
+     * A serial device, as `serial/list` lists it, whose board is no
+     * vehicle.
+     */
+    device?: string | null;
     /**
      * A variant of the board by name.
      */
@@ -17483,9 +17502,9 @@ export type SetupReleasesParams = {
      * Fetch the list again rather than use the one kept.
      */
     refresh?: boolean;
-    vehicleId: string;
+    vehicleId?: string | null;
     /**
-     * The vehicle's own type by default.
+     * The vehicle's own type by default, and needed with `device`.
      */
     vehicleType?: string | null;
 };
@@ -17520,6 +17539,9 @@ export type SetupReleasesResult = {
      * Stable, beta and dev, then earlier stables, newest first.
      */
     releases: Array<FirmwareRelease>;
+    /**
+     * The vehicle, or `port:<device>` for a board that is no vehicle.
+     */
     vehicleId: string;
     /**
      * The type listed, and every type there is.

@@ -598,6 +598,9 @@ pub enum FirmwareFailure {
     BadFile,
     Port,
     NotReconnected,
+    /// A vehicle running its firmware is heard on the board's device: it is
+    /// installed from its own Setup.
+    VehicleHeard,
 }
 
 /// A firmware install: its stage and progress, what it writes, the board,
@@ -653,14 +656,22 @@ pub struct FirmwareFileParams {
 }
 
 /// `setup/firmware`: installs firmware on a vehicle whose board is on a USB
-/// port of the computer running UXDuck Desktop. Either `release` (with
-/// `vehicleType`) or `file`.
+/// port of the computer running UXDuck Desktop, or on the board on
+/// `device` that is no vehicle, such as one in its bootloader with no
+/// firmware (FB-344). Either `vehicleId` or `device`, and either
+/// `release` or `file`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupFirmwareParams {
-    pub vehicle_id: String,
-    /// `copter`, `heli`, `plane`, `rover`, `sub`, `blimp` or `tracker`;
-    /// with `release`, the vehicle's own type by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_id: Option<String>,
+    /// A serial device, as `serial/list` lists it, whose board is no
+    /// vehicle. Its install is the Setup of `port:<device>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// `copter`, `heli`, `plane`, `rover`, `sub`, `blimp` or `tracker`,
+    /// for a `release` only: the vehicle's own type by default, and
+    /// needed with `device`. A `file` needs none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vehicle_type: Option<String>,
     /// `stable`, `beta`, `dev`, or an earlier stable's version (`4.6.2`).
@@ -673,12 +684,19 @@ pub struct SetupFirmwareParams {
     pub file: Option<FirmwareFileParams>,
 }
 
-/// `setup/firmwareReleases`: what can be installed on a vehicle.
+/// `setup/firmwareReleases`: what can be installed on a vehicle, or on
+/// the board on `device` that is no vehicle. Either `vehicleId` or
+/// `device`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupReleasesParams {
-    pub vehicle_id: String,
-    /// The vehicle's own type by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_id: Option<String>,
+    /// A serial device, as `serial/list` lists it, whose board is no
+    /// vehicle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// The vehicle's own type by default, and needed with `device`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vehicle_type: Option<String>,
     /// A variant of the board by name.
@@ -729,6 +747,7 @@ pub struct FirmwareVehicleType {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupReleasesResult {
+    /// The vehicle, or `port:<device>` for a board that is no vehicle.
     pub vehicle_id: String,
     /// The type listed, and every type there is.
     pub vehicle_type: String,
@@ -795,6 +814,8 @@ pub struct SensorProgress {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Setup {
+    /// The vehicle, or `port:<device>` for a firmware install on a board
+    /// that is no vehicle (FB-344).
     pub vehicle_id: String,
     /// The row it is kept for.
     pub row: SetupRow,

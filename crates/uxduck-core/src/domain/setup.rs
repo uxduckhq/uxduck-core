@@ -526,6 +526,9 @@ pub enum FirmwareFailure {
     Port,
     /// Installed, and the vehicle was not heard again.
     NotReconnected,
+    /// A vehicle running its firmware is heard on the board's device: it is
+    /// installed from its own Setup (FB-344).
+    VehicleHeard,
 }
 
 /// A firmware install (S189, V10): its stage and progress, what it writes,
@@ -967,11 +970,31 @@ pub fn setup_id(vehicle_id: &str, row: SetupRow) -> String {
     format!("{vehicle_id}/{}", row.slug())
 }
 
+/// A firmware install on a board that is no vehicle, such as one in its
+/// bootloader with no firmware, is kept under its serial device in place
+/// of a vehicle's id (FB-344): `port:/dev/cu.usbmodem1101`.
+const PORT: &str = "port:";
+
+/// The id a firmware install on the board on `device` is kept under.
+#[must_use]
+pub fn port_key(device: &str) -> String {
+    format!("{PORT}{device}")
+}
+
+/// The serial device of a firmware install's [`port_key`], or `None` for
+/// a vehicle's id.
+#[must_use]
+pub fn port_of(vehicle_id: &str) -> Option<&str> {
+    vehicle_id.strip_prefix(PORT)
+}
+
 /// A vehicle's procedure of one row: the one running, or the last one
 /// (V2). Keyed by [`setup_id`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Setup {
+    /// The vehicle, or a [`port_key`] for a firmware install on a board
+    /// that is no vehicle.
     pub vehicle_id: String,
     pub kind: SetupKind,
     pub step: SetupStep,

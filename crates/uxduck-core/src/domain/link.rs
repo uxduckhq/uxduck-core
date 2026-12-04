@@ -14,6 +14,25 @@ pub struct UsbId {
     pub serial_number: Option<String>,
 }
 
+/// One spelling for each serial device, so two spellings of the same one
+/// match: macOS's `/dev/tty.X` is its `/dev/cu.X`, and Windows' `com3` and
+/// `\\.\COM3` are `COM3`. A path through a link, such as Linux's
+/// `/dev/serial/by-id/…`, is followed by the host before this.
+#[must_use]
+pub fn serial_device_key(device: &str) -> String {
+    if let Some(rest) = device.strip_prefix("/dev/tty.") {
+        return format!("/dev/cu.{rest}");
+    }
+    let bare = device.strip_prefix(r"\\.\").unwrap_or(device);
+    let com = bare.len() > 3
+        && bare[..3].eq_ignore_ascii_case("com")
+        && bare[3..].bytes().all(|b| b.is_ascii_digit());
+    if com {
+        return bare.to_ascii_uppercase();
+    }
+    device.to_owned()
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",

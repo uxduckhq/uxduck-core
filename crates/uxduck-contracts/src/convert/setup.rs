@@ -466,6 +466,7 @@ impl From<s::FirmwareFailure> for dto::FirmwareFailure {
             s::FirmwareFailure::BadFile => Self::BadFile,
             s::FirmwareFailure::Port => Self::Port,
             s::FirmwareFailure::NotReconnected => Self::NotReconnected,
+            s::FirmwareFailure::VehicleHeard => Self::VehicleHeard,
         }
     }
 }

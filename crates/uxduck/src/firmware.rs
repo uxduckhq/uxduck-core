@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use uxduck_core::domain::link::UsbId;
-use uxduck_core::domain::setup::{FirmwareBoard, FirmwareFailure, FirmwareStage};
+use uxduck_core::domain::setup::{FirmwareBoard, FirmwareFailure, FirmwareStage, port_of};
 use uxduck_engine::firmware::{
     FirmwarePort, FirmwareReport, InstallOrder, InstallSource, ReleasesFound, ReleasesOrder,
 };
@@ -312,6 +312,7 @@ impl Job {
     #[allow(clippy::too_many_lines, reason = "the stages, in order")]
     async fn attempt(&self, order: &InstallOrder) -> Result<(), Option<Stopped>> {
         self.stage(&order.id, FirmwareStage::Waiting, 0, 0).await;
+        let only = port_of(&order.vehicle_id).is_some() && !order.restarted;
         let (device, usb, cancel, ports) = (
             order.device.clone(),
             order.usb.clone(),
@@ -319,7 +320,7 @@ impl Job {
             self.ports.clone(),
         );
         let found = tokio::task::spawn_blocking(move || {
-            find_bootloader(&device, usb.as_ref(), &cancel, &ports, FIND_FOR)
+            find_bootloader(&device, usb.as_ref(), only, &cancel, &ports, FIND_FOR)
         })
         .await
         .map_err(|e| Some(stopped(FirmwareFailure::Port, e.to_string())))?;
@@ -613,10 +614,13 @@ fn candidate(
 }
 
 /// Looks at the ports until a bootloader answers, the time runs out or it
-/// is cancelled. An STM32 in its DFU mode is named and not used.
+/// is cancelled. An STM32 in its DFU mode is named and not used. With
+/// `only`, a board already in its bootloader on `device` (FB-344), only that
+/// device is tried: another board in its bootloader is never the one.
 fn find_bootloader(
     device: &str,
     usb: Option<&UsbId>,
+    only: bool,
     cancel: &AtomicBool,
     ports: &Ports,
     look_for: Duration,
@@ -627,7 +631,7 @@ fn find_bootloader(
             return Err(Looked::Cancelled);
         }
         let all = ports();
-        if all.iter().any(|p| {
+        if all.iter().filter(|p| !only || p.device == device).any(|p| {
             p.usb
                 .as_ref()
                 .is_some_and(|u| u.vendor_id == 0x0483 && u.product_id == 0xdf11)
@@ -639,7 +643,7 @@ fn find_bootloader(
         }
         let mut paths: Vec<String> = all
             .iter()
-            .filter(|p| candidate(p, device, usb))
+            .filter(|p| !only && candidate(p, device, usb))
             .map(|p| p.device.clone())
             .collect();
         // Its own path even when the system does not list it (a pty).
@@ -726,7 +730,7 @@ pub async fn install_on_port(
     let ports: Ports = Arc::new(uxduck_mavlink::links::serial_ports);
     let (device_owned, look_cancel) = (device.to_owned(), cancel.clone());
     let (mut found, board) = tokio::task::spawn_blocking(move || {
-        find_bootloader(&device_owned, None, &look_cancel, &ports, FIND_FOR)
+        find_bootloader(&device_owned, None, false, &look_cancel, &ports, FIND_FOR)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -893,6 +897,7 @@ mod tests {
         let found = find_bootloader(
             "/dev/nothing",
             None,
+            false,
             &AtomicBool::new(false),
             &ports,
             Duration::from_secs(1),
@@ -903,6 +908,60 @@ mod tests {
                 assert!(why.detail.contains("0483:df11"));
             }
             _ => panic!("not refused"),
+        }
+    }
+
+    /// A board in its bootloader on a pseudo-terminal, until `stop`.
+    #[cfg(unix)]
+    fn in_its_bootloader(board_id: u32, stop: &Arc<AtomicBool>) -> String {
+        use serialport::SerialPort as _;
+        use std::io::{Read as _, Write as _};
+        let (mut master, slave) = serialport::TTYPort::pair().unwrap();
+        let path = slave.name().unwrap();
+        master.set_timeout(Duration::from_millis(20)).unwrap();
+        let mut board = uxduck_mavlink::fake_bootloader::FakeBootloader::new(board_id, 1024);
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let _slave = slave;
+            let mut buffer = [0u8; 1024];
+            while !stop.load(Ordering::SeqCst) {
+                match master.read(&mut buffer) {
+                    Ok(n) if n > 0 => {
+                        let _ = master.write_all(&board.feed(&buffer[..n]));
+                    }
+                    _ => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+        });
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_board_already_in_its_bootloader_is_found_only_on_its_own_device() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let other = in_its_bootloader(9, &stop);
+        let chosen = in_its_bootloader(140, &stop);
+        // Both are ArduPilot bootloaders, the other listed first.
+        let listed = (other, chosen.clone());
+        let ports: Ports = Arc::new(move || {
+            vec![
+                port(&listed.0, 0x1209, 0x5741, None),
+                port(&listed.1, 0x1209, 0x5741, None),
+            ]
+        });
+        let found = find_bootloader(
+            &chosen,
+            None,
+            true,
+            &AtomicBool::new(false),
+            &ports,
+            Duration::from_secs(5),
+        );
+        stop.store(true, Ordering::SeqCst);
+        match found {
+            Ok((_, board)) => assert_eq!(board.board_id, 140, "another board was found"),
+            Err(Looked::Cancelled | Looked::Stopped(_)) => panic!("its bootloader was not found"),
         }
     }
 

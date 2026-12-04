@@ -17,25 +17,33 @@
 //! image larger than the flash, an armed vehicle, a board on another
 //! computer's USB and an STM32 DFU board are refused. The agent reads the
 //! releases and the installed version; it cannot install.
+//!
+//! A board that is no vehicle, such as a new or bricked one waiting in its
+//! bootloader, is installed by its serial device (FB-344): the person
+//! chooses the vehicle type, no parameters are saved and nothing is
+//! restarted, a link on that device is paused meanwhile, and the install
+//! ends once the board starts its new firmware. Its procedure is kept
+//! under [`port_key`] in place of a vehicle's id.
 
 use std::collections::BTreeMap;
 
 use base64::Engine as _;
 use serde_json::Value;
 use uxduck_contracts::dto::setup::{
-    FirmwareRelease, FirmwareVehicleType, ReleaseChannel, Setup as SetupDto, SetupFirmwareParams,
-    SetupReleasesParams, SetupReleasesResult,
+    FirmwareFileParams, FirmwareRelease, FirmwareVehicleType, ReleaseChannel, Setup as SetupDto,
+    SetupFirmwareParams, SetupReleasesParams, SetupReleasesResult,
 };
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_core::domain::command::{Command, Receipt, ReceiptStatus};
 use uxduck_core::domain::history::HistoryEvent;
-use uxduck_core::domain::link::{LinkKind, UsbId};
+use uxduck_core::domain::link::{Link, LinkKind, LinkStatus, UsbId};
 use uxduck_core::domain::setup::{
     FirmwareBoard, FirmwareFailure, FirmwareInstall, FirmwareSource, FirmwareStage, Instruction,
-    Setup, SetupKind, SetupRow, SetupStep,
+    Setup, SetupKind, SetupRow, SetupStep, port_key, port_of,
 };
 use uxduck_core::domain::vehicle::{Presence, Vehicle};
 use uxduck_mavlink::firmware::{BoardHint, Channel, FirmwareFile, Release, Releases, VehicleType};
+use uxduck_mavlink::usb_ids::{UsbKind, lookup};
 
 use super::{Order, actor, no_vehicle};
 use crate::rpc::handlers::to_value;
@@ -155,7 +163,10 @@ pub enum FirmwareReport {
 /// An install the engine follows.
 #[derive(Clone, Debug)]
 pub(crate) struct Install {
+    /// The vehicle, or the [`port_key`] of a board that is no vehicle.
     vehicle_id: String,
+    /// The serial device it installs through: one install on it at a time.
+    device: String,
     /// The link paused for it, to resume.
     link_id: String,
     paused: bool,
@@ -165,6 +176,9 @@ pub(crate) struct Install {
     started_us: Option<u64>,
     /// When the vehicle was first heard again.
     heard_us: Option<u64>,
+    /// Stopped before erasing, and why: it ends failed once the port has
+    /// let go of the board.
+    refused: Option<String>,
 }
 
 /// What the engine keeps about firmware beyond the journal.
@@ -196,6 +210,51 @@ fn desktop_only() -> ApiError {
         "Installing firmware needs UXDuck Desktop, with the board on this computer's USB.",
     )
 }
+
+fn vehicle_or_port() -> ApiError {
+    ApiError::new(
+        ErrorKind::InvalidParams,
+        "Choose a vehicle or a serial device, not both.",
+    )
+}
+
+/// The serial device asked for, trimmed.
+fn device_of(device: &str) -> Result<&str, ApiError> {
+    let device = device.trim();
+    if device.is_empty() {
+        return Err(ApiError::new(
+            ErrorKind::InvalidParams,
+            "Choose a serial device first.",
+        ));
+    }
+    Ok(device)
+}
+
+/// The type a board that is no vehicle is installed as: the person says,
+/// since nothing tells it.
+fn port_type(asked: Option<&str>) -> Result<VehicleType, ApiError> {
+    let Some(slug) = asked else {
+        return Err(ApiError::new(
+            ErrorKind::InvalidParams,
+            format!(
+                "Choose the vehicle type to install: {}.",
+                VehicleType::ALL.map(VehicleType::slug).join(", ")
+            ),
+        ));
+    };
+    VehicleType::from_slug(slug).ok_or_else(|| {
+        ApiError::new(
+            ErrorKind::InvalidValue,
+            format!(
+                "{slug} is not a vehicle type ArduPilot builds. Use {}.",
+                VehicleType::ALL.map(VehicleType::slug).join(", ")
+            ),
+        )
+    })
+}
+
+/// An STM32 board in its DFU mode, which UXDuck does not install through.
+const DFU_USB: (u16, u16) = (0x0483, 0xdf11);
 
 /// The firmware a vehicle runs now, for the list's default.
 fn own_type(vehicle: &Vehicle) -> VehicleType {
@@ -314,10 +373,27 @@ impl Engine {
         connection: ConnectionId,
         params: &SetupReleasesParams,
     ) -> Result<Value, ApiError> {
+        let vehicle_id = match (&params.vehicle_id, &params.device) {
+            (Some(id), None) => id,
+            (None, Some(device)) => {
+                let device = device_of(device)?;
+                let kind = port_type(params.vehicle_type.as_deref())?;
+                if self.setup.firmware.port.is_none() {
+                    return Err(desktop_only());
+                }
+                let hint = BoardHint {
+                    board_id: None,
+                    usb: self.usb_on(device).map(|u| (u.vendor_id, u.product_id)),
+                    platform: params.platform.clone(),
+                };
+                return self.ask_releases(connection, port_key(device), kind, hint, params.refresh);
+            }
+            _ => return Err(vehicle_or_port()),
+        };
         let vehicle = self
-            .vehicle(&params.vehicle_id)
+            .vehicle(vehicle_id)
             .cloned()
-            .ok_or_else(|| no_vehicle(&params.vehicle_id))?;
+            .ok_or_else(|| no_vehicle(vehicle_id))?;
         let kind = vehicle_type(params.vehicle_type.as_deref(), &vehicle)?;
         if self.setup.firmware.port.is_none() {
             return Err(desktop_only());
@@ -341,6 +417,20 @@ impl Engine {
             };
             return to_value(&result);
         }
+        let hint = self.board_hint(&vehicle, params.platform.clone());
+        self.ask_releases(connection, vehicle.id, kind, hint, params.refresh)
+    }
+
+    /// Asks the port for the releases of `kind` for the board of a vehicle
+    /// or a port, answered when it reports.
+    fn ask_releases(
+        &mut self,
+        connection: ConnectionId,
+        vehicle_id: String,
+        kind: VehicleType,
+        hint: BoardHint,
+        refresh: bool,
+    ) -> Result<Value, ApiError> {
         let Some((_, request_id)) = self.replying_to.take() else {
             return Err(ApiError::new(
                 ErrorKind::InvalidRequest,
@@ -348,21 +438,74 @@ impl Engine {
             ));
         };
         let id = format!("fr{}", &self.random.token()[..16]);
-        self.setup.firmware.asked.insert(
-            id.clone(),
-            (connection, request_id, vehicle.id.clone(), kind),
-        );
+        self.setup
+            .firmware
+            .asked
+            .insert(id.clone(), (connection, request_id, vehicle_id, kind));
         let order = ReleasesOrder {
             id,
-            hint: self.board_hint(&vehicle, params.platform.clone()),
+            hint,
             vehicle_type: kind,
-            refresh: params.refresh,
+            refresh,
         };
         if let Some(port) = self.setup.firmware.port.as_mut() {
             port.releases(order);
         }
         // Answered when the port reports.
         Ok(Value::Null)
+    }
+
+    /// The USB identity the system reports for a serial device, under any
+    /// spelling.
+    fn usb_on(&self, device: &str) -> Option<UsbId> {
+        let key = self.device_key(device);
+        self.system
+            .serial_ports()
+            .into_iter()
+            .find(|p| p.device == device || self.device_key(&p.device) == key)
+            .and_then(|p| p.usb)
+    }
+
+    /// Whether an install already runs through a serial device.
+    fn installing_through(&self, device: &str) -> bool {
+        let key = self.device_key(device);
+        self.setup
+            .firmware
+            .installs
+            .values()
+            .any(|i| self.device_key(&i.device) == key)
+    }
+
+    /// The links that are on and open `device`, under any spelling.
+    fn links_on(&self, device: &str, usb: Option<&UsbId>) -> Vec<Link> {
+        self.state
+            .links
+            .values()
+            .filter(|link| {
+                !matches!(
+                    link.status,
+                    LinkStatus::Disabled
+                        | LinkStatus::DisabledByLoopDetection
+                        | LinkStatus::Stopped
+                ) && self.same_device(&link.kind, device, usb)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Why a board that is no vehicle is not installed through `device`:
+    /// a vehicle running its firmware is heard on it.
+    fn heard_on(&self, device: &str) -> Option<String> {
+        let links = self.links_on(device, self.usb_on(device).as_ref());
+        let vehicle =
+            self.state.vehicles.values().find(|v| {
+                v.presence == Presence::Online && links.iter().any(|l| l.id == v.link_id)
+            })?;
+        Some(format!(
+            "{} is on {device} and its firmware runs. Install firmware from its Setup, which \
+             saves its parameters first.",
+            vehicle.name
+        ))
     }
 
     fn answer_releases(&mut self, id: &str, result: Result<ReleasesFound, String>) {
@@ -379,6 +522,15 @@ impl Engine {
                         "This list is the one kept from before: the firmware server could not be \
                          reached ({why})."
                     ))
+                } else if releases.releases.is_empty()
+                    && releases.platform.is_none()
+                    && port_of(&vehicle_id).is_some()
+                {
+                    Some(
+                        "UXDuck reads the board from its bootloader as it installs. Choose the \
+                         release to install."
+                            .to_owned(),
+                    )
                 } else if releases.releases.is_empty() && releases.platform.is_none() {
                     Some(
                         "UXDuck reads the board when it restarts it. Choose the vehicle type and \
@@ -504,6 +656,44 @@ impl Engine {
     }
 }
 
+fn not_operator() -> ApiError {
+    ApiError::new(
+        ErrorKind::CapabilityDenied,
+        "Only a person at UXDuck, in its window or its CLI, can install firmware.",
+    )
+}
+
+fn release_or_file(both: bool) -> ApiError {
+    ApiError::new(
+        ErrorKind::InvalidParams,
+        if both {
+            "Install a release or a file, not both."
+        } else {
+            "Choose a release (stable, beta, dev or a version) or a file to install."
+        },
+    )
+}
+
+fn installing_through(device: &str) -> ApiError {
+    ApiError::new(
+        ErrorKind::Busy,
+        format!("Firmware is already being installed through {device}. Wait for it to finish."),
+    )
+}
+
+/// A person's `.apj` or `.px4`, read.
+fn read_file(file: &FirmwareFileParams) -> Result<FirmwareFile, ApiError> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(file.contents.trim())
+        .map_err(|_| ApiError::new(ErrorKind::InvalidValue, "The file did not arrive whole."))?;
+    uxduck_mavlink::firmware::read_file(&bytes).map_err(|e| {
+        ApiError::new(
+            ErrorKind::InvalidValue,
+            format!("{} can't be installed: {e}.", file.name),
+        )
+    })
+}
+
 /// `setup/firmware`: checked, the parameters saved, then the vehicle
 /// restarted into its bootloader or the person asked to replug it.
 #[allow(clippy::too_many_lines, reason = "the checks, in order")]
@@ -513,15 +703,19 @@ pub(super) fn install(
     params: &SetupFirmwareParams,
     operator: bool,
 ) -> Result<Value, ApiError> {
+    let vehicle_id = match (&params.vehicle_id, &params.device) {
+        (Some(id), None) => id,
+        (None, Some(device)) => {
+            return install_on_port(engine, connection, device, params, operator);
+        }
+        _ => return Err(vehicle_or_port()),
+    };
     let vehicle = engine
-        .vehicle(&params.vehicle_id)
+        .vehicle(vehicle_id)
         .cloned()
-        .ok_or_else(|| no_vehicle(&params.vehicle_id))?;
+        .ok_or_else(|| no_vehicle(vehicle_id))?;
     if !operator {
-        return Err(ApiError::new(
-            ErrorKind::CapabilityDenied,
-            "Only a person at UXDuck, in its window or its CLI, can install firmware.",
-        ));
+        return Err(not_operator());
     }
     if engine.setup.firmware.port.is_none() {
         return Err(desktop_only());
@@ -548,6 +742,19 @@ pub(super) fn install(
         ));
     }
     let (device, usb) = engine.usb_of(&vehicle)?;
+    if engine.installing_through(&device) {
+        return Err(installing_through(&device));
+    }
+    // A board that is no vehicle is installed alone (FB-344).
+    if let Some(other) = engine
+        .setup
+        .firmware
+        .installs
+        .values()
+        .find(|i| port_of(&i.vehicle_id).is_some())
+    {
+        return Err(installing_through(&other.device));
+    }
     let online = vehicle.presence == Presence::Online;
     if online && vehicle.armed {
         return Err(ApiError::new(
@@ -566,30 +773,10 @@ pub(super) fn install(
         ));
     }
     let (source, order_source, file_board_id) = match (&params.file, &params.release) {
-        (Some(_), Some(_)) => {
-            return Err(ApiError::new(
-                ErrorKind::InvalidParams,
-                "Install a release or a file, not both.",
-            ));
-        }
-        (None, None) => {
-            return Err(ApiError::new(
-                ErrorKind::InvalidParams,
-                "Choose a release (stable, beta, dev or a version) or a file to install.",
-            ));
-        }
+        (Some(_), Some(_)) => return Err(release_or_file(true)),
+        (None, None) => return Err(release_or_file(false)),
         (Some(file), None) => {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(file.contents.trim())
-                .map_err(|_| {
-                    ApiError::new(ErrorKind::InvalidValue, "The file did not arrive whole.")
-                })?;
-            let read = uxduck_mavlink::firmware::read_file(&bytes).map_err(|e| {
-                ApiError::new(
-                    ErrorKind::InvalidValue,
-                    format!("{} can't be installed: {e}.", file.name),
-                )
-            })?;
+            let read = read_file(file)?;
             // Known from its last install: refused before anything.
             let known = engine
                 .row_setup(&vehicle.id, SetupRow::Firmware)
@@ -717,11 +904,13 @@ pub(super) fn install(
         id,
         Install {
             vehicle_id: vehicle.id.clone(),
+            device: order.device.clone(),
             link_id: vehicle.link_id.clone(),
             paused: false,
             order: Some(order),
             started_us: None,
             heard_us: None,
+            refused: None,
         },
     );
     if let Some(receipt_id) = receipt_id {
@@ -738,6 +927,169 @@ pub(super) fn install(
     } else {
         engine.begin_install(&vehicle.id);
     }
+    to_value(&SetupDto::from(&saved))
+}
+
+/// `setup/firmware` with a `device` (FB-344): a board that is no vehicle,
+/// such as a new or bricked one in its bootloader, installed through its
+/// serial device. The person chooses the vehicle type. Nothing is
+/// restarted and no parameters are saved, since there is no vehicle, and a
+/// link on the device lets go of it meanwhile. A vehicle heard on the
+/// device is installed from its own Setup instead.
+#[allow(clippy::too_many_lines, reason = "the checks, in order")]
+fn install_on_port(
+    engine: &mut Engine,
+    connection: ConnectionId,
+    device: &str,
+    params: &SetupFirmwareParams,
+    operator: bool,
+) -> Result<Value, ApiError> {
+    if !operator {
+        return Err(not_operator());
+    }
+    if engine.setup.firmware.port.is_none() {
+        return Err(desktop_only());
+    }
+    let device = device_of(device)?;
+    let usb = engine.usb_on(device);
+    if usb
+        .as_ref()
+        .is_some_and(|u| (u.vendor_id, u.product_id) == DFU_USB)
+    {
+        return Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            "This board is in its STM32 DFU mode (USB id 0483:df11), which UXDuck does not \
+             install through. Install ArduPilot's bootloader with a DFU tool such as \
+             STM32CubeProgrammer, then install here.",
+        ));
+    }
+    if let Some(heard) = engine.heard_on(device) {
+        return Err(ApiError::new(ErrorKind::InvalidValue, heard));
+    }
+    let link = engine.links_on(device, usb.as_ref()).into_iter().next();
+    // One at a time: with two, a board in its bootloader could be taken
+    // for the other.
+    if let Some(other) = engine.setup.firmware.installs.values().next() {
+        return Err(installing_through(&other.device));
+    }
+    let key = port_key(device);
+    if engine.running_setup(&key).is_some() {
+        return Err(installing_through(device));
+    }
+    let (source, order_source, file_board_id) = match (&params.file, &params.release) {
+        (Some(_), Some(_)) => return Err(release_or_file(true)),
+        (None, None) => return Err(release_or_file(false)),
+        (Some(file), None) => {
+            let read = read_file(file)?;
+            let board_id = read.board_id;
+            (
+                FirmwareSource::File {
+                    name: file.name.clone(),
+                },
+                InstallSource::File {
+                    name: file.name.clone(),
+                    file: read,
+                },
+                Some(board_id),
+            )
+        }
+        (None, Some(release)) => {
+            let kind = port_type(params.vehicle_type.as_deref())?;
+            (
+                FirmwareSource::Release {
+                    vehicle_type: kind.slug().to_owned(),
+                    release: release.trim().to_owned(),
+                    platform: params.platform.clone(),
+                },
+                InstallSource::Release {
+                    vehicle_type: kind,
+                    release: release.trim().to_owned(),
+                    platform: params.platform.clone(),
+                },
+                None,
+            )
+        }
+    };
+    // A board running its firmware shows no bootloader until it is
+    // replugged.
+    let running_firmware = usb
+        .as_ref()
+        .and_then(|u| lookup(u.vendor_id, u.product_id))
+        .is_some_and(|known| known.kind == UsbKind::FlightController);
+    let now = engine.clock.now_us();
+    let id = format!("fw{}", &engine.random.token()[..16]);
+    let setup = Setup {
+        vehicle_id: key.clone(),
+        kind: SetupKind::Firmware,
+        step: SetupStep::Starting,
+        progress: 0,
+        sensors: Vec::new(),
+        instruction: Some(if running_firmware {
+            Instruction::Replug
+        } else {
+            Instruction::KeepPlugged
+        }),
+        detail: None,
+        restart_needed: false,
+        heading: None,
+        position: None,
+        placed: false,
+        sides: None,
+        radio: None,
+        motor: None,
+        firmware: Some(FirmwareInstall {
+            stage: FirmwareStage::Waiting,
+            done: 0,
+            total: 0,
+            source,
+            before: None,
+            before_type: None,
+            board: None,
+            file_board_id,
+            platform: None,
+            version: None,
+            url: None,
+            parameters: None,
+            failure: None,
+            after: None,
+            after_type: None,
+        }),
+        airspeed: None,
+        started_by: Some(engine.author(connection)),
+        receipt_id: None,
+        started_at_us: now,
+        updated_at_us: now,
+        finished_at_us: None,
+        version: 0,
+    };
+    let actor = engine.actor(connection);
+    let saved = engine.save_setup(setup, true, actor);
+    let link_usb = link.as_ref().and_then(|l| match &l.kind {
+        LinkKind::Serial { usb, .. } => usb.clone(),
+        _ => None,
+    });
+    let order = InstallOrder {
+        id: id.clone(),
+        vehicle_id: key.clone(),
+        device: device.to_owned(),
+        usb: usb.or(link_usb),
+        source: order_source,
+        restarted: false,
+    };
+    engine.setup.firmware.installs.insert(
+        id,
+        Install {
+            vehicle_id: key.clone(),
+            device: device.to_owned(),
+            link_id: link.map(|l| l.id).unwrap_or_default(),
+            paused: false,
+            order: Some(order),
+            started_us: None,
+            heard_us: None,
+            refused: None,
+        },
+    );
+    engine.begin_install(&key);
     to_value(&SetupDto::from(&saved))
 }
 
@@ -815,9 +1167,19 @@ impl Engine {
         }
         install.paused = paused;
         let link_id = install.link_id.clone();
-        if let Some(link) = self.state.links.get(&link_id).cloned() {
-            self.links.pause(&link, paused);
+        let Some(link) = self.state.links.get(&link_id).cloned() else {
+            return;
+        };
+        // A link switched off meanwhile stays off.
+        if !paused
+            && matches!(
+                link.status,
+                LinkStatus::Disabled | LinkStatus::DisabledByLoopDetection | LinkStatus::Stopped
+            )
+        {
+            return;
         }
+        self.links.pause(&link, paused);
     }
 
     fn firmware_setup(&self, vehicle_id: &str) -> Option<Setup> {
@@ -885,6 +1247,16 @@ impl Engine {
                 let Some(install) = self.setup.firmware.installs.get(&id).cloned() else {
                     return;
                 };
+                // Checked again before erasing: a vehicle heard on the
+                // device since stops it.
+                if let Some(heard) = port_of(&install.vehicle_id).and_then(|d| self.heard_on(d)) {
+                    if let Some(entry) = self.setup.firmware.installs.get_mut(&id) {
+                        entry.refused = Some(heard);
+                    }
+                    if let Some(port) = self.setup.firmware.port.as_mut() {
+                        port.cancel(&id);
+                    }
+                }
                 let Some(mut setup) = self.firmware_setup(&install.vehicle_id) else {
                     return;
                 };
@@ -906,6 +1278,12 @@ impl Engine {
                 let Some(install) = self.setup.firmware.installs.get(&id).cloned() else {
                     return;
                 };
+                // A board that is no vehicle has nobody to hear: started,
+                // it is installed.
+                if port_of(&install.vehicle_id).is_some() {
+                    self.end_install(&install.vehicle_id, Ok(()));
+                    return;
+                }
                 self.pause_link(&id, false);
                 let now = self.clock.now_us();
                 if let Some(entry) = self.setup.firmware.installs.get_mut(&id) {
@@ -926,6 +1304,15 @@ impl Engine {
                 self.end_install(&install.vehicle_id, Err((failure, detail, file_board_id)));
             }
             FirmwareReport::Cancelled { id } => {
+                if let Some(install) = self.setup.firmware.installs.get(&id).cloned()
+                    && let Some(heard) = install.refused
+                {
+                    self.end_install(
+                        &install.vehicle_id,
+                        Err((FirmwareFailure::VehicleHeard, heard, None)),
+                    );
+                    return;
+                }
                 self.pause_link(&id, false);
                 self.setup.firmware.installs.remove(&id);
             }
@@ -1049,15 +1436,17 @@ impl Engine {
         }
     }
 
-    /// `setup/cancel` of an install: only before erasing.
-    pub(super) fn cancel_install(&mut self, vehicle: &Vehicle) -> Result<Value, ApiError> {
-        let Some(mut setup) = self
-            .firmware_setup(&vehicle.id)
-            .filter(|s| s.step.running())
-        else {
+    /// `setup/cancel` of an install on a vehicle, or on the board of a
+    /// [`port_key`], called `name`: only before erasing.
+    pub(super) fn cancel_install(
+        &mut self,
+        vehicle_id: &str,
+        name: &str,
+    ) -> Result<Value, ApiError> {
+        let Some(mut setup) = self.firmware_setup(vehicle_id).filter(|s| s.step.running()) else {
             return Err(ApiError::new(
                 ErrorKind::NotFound,
-                format!("nothing is being installed on {}", vehicle.name),
+                format!("nothing is being installed on {name}"),
             ));
         };
         let stage = setup
@@ -1068,12 +1457,11 @@ impl Engine {
             return Err(ApiError::new(
                 ErrorKind::Busy,
                 format!(
-                    "It can't be cancelled once erasing has started: {} has no firmware until it is written.",
-                    vehicle.name
+                    "It can't be cancelled once erasing has started: {name} has no firmware until it is written."
                 ),
             ));
         }
-        if let Some((id, install)) = self.install_of(&vehicle.id) {
+        if let Some((id, install)) = self.install_of(vehicle_id) {
             if install.order.is_some() {
                 // Not handed to the port yet: nothing to stop there.
                 self.setup.firmware.installs.remove(&id);
@@ -1086,8 +1474,7 @@ impl Engine {
         setup.instruction = None;
         setup.detail = Some(if stage == FirmwareStage::Restarting {
             format!(
-                "Cancelled. If {} restarted into its bootloader, unplug it and plug it back in.",
-                vehicle.name
+                "Cancelled. If {name} restarted into its bootloader, unplug it and plug it back in."
             )
         } else {
             "Cancelled: the board keeps its firmware.".to_owned()
@@ -1150,14 +1537,17 @@ impl Engine {
             }
         };
         setup.firmware = Some(firmware);
-        let event = HistoryEvent::Calibrated {
-            kind: SetupKind::Firmware,
-            succeeded: setup.step == SetupStep::Succeeded,
-            text,
-        };
-        match setup.started_by.clone() {
-            Some(author) => self.record_by(vehicle_id, event, author),
-            None => self.record(vehicle_id, event),
+        // A board that is no vehicle has no history to keep it in.
+        if port_of(vehicle_id).is_none() {
+            let event = HistoryEvent::Calibrated {
+                kind: SetupKind::Firmware,
+                succeeded: setup.step == SetupStep::Succeeded,
+                text,
+            };
+            match setup.started_by.clone() {
+                Some(author) => self.record_by(vehicle_id, event, author),
+                None => self.record(vehicle_id, event),
+            }
         }
         let succeeded = setup.step == SetupStep::Succeeded;
         self.save_setup(setup, true, actor());

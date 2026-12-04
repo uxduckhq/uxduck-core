@@ -1162,6 +1162,12 @@ pub trait System: Send {
     /// Whether this address is one of this machine's own.
     fn is_local_address(&self, host: &str) -> bool;
     fn serial_ports(&self) -> Vec<SerialPortInfo>;
+    /// The device a serial path names, its file-system links followed:
+    /// Linux's `/dev/serial/by-id/…` is `/dev/ttyACM0`. With no file
+    /// system to ask, the path as given.
+    fn serial_device(&self, device: &str) -> String {
+        device.to_owned()
+    }
     /// Holds or releases the system wake lock.
     fn wake_lock(&mut self, hold: bool);
     /// The operating system's mode that trades speed for battery, while it
@@ -1472,6 +1478,9 @@ pub struct NoSystem {
     pub controller_inputs: uxduck_contracts::dto::controller::ControllerInputsResult,
     /// What `serial_ports` answers.
     pub serial_ports: Vec<SerialPortInfo>,
+    /// Serial paths that link to a device, and the device: what
+    /// `serial_device` follows.
+    pub serial_links: Vec<(String, String)>,
 }
 
 impl System for NoSystem {
@@ -1489,6 +1498,12 @@ impl System for NoSystem {
     }
     fn serial_ports(&self) -> Vec<SerialPortInfo> {
         self.serial_ports.clone()
+    }
+    fn serial_device(&self, device: &str) -> String {
+        self.serial_links
+            .iter()
+            .find(|(path, _)| path == device)
+            .map_or_else(|| device.to_owned(), |(_, to)| to.clone())
     }
     fn wake_lock(&mut self, hold: bool) {
         self.wake_lock = hold;

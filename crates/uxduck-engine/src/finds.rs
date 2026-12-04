@@ -13,7 +13,7 @@ use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_contracts::rpc::{ClientRequest, ServerNotification};
 use uxduck_core::domain::client::Capability;
 use uxduck_core::domain::find::{Find, FindScope};
-use uxduck_core::domain::link::{LinkKind, UsbId};
+use uxduck_core::domain::link::{LinkKind, UsbId, serial_device_key};
 use uxduck_core::domain::notification::{
     Action, NotificationAction, NotificationKind, Severity, Subject,
 };
@@ -102,24 +102,33 @@ struct Detecting {
 
 /// Whether a serial link's device is `device`, by its path or by the USB
 /// identity it has, as a search for vehicles matches them.
-fn same_device(kind: &LinkKind, device: &str, usb: Option<&UsbId>) -> bool {
-    let LinkKind::Serial {
-        device: path,
-        usb: by,
-        ..
-    } = kind
-    else {
-        return false;
-    };
-    path == device
-        || by.as_ref().zip(usb).is_some_and(|(by, usb)| {
-            by.vendor_id == usb.vendor_id
-                && by.product_id == usb.product_id
-                && (by.serial_number.is_none() || by.serial_number == usb.serial_number)
-        })
-}
-
 impl Engine {
+    /// One spelling for a serial device: its file-system links followed,
+    /// then [`serial_device_key`].
+    pub(crate) fn device_key(&self, device: &str) -> String {
+        serial_device_key(&self.system.serial_device(device))
+    }
+
+    /// Whether a link opens `device`, under any spelling, or the same USB
+    /// board.
+    pub(crate) fn same_device(&self, kind: &LinkKind, device: &str, usb: Option<&UsbId>) -> bool {
+        let LinkKind::Serial {
+            device: path,
+            usb: by,
+            ..
+        } = kind
+        else {
+            return false;
+        };
+        path == device
+            || self.device_key(path) == self.device_key(device)
+            || by.as_ref().zip(usb).is_some_and(|(by, usb)| {
+                by.vendor_id == usb.vendor_id
+                    && by.product_id == usb.product_id
+                    && (by.serial_number.is_none() || by.serial_number == usb.serial_number)
+            })
+    }
+
     /// Starts listening to a serial device for its baud rate, answered
     /// later. A device a link that is on uses is refused. A flight
     /// controller on native USB, which ignores the rate, or in its
@@ -152,7 +161,9 @@ impl Engine {
                 )
             })
             .find_map(|link| match &link.kind {
-                LinkKind::Serial { baud, .. } if same_device(&link.kind, device, usb.as_ref()) => {
+                LinkKind::Serial { baud, .. }
+                    if self.same_device(&link.kind, device, usb.as_ref()) =>
+                {
                     Some((link.name.clone(), *baud))
                 }
                 _ => None,
@@ -229,7 +240,7 @@ impl Engine {
             .finding
             .detecting
             .iter()
-            .filter(|(device, d)| same_device(kind, device, d.usb.as_ref()))
+            .filter(|(device, d)| self.same_device(kind, device, d.usb.as_ref()))
             .map(|(device, _)| device.clone())
             .collect();
         for device in devices {

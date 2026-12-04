@@ -1876,15 +1876,24 @@ pub enum ClientRequest {
     /// Progress is the procedure's `firmware`; `setup/cancel` stops it only
     /// before erasing. Refused while armed, for a board on another
     /// computer, a file for another board or too large for it, and STM32
-    /// DFU boards. Only an operator's window or the CLI, never an agent or
-    /// from away. Needs `config`. Result: `Setup`.
+    /// DFU boards. With `device` in place of `vehicleId`, a board that is
+    /// no vehicle, such as a new or bricked one in its bootloader (FB-344):
+    /// a `release` needs `vehicleType` (a `file` does not), no parameters
+    /// are saved, nothing is restarted, only that device is tried, a link
+    /// on the device is paused meanwhile, and the procedure is kept under
+    /// `port:<device>`, which `setup/cancel` takes. Refused there while
+    /// another install runs, and, before erasing, for a vehicle heard on the
+    /// device under any spelling of it, which is installed from its own
+    /// Setup. Only an operator's window or the CLI,
+    /// never an agent or from away. Needs `config`. Result: `Setup`.
     #[serde(rename = "setup/firmware")]
     SetupFirmware(crate::dto::setup::SetupFirmwareParams),
     /// What can be installed on a vehicle (S189): ArduPilot's releases of
     /// its type (or `vehicleType`) for its board, stable, beta and dev
     /// first, from the firmware server's list, fetched at most once a day
-    /// unless `refresh`, and the version it runs now. Changes nothing.
-    /// Needs `read`. Result: `SetupReleasesResult`.
+    /// unless `refresh`, and the version it runs now. With `device` and
+    /// `vehicleType`, for a board that is no vehicle (FB-344). Changes
+    /// nothing. Needs `read`. Result: `SetupReleasesResult`.
     #[serde(rename = "setup/firmwareReleases")]
     SetupFirmwareReleases(crate::dto::setup::SetupReleasesParams),
     /// Gives up the vehicle's running attempt; the vehicle stays where it

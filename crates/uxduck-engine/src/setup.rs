@@ -204,14 +204,19 @@ pub(crate) fn handle(
             firmware::releases(engine, connection, &params)
         }
         ClientRequest::SetupCancel(SetupParams { vehicle_id }) => {
-            // An install is cancelled with `config`, only before erasing.
+            // An install is cancelled with `config`, only before erasing:
+            // on a board that is no vehicle by its `port:<device>` (FB-344).
+            if let Some(device) = uxduck_core::domain::setup::port_of(&vehicle_id) {
+                require(Capability::Config)?;
+                return engine.cancel_install(&vehicle_id, device);
+            }
             if let Some(vehicle) = engine.vehicle(&vehicle_id).cloned()
                 && engine
                     .current_setup(&vehicle.id)
                     .is_some_and(|s| s.kind == SetupKind::Firmware && s.step.running())
             {
                 require(Capability::Config)?;
-                return engine.cancel_install(&vehicle);
+                return engine.cancel_install(&vehicle.id, &vehicle.name);
             }
             // A motor test is stopped with `control`, as it is started.
             let motors = engine
