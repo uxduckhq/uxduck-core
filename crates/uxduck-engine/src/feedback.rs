@@ -582,9 +582,11 @@ impl Endpoints {
     }
 
     fn insert(&mut self, host: &str, port: u16) {
-        let host = normalized_host(host);
-        if !is_local(&host) {
-            self.0.entry(host).or_default().insert(port);
+        if !is_local(&written_host(host)) {
+            self.0
+                .entry(normalized_host(host))
+                .or_default()
+                .insert(port);
         }
     }
 }
@@ -626,9 +628,31 @@ impl FromIterator<(String, u16)> for Endpoints {
 /// `host` as it is compared, the same for a configured host and one in
 /// text: in lower case, Unicode letters included, and without brackets. An IPv6 address loses its
 /// scope and is written the standard way. A DNS name loses the dot that
-/// makes it absolute. Empty for a host that names nothing, such as "%",
-/// "[]" or ".".
+/// makes it absolute, and one with a letter outside ASCII is written in its
+/// IDNA (UTS 46) form, so `café.invalid`, `CAFÉ.invalid`, `cafe\u{301}.invalid`
+/// and `xn--caf-dma.invalid` are one host (UXD-311). Empty for a host that
+/// names nothing, such as "%", "[]" or ".".
 fn normalized_host(host: &str) -> String {
+    let name = written_host(host);
+    if name.is_ascii() || name.len() > IDNA_HOST_BYTES {
+        return name;
+    }
+    idna::domain_to_ascii(&name).map_or(name, |ascii| ascii.trim_end_matches('.').to_owned())
+}
+
+/// The most bytes a host can take as text before its IDNA form: a DNS name
+/// is at most 253 octets (RFC 1035), each from one character, which UTF-8
+/// writes in at most 4 bytes. A longer run of host characters names no host,
+/// and mapping it would take time quadratic in its labels' length, on log
+/// lines UXDuck does not bound (punycode).
+const IDNA_HOST_BYTES: usize = 4 * 253;
+
+/// `host` as it is compared before its IDNA form, as it was before UXD-311:
+/// in lower case, without brackets, an IPv6 address without its scope and
+/// written the standard way, and a DNS name without the dot that makes it
+/// absolute. Whether a host is this computer is read from this form, so a
+/// host such as `ｌｏｃａｌｈｏｓｔ` is still kept and left out of text.
+fn written_host(host: &str) -> String {
     let host = host
         .trim()
         .trim_start_matches('[')
@@ -637,10 +661,10 @@ fn normalized_host(host: &str) -> String {
     let address = host
         .split_once('%')
         .map_or(host.as_str(), |(address, _)| address);
-    match address.parse::<std::net::Ipv6Addr>() {
-        Ok(ip) => ip.to_string(),
-        Err(_) => host.trim_end_matches('.').to_owned(),
+    if let Ok(ip) = address.parse::<std::net::Ipv6Addr>() {
+        return ip.to_string();
     }
+    host.trim_end_matches('.').to_owned()
 }
 
 /// Whether a normalized host is this computer, or names nothing.
@@ -690,7 +714,7 @@ fn without_listener_ports(value: &mut Value) {
 fn endpoint_of(map: &serde_json::Map<String, Value>) -> Option<(&str, u16)> {
     let host = map.get("host")?.as_str()?;
     let port = u16::try_from(map.get("port")?.as_u64()?).ok()?;
-    (!is_local(&normalized_host(host))).then_some((host, port))
+    (!is_local(&written_host(host))).then_some((host, port))
 }
 
 /// Leaves endpoints out of a report (FB-267): an object's `host` with its
@@ -779,9 +803,31 @@ fn without_endpoints_where(text: &str, wanted: &dyn Fn(&str, Option<u16>) -> boo
 }
 
 /// A character that can be part of a host and its port as text writes
-/// them, a letter of any script included, as in `café.local`.
+/// them, a letter of any script included, as in `café.local`, a
+/// combining mark, as in `cafe\u{301}.local`, and the full stops IDNA reads
+/// as dots, as in `café．local` (UXD-311).
 fn host_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%')
+    c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '%') || is_dot(c) || is_mark(c)
+}
+
+/// A dot, or a full stop IDNA reads as one (U+FF0E, U+3002 and U+FF61).
+fn is_dot(c: char) -> bool {
+    c == '.' || is_wide_stop(c)
+}
+
+/// A full stop IDNA reads as a dot that is not `.`: U+FF0E, U+3002 and
+/// U+FF61, which CJK text writes with no space after it.
+fn is_wide_stop(c: char) -> bool {
+    matches!(c, '．' | '。' | '｡')
+}
+
+/// A Unicode mark, such as a combining accent, Thai's tone marks or a
+/// variation selector.
+fn is_mark(c: char) -> bool {
+    use icu_properties::CodePointMapData;
+    use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
+    !c.is_ascii()
+        && GeneralCategoryGroup::Mark.contains(CodePointMapData::<GeneralCategory>::new().get(c))
 }
 
 /// Whether `host`, as text writes it, is one of `known` at `port`, or
@@ -805,14 +851,16 @@ fn port_of(digits: &str) -> Option<u16> {
 
 /// Where the run of host characters at `start..end` names an endpoint
 /// `wanted` takes: `[host]:port`, `host:port` after a prefix such as
-/// `tcp:` or not, or `host (port N)`.
+/// `tcp:` or not, or `host (port N)`. A host is also read from after the
+/// run's last mark, as it was before marks joined a run (UXD-311), and a
+/// port's digits end before any mark or full stop after them.
 fn mention<'a>(
     text: &'a str,
     start: usize,
     end: usize,
     wanted: &dyn Fn(&str, Option<u16>) -> bool,
 ) -> Option<Range<usize>> {
-    let run = text[start..end].trim_end_matches('.');
+    let run = text[start..end].trim_end_matches(is_dot);
     let run_end = start + run.len();
     if run_end == end
         && start > 0
@@ -828,15 +876,32 @@ fn mention<'a>(
             return Some(start - 1..end + 2 + digits.len());
         }
     }
-    let hosts = |host: &'a str| [Some(host), host.rsplit_once(':').map(|(_, last)| last)];
-    if let Some((host, digits)) = run.rsplit_once(':')
-        && let Some(port) = port_of(digits)
-        && let Some(host) = hosts(host)
-            .into_iter()
-            .flatten()
-            .find(|host| wanted(host, Some(port)))
-    {
-        return Some(run_end - digits.len() - 1 - host.len()..run_end);
+    let hosts = |host: &'a str| {
+        [
+            Some(host),
+            host.rsplit_once(':').map(|(_, last)| last),
+            host.char_indices()
+                .rfind(|&(_, c)| is_mark(c))
+                .map(|(at, c)| &host[at + c.len_utf8()..]),
+            host.char_indices()
+                .rfind(|&(_, c)| is_wide_stop(c))
+                .map(|(at, c)| &host[at + c.len_utf8()..]),
+        ]
+    };
+    if let Some((host, written)) = run.rsplit_once(':') {
+        let digits = written
+            .split(|c: char| is_mark(c) || is_wide_stop(c))
+            .next()
+            .unwrap_or_default();
+        if let Some(port) = port_of(digits)
+            && let Some(host) = hosts(host)
+                .into_iter()
+                .flatten()
+                .find(|host| wanted(host, Some(port)))
+        {
+            let end = run_end - (written.len() - digits.len());
+            return Some(run_end - written.len() - 1 - host.len()..end);
+        }
     }
     let named = text[end..].strip_prefix(" (port ")?;
     let digits = &named[..named.bytes().take_while(u8::is_ascii_digit).count()];
@@ -1231,14 +1296,6 @@ fn bearer_token(text: &str, at: usize) -> Option<Range<usize>> {
 
 fn is_name_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-' | '.') || is_mark(c)
-}
-
-/// A Unicode mark, such as a combining accent or Thai's tone marks.
-fn is_mark(c: char) -> bool {
-    use icu_properties::CodePointMapData;
-    use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
-    !c.is_ascii()
-        && GeneralCategoryGroup::Mark.contains(CodePointMapData::<GeneralCategory>::new().get(c))
 }
 
 /// Text composed (NFC) and in lower case, a Turkish dotted capital I as
@@ -2714,6 +2771,119 @@ mod tests {
             "UXDuck couldn't find [endpoint]. Check the name. \
              link ready at=[endpoint] and https://[endpoint]/x, \
              café.invalid alone stays"
+        );
+    }
+
+    /// UXD-311: a configured host is left out however it is spelled: in its
+    /// IDNA form in a URL, with its accent as a combining mark in a lookup
+    /// or a log line, and the other way round.
+    #[test]
+    fn a_unicode_host_leaves_the_text_in_any_spelling() {
+        let endpoints = Endpoints::from_iter([
+            ("café.invalid".to_owned(), 45688),
+            ("xn--n-nga1b.example".to_owned(), 14550),
+        ]);
+        assert_eq!(
+            without_endpoints(
+                "GET https://xn--caf-dma.invalid/x failed. \
+                 UXDuck couldn't find CAFE\u{301}.invalid (port 45688). \
+                 tcp:cafe\u{301}.invalid:45688 closed, \
+                 https://XN--CAF-DMA.INVALID:8080/ and ünï.example:14550 and \
+                 https://u\u{308}ni\u{308}.example/. \
+                 cafe\u{301}.invalid alone stays",
+                &[&endpoints]
+            ),
+            "GET https://[endpoint]/x failed. \
+             UXDuck couldn't find [endpoint]. \
+             tcp:[endpoint] closed, \
+             https://[endpoint]/ and [endpoint] and \
+             https://[endpoint]/. \
+             cafe\u{301}.invalid alone stays"
+        );
+        assert_eq!(
+            normalized_host("CAFE\u{301}.invalid."),
+            "xn--caf-dma.invalid"
+        );
+        assert_eq!(normalized_host("café.invalid"), "xn--caf-dma.invalid");
+    }
+
+    /// UXD-311: a mark beside a host, a full stop written as IDNA reads it
+    /// and a host that maps to this computer leave the text as they did
+    /// before marks joined a host, or more.
+    #[test]
+    fn a_host_beside_a_mark_or_a_wide_stop_leaves_the_text() {
+        let endpoints = Endpoints::from_iter([
+            ("drone.local".to_owned(), 5760),
+            ("café.invalid".to_owned(), 45688),
+        ]);
+        for (given, kept) in [
+            ("\u{301}drone.local:5760", "\u{301}[endpoint]"),
+            ("1\u{20e3}drone.local:5760", "1\u{20e3}[endpoint]"),
+            ("e\u{301}drone.local:5760", "e\u{301}[endpoint]"),
+            ("x\u{301}café.invalid:45688", "x\u{301}[endpoint]"),
+            ("drone.local:5760\u{fe0f}", "[endpoint]\u{fe0f}"),
+            ("tcp:drone.local:5760\u{300}", "tcp:[endpoint]\u{300}"),
+            ("\u{301}drone.local (port 5760)", "\u{301}[endpoint]"),
+            ("café．invalid:45688", "[endpoint]"),
+            (
+                "café。invalid:45688 and café｡invalid:45688",
+                "[endpoint] and [endpoint]",
+            ),
+            (
+                "connected to café.invalid:45688。",
+                "connected to [endpoint]。",
+            ),
+            ("drone.local:5760\u{fe0f}。", "[endpoint]\u{fe0f}。"),
+            ("接続しました。drone.local:5760", "接続しました。[endpoint]"),
+            (
+                "接続しました。drone.local (port 5760)",
+                "接続しました。[endpoint]",
+            ),
+            ("drone.local:5760。次へ", "[endpoint]。次へ"),
+            ("接続｡drone.local:5760", "接続｡[endpoint]"),
+            ("drone.local:5760．x", "[endpoint]．x"),
+            ("a。b。drone.local:5760", "a。b。[endpoint]"),
+            (
+                "接続しました。café.invalid:45688",
+                "接続しました。[endpoint]",
+            ),
+            ("café.invalid:45688。次へ", "[endpoint]。次へ"),
+            ("drone.local:5760x", "drone.local:5760x"),
+        ] {
+            assert_eq!(without_endpoints(given, &[&endpoints]), kept, "{given:?}");
+        }
+        let wide = Endpoints::from_iter([
+            ("ｌｏｃａｌｈｏｓｔ".to_owned(), 5760),
+            ("１２７．０．０．１".to_owned(), 14550),
+        ]);
+        assert_eq!(
+            without_endpoints(
+                "ｌｏｃａｌｈｏｓｔ:5760 and １２７．０．０．１:14550",
+                &[&wide]
+            ),
+            "[endpoint] and [endpoint]"
+        );
+        let mut bundle = json!({ "link": { "host": "ｌｏｃａｌｈｏｓｔ", "port": 5760 } });
+        redact_endpoints(&mut bundle, &[]);
+        assert_eq!(
+            bundle,
+            json!({ "link": { "host": "[removed]", "port": "[removed]" } })
+        );
+    }
+
+    /// UXD-311: a run of host characters longer than any DNS name is not
+    /// mapped to its IDNA form, which takes time quadratic in a label's
+    /// distinct characters (punycode), and a host beside it still leaves.
+    #[test]
+    fn a_run_longer_than_a_host_is_not_mapped() {
+        let endpoints = Endpoints::from_iter([("café.invalid".to_owned(), 45688)]);
+        let label: String = ('一'..).take(999).collect();
+        let run = format!("{label}.invalid");
+        assert_eq!(normalized_host(&run), run);
+        let text = format!("{label}.{label}:45688 x{label}:45688 café.invalid:45688");
+        assert_eq!(
+            without_endpoints(&text, &[&endpoints]),
+            format!("{label}.{label}:45688 x{label}:45688 [endpoint]")
         );
     }
 

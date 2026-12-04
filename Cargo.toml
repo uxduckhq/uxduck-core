@@ -46,6 +46,10 @@ crc32fast = "1.5"
 lzma-rs = "0.3"
 # ArduPilot's apm.pdef.xml parameter definitions (S67).
 quick-xml = "0.42"
+# A host in feedback is compared in one IDNA (UTS 46) form, however it is
+# written, and a combining mark is part of it (UXD-311). It was already in the
+# tree through url.
+idna = "1.1"
 # A login's label in feedback is read composed (NFC) and with its marks, in
 # any script (UXD-280). Both were already in the tree through url.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }

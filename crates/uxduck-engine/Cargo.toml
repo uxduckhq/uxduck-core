@@ -26,6 +26,8 @@ sha2.workspace = true
 thiserror.workspace = true
 # KML polygons and lines read into plans (S125).
 quick-xml.workspace = true
+# Configured hosts left out of feedback however they are spelled (UXD-311).
+idna.workspace = true
 # Logins' labels in feedback read in any script and spelling (UXD-280).
 icu_normalizer.workspace = true
 icu_properties.workspace = true

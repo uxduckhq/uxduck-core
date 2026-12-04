@@ -5670,6 +5670,7 @@ dependencies = [
  "futures",
  "icu_normalizer",
  "icu_properties",
+ "idna",
  "minisign",
  "minisign-verify",
  "quick-xml 0.42.0",

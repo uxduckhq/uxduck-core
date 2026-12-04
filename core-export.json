@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "47cad6ed51bf6de2c95fa7c8681fe9a969154f26",
+  "sourceCommit": "ca4e2d3610e0f2153adcf0f62554c25a28c99c7e",
   "licenseReady": true,
   "files": [
     {
@@ -51,12 +51,12 @@
     },
     {
       "path": "Cargo.lock",
-      "sha256": "a0a44c8339c17fe7a3e0962a4bcf3f4b4e91f2092059ca6abd36b835c2913462",
+      "sha256": "a8297fa071089bf4fdddfb5a04d2a55079085ad8191444ddf8db668c7901f779",
       "executable": false
     },
     {
       "path": "Cargo.toml",
-      "sha256": "b4d962130816d737c47c67105b3e2860ad7fb8b087646350aa482eca52fc6e11",
+      "sha256": "d36b47819bfe67c432f80e246d8c416b6013fb5b3eb2323be6c606d8373f0642",
       "executable": false
     },
     {
@@ -6966,7 +6966,7 @@
     },
     {
       "path": "crates/uxduck-engine/Cargo.toml",
-      "sha256": "f34afb5eb443aacde87d20a538dfca85a99ef219345ad3d593dbbbc38293b952",
+      "sha256": "94a1a33c24adec8cde64f8cfb9708b578d5263635632a270902705e1b0b3c141",
       "executable": false
     },
     {
@@ -7116,7 +7116,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/feedback.rs",
-      "sha256": "8dfd17743ce5a02c824ca6f4d2640e98244f2314f10f6f39d3b328d3bae0c0bf",
+      "sha256": "f54788b077c1f85acf5570f98591792d8ba51e9f2bb9df11b44afcf3f10bdc90",
       "executable": false
     },
     {
