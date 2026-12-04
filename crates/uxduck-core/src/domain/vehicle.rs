@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::domain::link::{ParameterValues, SimBattery};
+
 /// A model the person chose to draw a vehicle with (ADR-0035 M5), in place
 /// of the one its type gives: UXDuck's own models only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,6 +244,25 @@ pub struct Vehicle {
     /// What the person said, over the evidence: simulated or real.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub simulated: Option<bool>,
+    /// The battery UXDuck gave a simulator it didn't start (FB-343), which
+    /// it tells apart only by ArduPilot's `SIM_BATT_CAP_AH` among the
+    /// parameters it downloaded. Absent for the one its parameters give
+    /// it. A simulation UXDuck started keeps its battery with its link.
+    #[serde(default, skip_serializing_if = "SimBattery::is_parameters")]
+    pub sim_battery: SimBattery,
+    /// What that simulator's battery parameters were before UXDuck first
+    /// gave it another battery (FB-343), by name, so its own battery again
+    /// puts them back. Never set for a real vehicle.
+    #[serde(default, skip_serializing_if = "ParameterValues::is_empty")]
+    pub battery_before: ParameterValues,
+    /// Its parameters, downloaded from the autopilot heard now, show it is
+    /// ArduPilot's simulator (FB-343): they hold `SIM_BATT_CAP_AH`, they
+    /// are of the boot announced since it was last heard, and no download
+    /// or change of autopilot has happened since. Going quiet, a change of
+    /// autopilot or a new download clears it. Only then does UXDuck change
+    /// the battery of a simulator it didn't start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub simulator_parameters: bool,
     pub version: u64,
 }
 

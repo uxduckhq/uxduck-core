@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "bea5c294dbf83d083c568dafa3c132c700c0c4d0",
+  "sourceCommit": "99118aadca7e5678f725a0ae54e2f1651d01c6ab",
   "licenseReady": true,
   "files": [
     {
@@ -4595,6 +4595,11 @@
       "executable": false
     },
     {
+      "path": "crates/uxduck-contracts/fixtures/sim_update.request.refill.json",
+      "sha256": "d86947bcd9b75bc8473527e7f4f5f7aa03ee18db0e1b6b9e427938570dc1a342",
+      "executable": false
+    },
+    {
       "path": "crates/uxduck-contracts/fixtures/sim_update.result.json",
       "sha256": "de98dd5fc0ac029705fd9cf85896f2b45ae2f2ac483c4f80ee618a9ce94ef6ed",
       "executable": false
@@ -6246,7 +6251,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/convert/vehicle.rs",
-      "sha256": "02e4662f61f559a934327b1d74eceefdec167ebd9e4335b485e5da3628911314",
+      "sha256": "849cf9bd9a8d4762986c582961098b57a5de3126660088492ddee187a41ba92c",
       "executable": false
     },
     {
@@ -6501,7 +6506,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/sim.rs",
-      "sha256": "177405dadc5dec1f890ff6b24475eb7a661060f3564a8a54b7cdd175aac7b0d5",
+      "sha256": "35fd62b52d2a98484376a953b5d37ea04c0d52994a41e60128d4617d8f30ea73",
       "executable": false
     },
     {
@@ -6571,7 +6576,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/vehicle.rs",
-      "sha256": "37d405067d820cdf5902d8afb6500df494191e8cad634fc4ecd1050bb0ad652e",
+      "sha256": "450a9fc793783ec6de4ae193612aa0c34776785ff66295ca22d5f4a6a345d00d",
       "executable": false
     },
     {
@@ -6601,7 +6606,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/rpc.rs",
-      "sha256": "5a0b6c79debc3522b4bc14216c4866ed7b127e88e5955409f00b20f0ae1252bf",
+      "sha256": "89083401132eaff881ea990b76990427c147343615703b4d84ea4d734a5c1421",
       "executable": false
     },
     {
@@ -6921,7 +6926,7 @@
     },
     {
       "path": "crates/uxduck-core/src/domain/vehicle.rs",
-      "sha256": "92d35ee4fdbcaee31f64d07b592c6f33306c04f46754a1ff9447ad969d19e911",
+      "sha256": "965e42266266c3166441347b86f072e5b21bf88af10999f04cb2ac68215525c5",
       "executable": false
     },
     {
@@ -6996,7 +7001,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/approvals.rs",
-      "sha256": "7039959968662dbf9fb40f9ca185d7e5a8df636ee4f297dba629d9df479110f4",
+      "sha256": "47b7aac5698748d4a7f2ddd9c1c6aeec7121af08d5b407f02efd1376ebe4aaeb",
       "executable": false
     },
     {
@@ -7051,7 +7056,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/commands.rs",
-      "sha256": "7c506f96621bea68b5377cea7fb34e3d9c6533a060bc6c134d7a16d8e9040617",
+      "sha256": "51369f03c0f8f56c4f5f26d4ece54e4ff72c9f8fd57a2f3c4d540ae9c180ce49",
       "executable": false
     },
     {
@@ -7201,7 +7206,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/lib.rs",
-      "sha256": "1508e2684aa218f31661616ab4ef8b1762407cb14f906b7f6d20e665a84f6780",
+      "sha256": "e0758be90d5134e7a76bcb625e0f7ec74e2573f36fc5a45c3acc95d57791b789",
       "executable": false
     },
     {
@@ -7296,7 +7301,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/param_definitions/saved.rs",
-      "sha256": "8eb9598c9505c142a809cc246ff5302325c8024106c489771ed6054831f87909",
+      "sha256": "cf6dc240612cbf929b9ee291ea9c8403ec326d50e923f7ba0b0974fb0547c0a9",
       "executable": false
     },
     {
@@ -7531,7 +7536,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/practice/mod.rs",
-      "sha256": "cb6cca68ec69b843e34834bec0dff2fbdfac94f273fe69d3c8a053b5984913ce",
+      "sha256": "9aea28c88cdcdc480a6eb2b9858b56b1a01fec32a19953af9864645cc7dadc61",
       "executable": false
     },
     {
@@ -7546,7 +7551,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/replay.rs",
-      "sha256": "4673105530e0424e872680933d5213aed7592e095974d1aa67fe892ec6322f68",
+      "sha256": "d0f1c74ceb891fa60baddefa91c353a81bc49b6483826639459c50a6dc7daad2",
       "executable": false
     },
     {
@@ -7666,7 +7671,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/sim.rs",
-      "sha256": "ce6fe05b79288e6807e44f875ad1e080c6131cd2d64cac69b2c739923fe08d95",
+      "sha256": "7480f412849d1ee54b0bdc6aecb156a9a91439a9c69d1be566b18a2a7ce58b4e",
       "executable": false
     },
     {
@@ -7696,12 +7701,12 @@
     },
     {
       "path": "crates/uxduck-engine/src/sync.rs",
-      "sha256": "ca534194b11fffbe4f40f46269a335d7fe24878c11956be97f3bb07f060a1997",
+      "sha256": "545827f74712537bbef864705b79284d8cde1a4cd1d36873c25a047db0f19688",
       "executable": false
     },
     {
       "path": "crates/uxduck-engine/src/telemetry.rs",
-      "sha256": "1c72ee6e5f03daf5ec3bc1780896992bacca63c7b53f8546d6fd0a9daa9fd447",
+      "sha256": "267ff39623d59bef1106065df08eee9c0b57ebd544f957bbe666fcbb37c434bb",
       "executable": false
     },
     {
@@ -7776,7 +7781,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/transfers.rs",
-      "sha256": "715dbe418d96c0a8e9d4098cc668338b52386a63d89a8bcb81ac96bb73f1d38f",
+      "sha256": "aa7bf2f8ed12fbc9cea5591bee0dbd673e9902c095bddf4328a4d544abe77c0a",
       "executable": false
     },
     {
@@ -7806,7 +7811,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/vehicles.rs",
-      "sha256": "4fde05cd99ff8c0ea7b41166bbb96ff2ebd7a41b82a15b73f1e29721329c1139",
+      "sha256": "1d241840ea8836355e4388d09c254078158b9b5f1bde4a90027206b73a654d75",
       "executable": false
     },
     {
@@ -9096,7 +9101,7 @@
     },
     {
       "path": "crates/uxduck/src/daemon/mod.rs",
-      "sha256": "0674236ac414d3b9fe2c9483ad116f2691c6f4cb4c834cb19179e5e36a2689a4",
+      "sha256": "9aafa4f6141d697c7b90d71084b6acc6a24e3c67ff4193d94fc4a0fa1f39538a",
       "executable": false
     },
     {
@@ -9936,7 +9941,7 @@
     },
     {
       "path": "packages/protocol/src/generated/types.gen.ts",
-      "sha256": "e328a0d13a05c73041f37a4d3b4e5beb387e0b171a374936c0857791e72090e7",
+      "sha256": "420a6f60410b7264ab93377d75ff7a211ddeede33ea5781a9757a17a3dc930f1",
       "executable": false
     },
     {

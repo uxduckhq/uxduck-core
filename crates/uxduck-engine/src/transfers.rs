@@ -367,6 +367,7 @@ fn set_parameter(
                 ),
             )
         })?;
+    engine.check_not_refilling_parameter(&vehicle, &params.name)?;
     let reason = params
         .reason
         .as_deref()
@@ -558,6 +559,29 @@ impl Engine {
     /// Writes a parameter for someone, with a reason, as a person's write
     /// is kept (S74): the radio calibration's values (S187). Ends in
     /// `parameter_written`, answering no one.
+    /// Whether a write of any of `names` is out to the vehicle.
+    /// Forgets a parameter write UXDuck no longer waits for, so its
+    /// vehicle isn't held as still being written to. An answer that comes
+    /// after changes nothing.
+    pub(crate) fn forget_write(&mut self, order_id: &str) {
+        self.transfers.writes.remove(order_id);
+    }
+
+    /// The vehicle and parameter of a write still out, by its order.
+    pub(crate) fn parameter_write(&self, order_id: &str) -> Option<(&str, &str)> {
+        self.transfers
+            .writes
+            .get(order_id)
+            .map(|w| (w.vehicle_id.as_str(), w.name.as_str()))
+    }
+
+    pub(crate) fn writing_parameter(&self, vehicle_id: &str, names: &[&str]) -> bool {
+        self.transfers
+            .writes
+            .values()
+            .any(|w| w.vehicle_id == vehicle_id && names.contains(&w.name.as_str()))
+    }
+
     pub(crate) fn write_parameter_for(
         &mut self,
         actor: Actor,
@@ -708,6 +732,8 @@ impl Engine {
         set.status = TransferStatus::Downloading;
         set.detail = None;
         self.commit_as(daemon(), Change::ParameterSetUpserted { set });
+        // They may come from another autopilot now (FB-343).
+        self.simulator_parameters_lost(vehicle_id);
         self.links.transfer(TransferOrder::DownloadParameters {
             vehicle_id: vehicle_id.to_owned(),
         });
@@ -839,6 +865,7 @@ impl Engine {
             if restarted && set.boot_instant_us.take().is_some() {
                 self.commit_as(daemon(), Change::ParameterSetUpserted { set });
             }
+            self.simulator_parameters_shown(&vehicle.id);
             return;
         }
         let set = self.parameter_set(&vehicle.id);
@@ -879,6 +906,9 @@ impl Engine {
             self.transfers.boot_reads.insert(vehicle.id.clone());
             self.download_mission(&vehicle.id);
         }
+        // The parameters it holds stand for this boot, announced as it is
+        // heard (FB-343).
+        self.simulator_parameters_shown(&vehicle.id);
     }
 
     /// MAVLink's autopilot component took the vehicle over from the one it
@@ -888,6 +918,7 @@ impl Engine {
     /// nothing restarted.
     pub fn autopilot_changed(&mut self, vehicle_id: &str) {
         self.transfers.boots.remove(vehicle_id);
+        self.simulator_parameters_lost(vehicle_id);
         let mut set = self.parameter_set(vehicle_id);
         if set.boot_instant_us.take().is_some() {
             self.commit_as(daemon(), Change::ParameterSetUpserted { set });
@@ -1031,6 +1062,9 @@ impl Engine {
         if self.parameter_set(&id).status == TransferStatus::Synced {
             self.autotune_read(&id);
         }
+        // Whether they show ArduPilot's simulator (FB-343), before its
+        // simulated battery is written.
+        self.simulator_parameters_shown(&id);
         self.sim_parameters_synced(&id);
     }
 
@@ -1253,6 +1287,8 @@ impl Engine {
         self.airspeed_written(order_id, status == WriteStatus::Accepted);
         // The ESC calibration's (S216).
         self.escs_written(order_id, status == WriteStatus::Accepted);
+        // A simulated battery's refill (FB-343).
+        self.sim_refill_written(order_id, status);
         self.written_asked(&write, status, detail.as_deref());
         if write.reply.is_some() {
             self.track_task(

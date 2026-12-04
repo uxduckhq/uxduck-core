@@ -1068,12 +1068,26 @@ impl Engine {
                         format!("give it a {capacity_mah} mAh battery")
                     }
                 });
-                let what = match (speed, battery) {
-                    (Some(speed), Some(battery)) => format!("{speed} and {battery}"),
-                    (Some(one), None) | (None, Some(one)) => one,
-                    (None, None) => "change how it runs".into(),
+                let refill = params.refill.then(|| "refill its battery".to_owned());
+                let what = [speed, battery, refill]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>();
+                let what = match what.as_slice() {
+                    [] => "change how it runs".into(),
+                    [one] => one.clone(),
+                    [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
                 };
-                format!("change a simulated vehicle: {what}")
+                let vehicle = self
+                    .vehicle(&params.id)
+                    .or_else(|| {
+                        self.state
+                            .vehicles
+                            .values()
+                            .find(|v| v.link_id == params.id)
+                    })
+                    .map_or_else(|| params.id.clone(), |v| v.name.clone());
+                format!("change the simulated vehicle {vehicle}: {what}")
             }
             ClientRequest::SimFault(params) => format!(
                 "switch {} a fault in a simulated vehicle's camera or gimbal",

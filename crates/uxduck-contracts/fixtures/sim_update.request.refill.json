@@ -1,0 +1,7 @@
+{
+  "method": "sim/update",
+  "params": {
+    "id": "3f6b8e2a-0c4d-5e91-a7b2-9d1c4e8f6a30",
+    "refill": true
+  }
+}

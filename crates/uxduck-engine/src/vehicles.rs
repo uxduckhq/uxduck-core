@@ -399,6 +399,12 @@ impl Engine {
             vehicle.hidden = false;
         }
         vehicle.presence = seen.presence;
+        // Quiet, it may come back as another autopilot at the same
+        // address, so its parameters no longer show a simulator (FB-343).
+        if seen.presence == Presence::Offline {
+            vehicle.simulator_parameters = false;
+            self.end_sim_battery_work(&vehicle.id);
+        }
         vehicle.last_heartbeat_us = seen.last_heartbeat_us;
         vehicle.armed = seen.armed;
         vehicle.mode = seen.mode;
@@ -623,6 +629,9 @@ impl Engine {
             replay_at_us: None,
             sim_evidence: false,
             simulated: None,
+            sim_battery: uxduck_core::domain::link::SimBattery::Parameters,
+            battery_before: uxduck_core::domain::link::ParameterValues::default(),
+            simulator_parameters: false,
             version: 0,
         }
     }
@@ -883,6 +892,8 @@ impl Engine {
         for before in vehicles {
             let mut vehicle = before.clone();
             vehicle.presence = Presence::Offline;
+            vehicle.simulator_parameters = false;
+            self.end_sim_battery_work(&vehicle.id);
             vehicle.dismissed = false;
             let links = &self.state.links;
             vehicle.added_links.retain(|link| links.contains_key(link));

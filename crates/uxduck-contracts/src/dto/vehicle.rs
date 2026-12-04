@@ -3,6 +3,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::dto::link::SimBattery;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Presence {
@@ -145,6 +147,19 @@ pub struct Vehicle {
     /// Absent until they say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub simulated: Option<bool>,
+    /// The battery UXDuck gave a simulator it didn't start, set with
+    /// `sim/update` (FB-343). Only a vehicle whose downloaded parameters
+    /// have ArduPilot's `SIM_BATT_CAP_AH` takes one. Absent for the one its
+    /// parameters give it, and for a simulation UXDuck started, which keeps
+    /// its battery with its link.
+    #[serde(default, skip_serializing_if = "SimBattery::is_parameters")]
+    pub sim_battery: SimBattery,
+    /// Its parameters, downloaded from the autopilot heard now, show it is
+    /// ArduPilot's simulator (FB-343). Only then can its battery be changed
+    /// or refilled when UXDuck didn't start it. Absent while it is quiet,
+    /// while its parameters download again, and after its autopilot changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub simulator_parameters: bool,
     #[schemars(schema_with = "crate::safe::integer")]
     pub version: u64,
 }

@@ -155,6 +155,8 @@ impl From<&core::Vehicle> for dto::Vehicle {
             replay_at_us: v.replay_at_us,
             sim_evidence: v.sim_evidence,
             simulated: v.simulated,
+            sim_battery: v.sim_battery.into(),
+            simulator_parameters: v.simulator_parameters,
             labels: v.labels.clone(),
             bookmarks: v
                 .bookmarks

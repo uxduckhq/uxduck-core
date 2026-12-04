@@ -626,6 +626,19 @@ pub struct Engine {
     /// The boot each simulated vehicle's battery was last written for
     /// (FB-317), by vehicle.
     sim_battery_boots: BTreeMap<String, Option<u64>>,
+    /// The writes refilling a simulated battery (FB-343), by order: the
+    /// first gives its simulator another capacity, and once it is taken the
+    /// second gives back the one it had.
+    sim_refills: BTreeMap<String, sim::SimRefill>,
+    /// Refills waiting to tell the autopilot its battery is full (FB-343),
+    /// by vehicle.
+    sim_refill_resets: BTreeMap<String, sim::RefillReset>,
+    /// Confirmations a vehicle UXDuck didn't start is ArduPilot's simulator,
+    /// by their write order (FB-343).
+    sim_confirms: BTreeMap<String, sim::SimConfirm>,
+    /// The orders of a chosen battery's writes still out (FB-343), so a
+    /// person's `BATT_CAPACITY` is held only while UXDuck's own is out.
+    sim_battery_writes: BTreeSet<String>,
     /// Real vehicles first heard in this run and not identified yet: told
     /// as added once their UID shows they are new (FB-335).
     pub(crate) unidentified_new: BTreeSet<String>,
@@ -802,6 +815,10 @@ impl Engine {
             removed_links: BTreeSet::new(),
             heard_provisionally: BTreeSet::new(),
             sim_battery_boots: BTreeMap::new(),
+            sim_refills: BTreeMap::new(),
+            sim_refill_resets: BTreeMap::new(),
+            sim_confirms: BTreeMap::new(),
+            sim_battery_writes: BTreeSet::new(),
             unidentified_new: BTreeSet::new(),
         };
         engine.started_us = engine.clock.now_us();

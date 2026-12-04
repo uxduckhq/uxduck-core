@@ -7,6 +7,7 @@
 use serde_json::{Value, json};
 use uxduck_contracts::dto::initialize::RunsIn;
 use uxduck_contracts::dto::link::{IdParams, Link as LinkDto, LinkAddParams};
+use uxduck_contracts::dto::parameter::WriteStatus;
 use uxduck_contracts::dto::sim::{
     SimBinariesResult, SimBuildParams, SimCrashParams, SimForward, SimPauseParams,
     SimPicturesResult, SimStartParams, SimUpdateParams,
@@ -14,15 +15,20 @@ use uxduck_contracts::dto::sim::{
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_contracts::rpc::ClientRequest;
 use uxduck_core::domain::client::Capability;
+use uxduck_core::domain::command::{Command, Receipt, ReceiptStatus};
+use uxduck_core::domain::history::Author;
 use uxduck_core::domain::link::{
     JET_FRAME, LaunchStage, Link, LinkKind, LinkStatus, PayloadProfile, SCENERY_CLEAR_M,
     SimAutopilot, SimBattery, SimVehicle,
 };
+use uxduck_core::domain::notification::{NotificationKind, Severity, Subject};
 use uxduck_core::domain::parameter::{ParamKind, TransferStatus, parameter_id, same_value};
 use uxduck_core::domain::vehicle::{Presence, Vehicle};
-use uxduck_core::events::Change;
+use uxduck_core::events::{Actor, Change};
 
+use crate::commands::Raise;
 use crate::rpc::handlers::to_value;
+use crate::vehicles::data_plane;
 use crate::{ConnectionId, Engine, NO_CONNECTION};
 
 /// Simulated vehicles one installed daemon runs at once. Each is a whole
@@ -44,6 +50,35 @@ const MIN_CAPACITY_MAH: u32 = 10;
 /// carries every value as a 32-bit float, which holds each whole number
 /// only up to 2^24, so a larger capacity would reach the autopilot changed.
 const MAX_CAPACITY_MAH: u32 = 16_777_216;
+
+/// ArduPilot's simulated battery capacity, in Ah (FB-317). Only ArduPilot's
+/// simulator (SITL) has `SIM_` parameters, never a real ArduPilot, so it is
+/// what tells a simulator UXDuck didn't start from a real vehicle (FB-343).
+/// A change to it starts the simulator's battery full again: SITL compares
+/// it with its battery's capacity on each step and sets the charge afresh
+/// when they differ (`SITL::Battery::maybe_reset`, `Frame::current_and_voltage`
+/// in ArduPilot 4.7).
+const SIM_BATTERY: &str = "SIM_BATT_CAP_AH";
+
+/// Why a refill writes to the vehicle, in its parameter history.
+const REFILLING: &str = "refilling the simulated battery";
+
+/// Why `SIM_BATT_CAP_AH` is written back unchanged, in its parameter history.
+const CONFIRMING: &str = "confirming it is ArduPilot's simulator";
+
+/// How long after a refill fills the simulator's battery its voltage has
+/// to read above the autopilot's failsafe voltages before the autopilot is
+/// told the battery is full (FB-343). ArduPilot reads its battery ten times
+/// a second, so by then it has read the filled battery many times over: a
+/// voltage still low then didn't come back.
+const REFILL_VOLTAGE_WAIT_US: u64 = 2_000_000;
+
+/// How long a confirmation that a vehicle is ArduPilot's simulator, or a
+/// step of a refill, waits for its write to end (FB-343): well past a
+/// parameter write's own retries (three tries of 1.5 s), so it only ends
+/// one whose write was replaced or lost, which would otherwise hold the
+/// vehicle's battery forever.
+const SIM_WRITE_EXPIRY_US: u64 = 30_000_000;
 
 /// The heights a simulated vehicle may start in the air at (S33), in metres
 /// above the ground.
@@ -980,6 +1015,11 @@ pub(crate) fn update(
     connection: ConnectionId,
     params: &SimUpdateParams,
 ) -> Result<Value, ApiError> {
+    if !engine.state.links.contains_key(&params.id)
+        && let Some(vehicle) = engine.vehicle(&params.id).cloned()
+    {
+        return update_outside(engine, connection, params, vehicle);
+    }
     let not_found = || {
         ApiError::new(
             ErrorKind::NotFound,
@@ -1025,6 +1065,8 @@ pub(crate) fn update(
             ));
         }
     }
+    check_not_refilling(engine, params, vehicle.as_ref())?;
+    let refill = check_refill(engine, params, vehicle.as_ref(), px4)?;
     let new_speedup = params.speedup.filter(|s| *s != speedup.unwrap_or(1));
     if let Some(next) = new_speedup {
         *speedup = (next != 1).then_some(next);
@@ -1052,19 +1094,277 @@ pub(crate) fn update(
                 engine.write_sim_battery(connection, &vehicle.id);
             }
         }
-        return to_value(&LinkDto::from(&link));
-    }
-    link.version += 1;
-    engine.commit(connection, Change::LinkUpserted { link: link.clone() });
-    if let Some(vehicle) = vehicle.filter(|v| v.presence == Presence::Online) {
-        if new_speedup.is_some() {
-            engine.write_sim_speedup(connection, &vehicle);
+    } else {
+        link.version += 1;
+        engine.commit(connection, Change::LinkUpserted { link: link.clone() });
+        if let Some(vehicle) = vehicle.filter(|v| v.presence == Presence::Online) {
+            if new_speedup.is_some() {
+                engine.write_sim_speedup(connection, &vehicle);
+            }
+            if new_battery.is_some() {
+                engine.write_sim_battery(connection, &vehicle.id);
+            }
         }
-        if new_battery.is_some() {
+    }
+    if let Some(refill) = refill {
+        engine.refill_sim_battery(connection, refill);
+    }
+    to_value(&LinkDto::from(&link))
+}
+
+/// A simulator UXDuck didn't start, such as `sim_vehicle.py` over TCP or
+/// UDP (FB-343): to UXDuck an ordinary vehicle, taken by its id. Only its
+/// battery changes, and only while its downloaded parameters show it is
+/// ArduPilot's simulator. Its battery is kept with the vehicle and written
+/// as one UXDuck started is.
+fn update_outside(
+    engine: &mut Engine,
+    connection: ConnectionId,
+    params: &SimUpdateParams,
+    mut vehicle: Vehicle,
+) -> Result<Value, ApiError> {
+    let link = engine
+        .state
+        .links
+        .get(&vehicle.link_id)
+        .cloned()
+        .ok_or_else(|| {
+            ApiError::new(ErrorKind::NotFound, format!("{} has no link", vehicle.name))
+        })?;
+    if matches!(link.kind, LinkKind::Simulator { .. }) {
+        let by_link = SimUpdateParams {
+            id: link.id,
+            ..params.clone()
+        };
+        return update(engine, connection, &by_link);
+    }
+    check_outside(engine, &vehicle)?;
+    engine.writable_vehicle(&vehicle.id)?;
+    if params.speedup.is_some() {
+        return Err(invalid(format!(
+            "UXDuck didn't start {}, so it changes only its battery. Change its speed where it was started",
+            vehicle.name
+        )));
+    }
+    check_not_refilling(engine, params, Some(&vehicle))?;
+    let refill = check_refill(engine, params, Some(&vehicle), false)?;
+    if let Some(next) = params.battery.map(SimBattery::from) {
+        check_battery(SimAutopilot::Ardupilot, next)?;
+        if next != vehicle.sim_battery {
+            vehicle.sim_battery = next;
+            vehicle.version += 1;
+            engine.commit(
+                connection,
+                Change::VehicleUpserted {
+                    vehicle: vehicle.clone(),
+                },
+            );
+        }
+        if vehicle.presence == Presence::Online {
             engine.write_sim_battery(connection, &vehicle.id);
         }
     }
+    if let Some(refill) = refill {
+        engine.refill_sim_battery(connection, refill);
+    }
     to_value(&LinkDto::from(&link))
+}
+
+/// Refuses a vehicle UXDuck didn't start unless its downloaded parameters
+/// show it is ArduPilot's simulator (FB-343): never by its link, its name
+/// or what a person said of it.
+fn check_outside(engine: &Engine, vehicle: &Vehicle) -> Result<(), ApiError> {
+    if engine.simulator_parameters(&vehicle.id) {
+        return Ok(());
+    }
+    let name = &vehicle.name;
+    let synced = engine.parameter_set(&vehicle.id).status == TransferStatus::Synced;
+    let held = engine
+        .state
+        .parameters
+        .contains_key(&parameter_id(&vehicle.id, SIM_BATTERY));
+    Err(invalid(if vehicle.presence != Presence::Online {
+        format!(
+            "UXDuck didn't start {name}, and doesn't hear it now. UXDuck changes the battery of a vehicle it didn't start only while it hears it"
+        )
+    } else if !synced {
+        format!(
+            "UXDuck didn't start {name}, and its parameters haven't finished downloading. UXDuck changes the battery of a vehicle it didn't start only once its parameters show it is ArduPilot's simulator"
+        )
+    } else if !held {
+        format!(
+            "UXDuck didn't start {name}, and its parameters have no {SIM_BATTERY}, which only ArduPilot's simulator has. UXDuck changes the battery of a vehicle it didn't start only when it is a simulator"
+        )
+    } else {
+        format!(
+            "UXDuck didn't start {name}, and can't tell its parameters are from the autopilot it hears now, since it went quiet, its autopilot changed or UXDuck restarted after they downloaded. Refresh its parameters, and UXDuck changes its battery once they show ArduPilot's simulator"
+        )
+    }))
+}
+
+/// What a refill of a simulated battery does (FB-343).
+#[derive(Debug)]
+pub(crate) struct Refill {
+    vehicle_id: String,
+    /// `SIM_BATT_CAP_AH` as UXDuck holds it, and its kind.
+    own: (f64, ParamKind),
+    /// The simulator's battery capacity, when it runs down
+    /// (`SIM_BATT_CAP_AH` above 0).
+    simulator: Option<f64>,
+    /// The autopilot counts a capacity down (`BATT_CAPACITY` above 0).
+    counted: bool,
+}
+
+/// One of a refill's writes to `SIM_BATT_CAP_AH`, waiting for the vehicle.
+#[derive(Debug)]
+pub(crate) struct SimRefill {
+    vehicle_id: String,
+    /// When this step's write was sent, on the engine's clock.
+    since_us: u64,
+    step: RefillStep,
+    /// The simulator's battery capacity, when it runs down.
+    simulator: Option<f64>,
+    /// The autopilot counts the battery's capacity down, so it is told the
+    /// battery is full once the simulator's reads full.
+    counted: bool,
+    kind: ParamKind,
+    actor: Actor,
+    author: Author,
+}
+
+/// Why a confirmation that ended unanswered changed nothing (FB-343).
+const UNCONFIRMED: &str = "It didn't confirm SIM_BATT_CAP_AH, which only ArduPilot's simulator has, so it may be another autopilot now. UXDuck changed nothing on it.";
+
+/// The write a refill waits for (FB-343).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RefillStep {
+    /// Another capacity, which starts the simulator's battery full.
+    Other,
+    /// Its own capacity back. `refilled` once the simulator took the other.
+    Restore { refilled: bool },
+}
+
+/// `SIM_BATT_CAP_AH` written back unchanged, so a vehicle confirms it is
+/// ArduPilot's simulator before each change of its battery or refill
+/// (FB-343). Only that simulator has the parameter, so an autopilot that
+/// took over its address, too quickly or too seamlessly for its session to
+/// see a new boot, answers nothing. Nothing is remembered between
+/// confirmations, since such a takeover can come at any time.
+#[derive(Debug)]
+pub(crate) struct SimConfirm {
+    vehicle_id: String,
+    /// When it was asked, on the engine's clock.
+    since_us: u64,
+    then: AfterConfirm,
+    actor: Actor,
+    author: Author,
+}
+
+/// What waits for a vehicle to confirm it is ArduPilot's simulator.
+#[derive(Debug)]
+enum AfterConfirm {
+    /// Its battery choice, written then.
+    Battery,
+    Refill(Refill),
+}
+
+/// A refill waiting to tell the autopilot its battery is full (FB-343),
+/// until a battery reading taken after the simulator's battery was filled
+/// shows a voltage above the autopilot's failsafe voltages. Told before,
+/// the autopilot would raise its voltage failsafe again on its next
+/// reading, and ArduPilot keeps a failsafe once it has raised it.
+#[derive(Debug)]
+pub(crate) struct RefillReset {
+    /// When the simulator's battery was full again, on the engine's clock.
+    since_us: u64,
+    actor: Actor,
+}
+
+/// Refuses another battery while a refill runs (FB-343): the refill gives
+/// the simulator back the capacity it had, which would undo the new one.
+/// Refused too while one of its battery parameters is still being written:
+/// a newer write of a parameter replaces the one out in the vehicle's
+/// session, which then never ends.
+fn check_not_refilling(
+    engine: &Engine,
+    params: &SimUpdateParams,
+    vehicle: Option<&Vehicle>,
+) -> Result<(), ApiError> {
+    let Some(vehicle) = vehicle.filter(|_| params.battery.is_some()) else {
+        return Ok(());
+    };
+    if engine.refilling(&vehicle.id) {
+        return Err(invalid(
+            "its battery is being refilled. Choose another battery once the refill finishes",
+        ));
+    }
+    if engine.writing_parameter(&vehicle.id, &[SIM_BATTERY, "BATT_CAPACITY"]) {
+        return Err(invalid(
+            "its battery is still being written to it. Choose a battery once that finishes",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether, and how, a simulated vehicle's battery can be refilled now, if
+/// asked. ArduPilot's simulator and autopilot each hold a battery: the
+/// simulator's runs down where it has a capacity, and the autopilot counts
+/// its capacity down where it has one (a plain `ArduPlane` 4.7 simulator's
+/// battery never runs down, but its autopilot still counts). A refill fills
+/// whichever runs down, so one that never does has nothing to refill.
+fn check_refill(
+    engine: &Engine,
+    params: &SimUpdateParams,
+    vehicle: Option<&Vehicle>,
+    px4: bool,
+) -> Result<Option<Refill>, ApiError> {
+    if !params.refill {
+        return Ok(None);
+    }
+    if params.battery.is_some() {
+        return Err(invalid(
+            "a new battery starts full already. Choose a battery or refill it, not both at once",
+        ));
+    }
+    if px4 {
+        return Err(invalid("UXDuck refills ArduPilot's simulated battery only"));
+    }
+    let Some(vehicle) = vehicle.filter(|v| v.presence == Presence::Online) else {
+        return Err(invalid("its battery can be refilled while it runs"));
+    };
+    engine.writable_vehicle(&vehicle.id)?;
+    if engine.refilling(&vehicle.id) {
+        return Err(invalid("its battery is being refilled already"));
+    }
+    if engine.writing_parameter(&vehicle.id, &[SIM_BATTERY, "BATT_CAPACITY"]) {
+        return Err(invalid(
+            "its new battery is still being written to it. Refill it once that finishes",
+        ));
+    }
+    let parameter = |name: &str| {
+        engine
+            .state
+            .parameters
+            .get(&parameter_id(&vehicle.id, name))
+    };
+    let Some(own) = parameter(SIM_BATTERY).map(|p| (p.value, p.kind)) else {
+        return Err(invalid(format!(
+            "its parameters don't hold {SIM_BATTERY} yet. Refill it once they have downloaded"
+        )));
+    };
+    let simulator = Some(own.0).filter(|capacity| *capacity > 0.0);
+    let counted = parameter("BATT_CAPACITY").is_some_and(|p| p.value > 0.0);
+    if simulator.is_none() && !counted {
+        return Err(invalid(
+            "its battery is unlimited, so it never runs down and has nothing to refill",
+        ));
+    }
+    Ok(Some(Refill {
+        vehicle_id: vehicle.id.clone(),
+        own,
+        simulator,
+        counted,
+    }))
 }
 
 fn is_px4(vehicle: &Vehicle) -> bool {
@@ -1089,35 +1389,217 @@ impl Engine {
         self.write_sim_battery(NO_CONNECTION, vehicle_id);
     }
 
+    /// Whether a vehicle's downloaded parameters show it is ArduPilot's
+    /// simulator (FB-343). This alone lets UXDuck change the battery of a
+    /// vehicle it didn't start. They hold `SIM_BATT_CAP_AH`, which a real
+    /// ArduPilot doesn't have, and they were downloaded from the autopilot
+    /// heard now: since the vehicle was last heard, its boot was announced
+    /// or its parameters downloaded again (`Vehicle::simulator_parameters`),
+    /// and they still stand for that boot.
+    pub(crate) fn simulator_parameters(&self, vehicle_id: &str) -> bool {
+        self.vehicle(vehicle_id)
+            .is_some_and(|v| v.simulator_parameters)
+            && self.simulator_parameters_now(vehicle_id)
+    }
+
+    /// What `simulator_parameters` checks each time: the vehicle is heard,
+    /// and its parameters have finished downloading for the boot announced
+    /// for it and hold `SIM_BATT_CAP_AH`.
+    fn simulator_parameters_now(&self, vehicle_id: &str) -> bool {
+        let Some(vehicle) = self.vehicle(vehicle_id) else {
+            return false;
+        };
+        let set = self.parameter_set(&vehicle.id);
+        vehicle.presence == Presence::Online
+            && set.status == TransferStatus::Synced
+            && set.boot_instant_us.is_some_and(|boot| {
+                crate::transfers::same_boot(self.transfers.boots.get(&vehicle.id).copied(), boot)
+            })
+            && self
+                .state
+                .parameters
+                .contains_key(&parameter_id(&vehicle.id, SIM_BATTERY))
+    }
+
+    /// Its boot was announced or its parameters have downloaded (FB-343):
+    /// what they show now decides whether it is taken for ArduPilot's
+    /// simulator.
+    pub(crate) fn simulator_parameters_shown(&mut self, vehicle_id: &str) {
+        let shown = self.simulator_parameters_now(vehicle_id);
+        self.set_simulator_parameters(vehicle_id, shown);
+    }
+
+    /// It went quiet, its autopilot changed or its parameters download
+    /// again (FB-343): the parameters UXDuck holds may be another
+    /// autopilot's, so it isn't taken for a simulator until a boot
+    /// announcement or a download shows it is one.
+    pub(crate) fn simulator_parameters_lost(&mut self, vehicle_id: &str) {
+        self.end_sim_battery_work(vehicle_id);
+        self.set_simulator_parameters(vehicle_id, false);
+    }
+
+    fn set_simulator_parameters(&mut self, vehicle_id: &str, shown: bool) {
+        let Some(mut vehicle) = self.vehicle(vehicle_id).cloned() else {
+            return;
+        };
+        if vehicle.simulator_parameters == shown {
+            return;
+        }
+        vehicle.simulator_parameters = shown;
+        vehicle.version += 1;
+        self.commit_as(data_plane(), Change::VehicleUpserted { vehicle });
+    }
+
+    /// Refuses a write of `SIM_BATT_CAP_AH` while a refill runs (FB-343):
+    /// the refill gives the simulator its own capacity back, which would
+    /// undo it.
+    pub(crate) fn check_not_refilling_parameter(
+        &self,
+        vehicle: &Vehicle,
+        name: &str,
+    ) -> Result<(), ApiError> {
+        self.sim_battery_held(vehicle, name)
+            .map_or(Ok(()), |why| Err(invalid(why)))
+    }
+
+    /// Why `SIM_BATT_CAP_AH` can't be written to a vehicle now (FB-343): a
+    /// refill would give its own capacity back over it, and a newer write
+    /// of it replaces a confirmation's or a refill's in the vehicle's
+    /// session, which then never ends.
+    /// `BATT_CAPACITY` is held only while UXDuck's own battery, refill or
+    /// confirmation write is out, so a real autopilot's is never held.
+    pub(crate) fn sim_battery_held(&self, vehicle: &Vehicle, name: &str) -> Option<String> {
+        if name == "BATT_CAPACITY" {
+            return self
+                .sim_battery_writes
+                .iter()
+                .chain(self.sim_confirms.keys())
+                .chain(self.sim_refills.keys())
+                .filter_map(|order| self.parameter_write(order))
+                .any(|(id, written)| {
+                    id == vehicle.id && (written == SIM_BATTERY || written == "BATT_CAPACITY")
+                })
+                .then(|| {
+                    format!(
+                        "{}'s battery is still being written. Change {name} once that finishes",
+                        vehicle.name
+                    )
+                });
+        }
+        if name != SIM_BATTERY {
+            return None;
+        }
+        if self.refilling(&vehicle.id) {
+            return Some(format!(
+                "{}'s battery is being refilled. Change {name} once the refill finishes",
+                vehicle.name
+            ));
+        }
+        if self
+            .sim_confirms
+            .values()
+            .any(|c| c.vehicle_id == vehicle.id)
+        {
+            return Some(format!(
+                "{}'s battery is being changed. Change {name} once that finishes",
+                vehicle.name
+            ));
+        }
+        self.writing_parameter(&vehicle.id, &[SIM_BATTERY])
+            .then(|| {
+                format!(
+                    "{}'s {name} is still being written. Change it once that finishes",
+                    vehicle.name
+                )
+            })
+    }
+
+    /// Whether a vehicle's battery is being refilled (FB-343): one of the
+    /// refill's writes is out, or it waits to tell the autopilot.
+    pub(crate) fn refilling(&self, vehicle_id: &str) -> bool {
+        self.sim_refills
+            .values()
+            .any(|r| r.vehicle_id == vehicle_id)
+            || self
+                .sim_confirms
+                .values()
+                .any(|c| c.vehicle_id == vehicle_id && matches!(c.then, AfterConfirm::Refill(_)))
+            || self.sim_refill_resets.contains_key(vehicle_id)
+    }
+
+    /// Whether a refill may still write to or command a vehicle (FB-343),
+    /// asked again before each of its steps: it is heard, and it is a
+    /// simulation UXDuck started or its parameters still show ArduPilot's
+    /// simulator.
+    fn refill_allowed(&self, vehicle_id: &str) -> bool {
+        let Some(vehicle) = self.vehicle(vehicle_id) else {
+            return false;
+        };
+        let started = matches!(
+            self.state.links.get(&vehicle.link_id).map(|l| &l.kind),
+            Some(LinkKind::Simulator { .. })
+        );
+        vehicle.presence == Presence::Online
+            && self.writable_vehicle(vehicle_id).is_ok()
+            && (started || self.simulator_parameters(vehicle_id))
+    }
+
     /// Writes the battery its simulation is set to, where it differs from
     /// the vehicle's parameters as last read. Before the first battery it is
-    /// given, the values it had are kept with its link, and its own battery
-    /// puts them back. Parameters its build lacks are left: an older build
-    /// may not have them.
+    /// given, the values it had are kept, and its own battery puts them
+    /// back. A simulation UXDuck started keeps both with its link, and a
+    /// simulator it didn't start with its vehicle (FB-343), whose
+    /// parameters must still show it is one. Parameters its build lacks
+    /// are left: an older build may not have them.
     pub(crate) fn write_sim_battery(&mut self, connection: ConnectionId, vehicle_id: &str) {
-        let Some(vehicle) = self.state.vehicles.get(vehicle_id).cloned() else {
+        let actor = if connection == NO_CONNECTION {
+            crate::launch::actor()
+        } else {
+            self.actor(connection)
+        };
+        let author = self.author(connection);
+        self.write_sim_battery_as(actor, author, vehicle_id, false);
+    }
+
+    /// `write_sim_battery` for someone. A vehicle UXDuck didn't start first
+    /// confirms it is ArduPilot's simulator (FB-343), each time.
+    fn write_sim_battery_as(
+        &mut self,
+        actor: Actor,
+        author: Author,
+        vehicle_id: &str,
+        confirmed: bool,
+    ) {
+        let Some(mut vehicle) = self.state.vehicles.get(vehicle_id).cloned() else {
             return;
         };
         let Some(mut link) = self.state.links.get(&vehicle.link_id).cloned() else {
             return;
         };
-        let LinkKind::Simulator {
-            autopilot, battery, ..
-        } = link.kind
-        else {
-            return;
+        let started = matches!(link.kind, LinkKind::Simulator { .. });
+        let (px4, battery, kept) = match link.kind {
+            LinkKind::Simulator {
+                autopilot, battery, ..
+            } => (
+                autopilot == SimAutopilot::Px4 || is_px4(&vehicle),
+                battery,
+                link.battery_before.clone(),
+            ),
+            _ if self.simulator_parameters(vehicle_id) => {
+                (false, vehicle.sim_battery, vehicle.battery_before.clone())
+            }
+            _ => return,
         };
         let own = battery.is_parameters();
         let targets: Vec<(String, f64)> = if own {
-            link.battery_before.0.clone().into_iter().collect()
+            kept.0.clone().into_iter().collect()
         } else {
-            let px4 = autopilot == SimAutopilot::Px4 || is_px4(&vehicle);
             battery_parameters(px4, battery)
                 .into_iter()
                 .map(|(name, value)| (name.to_owned(), value))
                 .collect()
         };
-        let mut before = link.battery_before.clone();
+        let mut before = kept.clone();
         let mut writes = Vec::new();
         for (name, value) in targets {
             let Some(now) = self.state.parameters.get(&parameter_id(vehicle_id, &name)) else {
@@ -1132,25 +1614,465 @@ impl Engine {
                 writes.push((name, value, now.kind));
             }
         }
-        if before != link.battery_before {
-            link.battery_before = before;
-            link.version += 1;
-            self.commit(connection, Change::LinkUpserted { link });
+        if before == kept && writes.is_empty() {
+            return;
+        }
+        let waiting = self
+            .sim_confirms
+            .values()
+            .any(|c| c.vehicle_id == vehicle_id && matches!(c.then, AfterConfirm::Battery));
+        if waiting && !confirmed {
+            return;
+        }
+        if self.refilling(vehicle_id)
+            || self.writing_parameter(vehicle_id, &[SIM_BATTERY, "BATT_CAPACITY"])
+        {
+            self.confirm_ended(
+                vehicle_id,
+                &AfterConfirm::Battery,
+                "Its battery parameters were still being written, so UXDuck didn't write its battery over them. Choose its battery again once that finishes.",
+            );
+            return;
+        }
+        if !started && !confirmed {
+            self.confirm_simulator(vehicle_id, actor, author, AfterConfirm::Battery);
+            return;
+        }
+        if before != kept {
+            if started {
+                link.battery_before = before;
+                link.version += 1;
+                self.commit_as(actor.clone(), Change::LinkUpserted { link });
+            } else {
+                vehicle.battery_before = before;
+                vehicle.version += 1;
+                self.commit_as(actor.clone(), Change::VehicleUpserted { vehicle });
+            }
         }
         for (name, value, kind) in writes {
-            let actor = if connection == NO_CONNECTION {
-                crate::launch::actor()
-            } else {
-                self.actor(connection)
-            };
-            self.write_parameter_for(
-                actor,
-                self.author(connection),
+            let order = self.write_parameter_for(
+                actor.clone(),
+                author.clone(),
                 "the simulation's battery",
                 (vehicle_id, &name, value),
                 kind,
             );
+            self.sim_battery_writes.insert(order);
         }
+    }
+
+    /// Refills a simulated battery (FB-343). The simulator is given another
+    /// capacity and then its own back: each change starts its battery full.
+    /// The second waits until the vehicle has taken the first, so the
+    /// simulator sees both, since writes of one parameter sent together
+    /// reach it together. Then the autopilot is told its battery is full
+    /// (`MAV_CMD_BATTERY_RESET`), once a battery reading shows it is
+    /// (`sim_battery_read`). A simulator whose battery never runs down
+    /// only has the autopilot told.
+    fn refill_sim_battery(&mut self, connection: ConnectionId, refill: Refill) {
+        let actor = self.actor(connection);
+        let author = self.author(connection);
+        let vehicle_id = refill.vehicle_id.clone();
+        self.confirm_simulator(&vehicle_id, actor, author, AfterConfirm::Refill(refill));
+    }
+
+    /// A refill on a vehicle confirmed to be ArduPilot's simulator.
+    fn start_refill(&mut self, actor: Actor, author: Author, refill: Refill) {
+        let Some(own) = refill.simulator else {
+            if refill.counted {
+                self.await_battery_full(&refill.vehicle_id, actor);
+            }
+            return;
+        };
+        // A thousandth more, at least 1 mAh: told apart from the capacity as
+        // a 32-bit float, so the simulator sees a change.
+        let other = own + (own / 1000.0).max(0.001);
+        let kind = refill.own.1;
+        let order = self.write_parameter_for(
+            actor.clone(),
+            author.clone(),
+            REFILLING,
+            (&refill.vehicle_id, SIM_BATTERY, other),
+            kind,
+        );
+        self.sim_refills.insert(
+            order,
+            SimRefill {
+                vehicle_id: refill.vehicle_id,
+                since_us: self.clock.now_us(),
+                step: RefillStep::Other,
+                simulator: refill.simulator,
+                counted: refill.counted,
+                kind,
+                actor,
+                author,
+            },
+        );
+    }
+
+    /// Asks a vehicle to confirm it is ArduPilot's simulator, writing its
+    /// `SIM_BATT_CAP_AH` back unchanged, before what waits on it. A battery
+    /// choice already waiting is written as it stands once confirmed.
+    fn confirm_simulator(
+        &mut self,
+        vehicle_id: &str,
+        actor: Actor,
+        author: Author,
+        then: AfterConfirm,
+    ) {
+        if matches!(then, AfterConfirm::Battery)
+            && self
+                .sim_confirms
+                .values()
+                .any(|c| c.vehicle_id == vehicle_id && matches!(c.then, AfterConfirm::Battery))
+        {
+            return;
+        }
+        let Some(own) = self
+            .state
+            .parameters
+            .get(&parameter_id(vehicle_id, SIM_BATTERY))
+            .map(|p| (p.value, p.kind))
+        else {
+            self.confirm_ended(
+                vehicle_id,
+                &then,
+                "Its parameters no longer hold SIM_BATT_CAP_AH, so it can't confirm it is ArduPilot's simulator. UXDuck changed nothing on it.",
+            );
+            return;
+        };
+        let order = self.write_parameter_for(
+            actor.clone(),
+            author.clone(),
+            CONFIRMING,
+            (vehicle_id, SIM_BATTERY, own.0),
+            own.1,
+        );
+        self.sim_confirms.insert(
+            order,
+            SimConfirm {
+                vehicle_id: vehicle_id.to_owned(),
+                since_us: self.clock.now_us(),
+                then,
+                actor,
+                author,
+            },
+        );
+    }
+
+    /// One of a refill's or a confirmation's writes ended. Once the vehicle
+    /// confirms `SIM_BATT_CAP_AH`, what waited on it goes ahead. A refill gives
+    /// the simulator another capacity, and once it has taken that, its own
+    /// back. One that went unanswered may have reached it, so its own is
+    /// given back all the same, but the autopilot isn't told, since UXDuck
+    /// can't know its battery filled. One the vehicle refused changed
+    /// nothing, so the refill ends. Before each step the vehicle must still
+    /// be one a refill may change.
+    pub(crate) fn sim_refill_written(&mut self, order_id: &str, status: WriteStatus) {
+        self.sim_battery_writes.remove(order_id);
+        let accepted = status == WriteStatus::Accepted;
+        if let Some(confirm) = self.sim_confirms.remove(order_id) {
+            if !self.refill_allowed(&confirm.vehicle_id) {
+                self.confirm_ended(
+                    &confirm.vehicle_id,
+                    &confirm.then,
+                    "UXDuck can no longer change it, so it changed nothing on it.",
+                );
+                return;
+            }
+            if !accepted {
+                self.confirm_ended(&confirm.vehicle_id, &confirm.then, UNCONFIRMED);
+                return;
+            }
+            match confirm.then {
+                AfterConfirm::Battery => {
+                    self.write_sim_battery_as(
+                        confirm.actor,
+                        confirm.author,
+                        &confirm.vehicle_id,
+                        true,
+                    );
+                }
+                AfterConfirm::Refill(refill) => {
+                    self.start_refill(confirm.actor, confirm.author, refill);
+                }
+            }
+            return;
+        }
+        let Some(refill) = self.sim_refills.remove(order_id) else {
+            return;
+        };
+        if !self.refill_allowed(&refill.vehicle_id) {
+            return;
+        }
+        let (step, value) = match (refill.step, refill.simulator) {
+            (RefillStep::Other, Some(own)) if accepted || status == WriteStatus::Timeout => {
+                (RefillStep::Restore { refilled: accepted }, own)
+            }
+            (RefillStep::Restore { refilled: true }, _) if accepted && refill.counted => {
+                self.await_battery_full(&refill.vehicle_id, refill.actor);
+                return;
+            }
+            _ => return,
+        };
+        let order = self.write_parameter_for(
+            refill.actor.clone(),
+            refill.author.clone(),
+            REFILLING,
+            (&refill.vehicle_id, SIM_BATTERY, value),
+            refill.kind,
+        );
+        let since_us = self.clock.now_us();
+        self.sim_refills.insert(
+            order,
+            SimRefill {
+                since_us,
+                step,
+                ..refill
+            },
+        );
+    }
+
+    /// Everything changing a vehicle's battery ends (FB-343): it went
+    /// quiet, or its autopilot or parameters changed. Writes still out are
+    /// forgotten, since the vehicle's session may never answer them, so
+    /// none can hold its battery for good. Nothing waiting happens, and the
+    /// person is told.
+    pub(crate) fn end_sim_battery_work(&mut self, vehicle_id: &str) {
+        self.sim_refill_resets.remove(vehicle_id);
+        let confirms: Vec<String> = self
+            .sim_confirms
+            .iter()
+            .filter(|(_, c)| c.vehicle_id == vehicle_id)
+            .map(|(order, _)| order.clone())
+            .collect();
+        for order in confirms {
+            self.forget_write(&order);
+            if let Some(confirm) = self.sim_confirms.remove(&order) {
+                self.confirm_ended(
+                    vehicle_id,
+                    &confirm.then,
+                    "It went quiet, or its autopilot or parameters changed, before it confirmed it is ArduPilot's simulator. UXDuck changed nothing on it.",
+                );
+            }
+        }
+        let refills: Vec<String> = self
+            .sim_refills
+            .iter()
+            .filter(|(_, r)| r.vehicle_id == vehicle_id)
+            .map(|(order, _)| order.clone())
+            .collect();
+        for order in refills {
+            self.forget_write(&order);
+            self.sim_refills.remove(&order);
+            self.refill_stopped(
+                vehicle_id,
+                "It went quiet, or its autopilot or parameters changed, before its refill finished.",
+            );
+        }
+    }
+
+    /// A refill stopped partway (FB-343). Its simulator may still hold the
+    /// other capacity, a thousandth off its own, and its autopilot isn't
+    /// told its battery is full.
+    fn refill_stopped(&mut self, vehicle_id: &str, why: &str) {
+        let name = self.vehicle_name(vehicle_id);
+        self.raise(Raise {
+            severity: Severity::Warning,
+            kind: NotificationKind::Transient,
+            subject: Subject::Vehicle {
+                id: vehicle_id.to_owned(),
+            },
+            title: format!("{name}'s battery wasn't refilled"),
+            body: Some(format!(
+                "{why} UXDuck stopped it, and its {SIM_BATTERY} may be a little off its own until the next battery change."
+            )),
+            actions: Vec::new(),
+            condition: None,
+            report: None,
+        });
+    }
+
+    /// A confirmation ended without one (FB-343): nothing changes, and the
+    /// person is told why.
+    fn confirm_ended(&mut self, vehicle_id: &str, then: &AfterConfirm, why: &str) {
+        let name = self.vehicle_name(vehicle_id);
+        let title = match then {
+            AfterConfirm::Battery => format!("{name}'s battery wasn't changed"),
+            AfterConfirm::Refill(_) => format!("{name}'s battery wasn't refilled"),
+        };
+        self.raise(Raise {
+            severity: Severity::Warning,
+            kind: NotificationKind::Transient,
+            subject: Subject::Vehicle {
+                id: vehicle_id.to_owned(),
+            },
+            title,
+            body: Some(why.to_owned()),
+            actions: Vec::new(),
+            condition: None,
+            report: None,
+        });
+    }
+
+    /// The refill waits for a battery reading to show the simulator's
+    /// battery full before the autopilot is told (FB-343).
+    fn await_battery_full(&mut self, vehicle_id: &str, actor: Actor) {
+        let since_us = self.clock.now_us();
+        self.sim_refill_resets
+            .insert(vehicle_id.to_owned(), RefillReset { since_us, actor });
+    }
+
+    /// A vehicle's battery voltage, read at `time_us` (FB-343). A refill
+    /// waiting on it tells the autopilot the battery is full once a reading
+    /// taken after the simulator's battery filled is above the autopilot's
+    /// failsafe voltages (`BATT_LOW_VOLT`, `BATT_CRT_VOLT`).
+    pub(crate) fn sim_battery_read(&mut self, vehicle_id: &str, volts: f64, time_us: u64) {
+        let Some(since_us) = self.sim_refill_resets.get(vehicle_id).map(|r| r.since_us) else {
+            return;
+        };
+        if time_us <= since_us {
+            return;
+        }
+        if !self.refill_allowed(vehicle_id) {
+            self.sim_refill_resets.remove(vehicle_id);
+            return;
+        }
+        if volts <= self.failsafe_volts(vehicle_id) {
+            return;
+        }
+        if let Some(waiting) = self.sim_refill_resets.remove(vehicle_id) {
+            self.send_battery_full(&waiting.actor, vehicle_id);
+        }
+    }
+
+    /// Ends the refills whose voltage didn't come back above the
+    /// autopilot's failsafe voltages within `REFILL_VOLTAGE_WAIT_US` (FB-343),
+    /// with or without readings, and tells the person the autopilot wasn't
+    /// told. Called on the daemon's tick.
+    pub fn drive_sim_refills(&mut self) {
+        let now = self.clock.now_us();
+        let lost: Vec<String> = self
+            .sim_battery_writes
+            .iter()
+            .filter(|order| self.parameter_write(order).is_none())
+            .cloned()
+            .collect();
+        for order in lost {
+            self.sim_battery_writes.remove(&order);
+        }
+        let expired = |since_us: u64| now.saturating_sub(since_us) >= SIM_WRITE_EXPIRY_US;
+        let confirms: Vec<String> = self
+            .sim_confirms
+            .iter()
+            .filter(|(_, c)| expired(c.since_us))
+            .map(|(order, _)| order.clone())
+            .collect();
+        for order in confirms {
+            self.forget_write(&order);
+            if let Some(confirm) = self.sim_confirms.remove(&order)
+                && self.vehicle(&confirm.vehicle_id).is_some()
+            {
+                self.confirm_ended(&confirm.vehicle_id, &confirm.then, UNCONFIRMED);
+            }
+        }
+        let refills: Vec<String> = self
+            .sim_refills
+            .iter()
+            .filter(|(_, r)| expired(r.since_us))
+            .map(|(order, _)| order.clone())
+            .collect();
+        for order in refills {
+            self.forget_write(&order);
+            if let Some(refill) = self.sim_refills.remove(&order)
+                && self.vehicle(&refill.vehicle_id).is_some()
+            {
+                self.refill_stopped(
+                    &refill.vehicle_id,
+                    "It didn't answer one of the refill's writes.",
+                );
+            }
+        }
+        let ended: Vec<String> = self
+            .sim_refill_resets
+            .iter()
+            .filter(|(id, waiting)| {
+                self.vehicle(id).is_none()
+                    || now.saturating_sub(waiting.since_us) >= REFILL_VOLTAGE_WAIT_US
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for vehicle_id in ended {
+            self.sim_refill_resets.remove(&vehicle_id);
+            if !self.refill_allowed(&vehicle_id) {
+                continue;
+            }
+            let name = self.vehicle_name(&vehicle_id);
+            let failsafe = self.failsafe_volts(&vehicle_id);
+            self.raise(Raise {
+                severity: Severity::Warning,
+                kind: NotificationKind::Transient,
+                subject: Subject::Vehicle {
+                    id: vehicle_id.clone(),
+                },
+                title: format!("{name}'s simulated battery didn't fill"),
+                body: Some(format!(
+                    "Its voltage didn't read above its failsafe voltage of {failsafe:.2} V within two seconds of the refill. UXDuck didn't tell its autopilot the battery is full."
+                )),
+                actions: Vec::new(),
+                condition: None,
+                report: None,
+            });
+        }
+    }
+
+    /// The highest of the autopilot's battery failsafe voltages UXDuck
+    /// holds, or 0.
+    fn failsafe_volts(&self, vehicle_id: &str) -> f64 {
+        ["BATT_LOW_VOLT", "BATT_CRT_VOLT"]
+            .iter()
+            .filter_map(|name| self.state.parameters.get(&parameter_id(vehicle_id, name)))
+            .map(|p| p.value)
+            .fold(0.0, f64::max)
+    }
+
+    /// Tells the autopilot its first battery, the one ArduPilot's
+    /// simulator drives, is full (`MAV_CMD_BATTERY_RESET` at 100%), so it
+    /// counts its capacity down from full again.
+    fn send_battery_full(&mut self, actor: &Actor, vehicle_id: &str) {
+        let command = Command::Long {
+            command: crate::practice::BATTERY_RESET,
+            params: vec![1.0, 100.0],
+        };
+        let receipt = Receipt {
+            id: format!("rc{}", &self.random.token()[..16]),
+            vehicle_id: vehicle_id.to_owned(),
+            command: command.clone(),
+            status: ReceiptStatus::Sent,
+            detail: None,
+            reason: None,
+            preflight: Vec::new(),
+            preflight_override: None,
+            sent_without_recent_heartbeat: false,
+            forced: false,
+            attempts: 0,
+            client_id: actor.client_id.clone(),
+            operator_id: actor.operator_id.clone(),
+            sent_by: actor.identity.clone(),
+            remote: None,
+            progress: None,
+            created_at_us: self.clock.now_us(),
+            completed_at_us: None,
+            version: 1,
+        };
+        let id = receipt.id.clone();
+        self.commit_as(actor.clone(), Change::ReceiptUpserted { receipt });
+        self.links.command(crate::runtime::CommandOrder {
+            receipt_id: id,
+            vehicle_id: vehicle_id.to_owned(),
+            command,
+            force: false,
+        });
     }
 
     /// Writes the speed its simulation is set to, `SIM_SPEEDUP`.

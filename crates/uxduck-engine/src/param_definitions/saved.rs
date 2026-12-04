@@ -423,6 +423,8 @@ fn apply(
     for (name, kind, to) in writes {
         if let Some(detail) = kind.refuses(to) {
             refused.push(RefusedParam { name, detail });
+        } else if let Some(detail) = engine.sim_battery_held(&vehicle, &name) {
+            refused.push(RefusedParam { name, detail });
         } else {
             sending.push((name, kind, to));
         }

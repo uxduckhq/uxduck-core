@@ -77,6 +77,15 @@ impl Engine {
             }
         }
         self.keep_placed_position(&update);
+        // A refill waits for its simulator's battery to read full (FB-343).
+        if let Some((volts, time_us)) = update
+            .items
+            .iter()
+            .find(|i| i.key == "battery.voltage_v")
+            .and_then(|i| Some((i.value?, i.time_us)))
+        {
+            self.sim_battery_read(&vehicle_id, volts, time_us);
+        }
         let subscribers: Vec<ConnectionId> = self.telemetry_subscribers.iter().copied().collect();
         if source_observation {
             self.observe_flight_usage(&vehicle_id);

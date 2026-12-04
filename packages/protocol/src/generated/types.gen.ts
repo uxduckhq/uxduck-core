@@ -18302,8 +18302,15 @@ export type SimStartParams = {
 
 /**
  * Changes how a simulation runs while it runs (FB-317): its speed, its
- * battery or both. Kept with the simulation, so Start again keeps them.
- * Applied at once when the vehicle is up, and otherwise when it is next.
+ * battery or both, or refills its battery. Kept with the simulation, so
+ * Start again keeps them. Applied at once when the vehicle is up, and
+ * otherwise when it is next.
+ *
+ * A simulator UXDuck didn't start, such as `sim_vehicle.py` over TCP or
+ * UDP, is taken by its vehicle's id (FB-343). Only its battery can change,
+ * and only once its downloaded parameters have ArduPilot's
+ * `SIM_BATT_CAP_AH`, which no real ArduPilot has. Any other vehicle is
+ * refused.
  */
 export type SimUpdateParams = {
     /**
@@ -18311,9 +18318,19 @@ export type SimUpdateParams = {
      */
     battery?: SimBattery | null;
     /**
-     * The simulated vehicle's link, never a real vehicle's connection.
+     * The simulated vehicle's link, or a simulator's vehicle. Never a real
+     * vehicle.
      */
     id: string;
+    /**
+     * Fills its battery again now (FB-343), as it flies or on the ground:
+     * ArduPilot's simulator is given its `SIM_BATT_CAP_AH` afresh, which
+     * starts its battery full, and the autopilot is told the battery is
+     * full (`MAV_CMD_BATTERY_RESET`), so it counts down from full again.
+     * ArduPilot only, never with `battery`, and refused for a battery
+     * that never runs down.
+     */
+    refill?: boolean;
     /**
      * Times real time, 1 to 10, written to ArduPilot's `SIM_SPEEDUP`.
      * PX4 keeps the speed it started at. Absent to leave it.
@@ -21485,6 +21502,14 @@ export type Vehicle = {
      */
     seenInLog?: boolean;
     /**
+     * The battery UXDuck gave a simulator it didn't start, set with
+     * `sim/update` (FB-343). Only a vehicle whose downloaded parameters
+     * have ArduPilot's `SIM_BATT_CAP_AH` takes one. Absent for the one its
+     * parameters give it, and for a simulation UXDuck started, which keeps
+     * its battery with its link.
+     */
+    simBattery?: SimBattery;
+    /**
      * It said it is simulated: its SITL has `SIM_` parameters (ADR-0039
      * R14). Absent otherwise. A simulation of UXDuck's own is simulated by
      * its link.
@@ -21495,6 +21520,13 @@ export type Vehicle = {
      * Absent until they say.
      */
     simulated?: boolean | null;
+    /**
+     * Its parameters, downloaded from the autopilot heard now, show it is
+     * ArduPilot's simulator (FB-343). Only then can its battery be changed
+     * or refilled when UXDuck didn't start it. Absent while it is quiet,
+     * while its parameters download again, and after its autopilot changes.
+     */
+    simulatorParameters?: boolean;
     /**
      * Its length, or wingspan, in centimetres, set with `vehicle/size` for
      * the 3D map. Absent, the map draws it the size of the one its

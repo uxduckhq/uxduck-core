@@ -2248,6 +2248,9 @@ impl Engine {
                 replay_at_us: None,
                 sim_evidence: false,
                 simulated: None,
+                sim_battery: uxduck_core::domain::link::SimBattery::Parameters,
+                battery_before: uxduck_core::domain::link::ParameterValues::default(),
+                simulator_parameters: false,
                 version: 1,
             },
         };

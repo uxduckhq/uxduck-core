@@ -910,6 +910,8 @@ async fn expire_approvals(engine: EngineHandle) {
                 e.review_idle_simulations();
                 // Take-offs whose simulator has gone quiet.
                 e.drive_launches();
+                // Refills whose simulated battery didn't fill (FB-343).
+                e.drive_sim_refills();
                 // Plans flown in simulation (S293).
                 e.drive_plan_runs();
                 // Gimbals the mission has, and ones to give back (S406).

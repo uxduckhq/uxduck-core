@@ -1453,10 +1453,15 @@ impl Engine {
         }
         // Someone else's command: a simulated take-off leaves it be. The
         // simulation start's own, such as a rover's HOLD, is not.
-        // Nor does turning its gimbal, which leaves its flight alone.
+        // Nor does turning its gimbal, or telling it its battery is full
+        // (FB-343), which leave its flight alone.
         if status == ReceiptStatus::Accepted
             && receipt.client_id != crate::launch::ACTOR
             && !matches!(receipt.command, Command::Gimbal { .. })
+            && !matches!(
+                receipt.command,
+                Command::Long { command, .. } if command == crate::practice::BATTERY_RESET
+            )
         {
             self.hand_over_launch(&receipt.vehicle_id);
         }

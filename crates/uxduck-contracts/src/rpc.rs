@@ -1455,8 +1455,12 @@ pub enum ClientRequest {
     /// it started at), and its battery, unlimited for a flight longer than
     /// its battery or a capacity of your choice in mAh (ArduPilot only).
     /// Kept with the simulation, so Start again keeps them, and written to
-    /// the vehicle at once when it is up. Never a real vehicle. Control
-    /// capability, and an agent asks first. Result: `Link`.
+    /// the vehicle at once when it is up. `refill` fills an ArduPilot
+    /// simulation's battery again now (FB-343). A simulator UXDuck didn't
+    /// start is taken by its vehicle's id, and only its battery changes,
+    /// once its downloaded parameters have ArduPilot's `SIM_BATT_CAP_AH`.
+    /// Never a real vehicle. Control capability, and an agent asks first.
+    /// Result: `Link`, the simulation's or the link the vehicle is heard on.
     #[serde(rename = "sim/update")]
     SimUpdate(SimUpdateParams),
     /// Reports contact with the loaded 3D scenery. The simulation pauses

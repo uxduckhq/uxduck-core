@@ -46,7 +46,7 @@ const AT_START_CIRCLING_M: f64 = 100.0;
 /// `MAV_CMD_NAV_WAYPOINT` and `MAV_CMD_NAV_SPLINE_WAYPOINT`.
 const WAYPOINTS: [u16; 2] = [16, 82];
 /// ArduPilot's `MAV_CMD_BATTERY_RESET`: battery mask, then percentage.
-const BATTERY_RESET: u16 = 42_651;
+pub(crate) const BATTERY_RESET: u16 = 42_651;
 
 fn practice_start() -> Actor {
     Actor {
