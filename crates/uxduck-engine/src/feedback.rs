@@ -1234,7 +1234,8 @@ fn labelled_value(text: &str, at: usize, separator: usize) -> Option<Range<usize
         || text[at..].starts_with(['=', '＝']);
     let prose_word =
         !strict && word.chars().all(char::is_alphabetic) && !ends_line(&text[start + word.len()..]);
-    let line_and_column = value_at == at + separator
+    let line_and_column = name.contains('.')
+        && value_at == at + separator
         && text[at..].starts_with(':')
         && word.split_once(':').is_some_and(|(line, column)| {
             [line, column]
@@ -1353,7 +1354,15 @@ fn label_of(name: &str, ahead: &str) -> Option<Label> {
                         .rev()
                         .nth(3 * lead.chars().count())
                         .map_or(0, |(i, _)| i);
-                    folded(&ahead[from..]).ends_with(&format!("{lead} "))
+                    let mut spaced = String::new();
+                    for c in folded(&ahead[from..]).chars() {
+                        if !c.is_whitespace() {
+                            spaced.push(c);
+                        } else if !spaced.ends_with(' ') {
+                            spaced.push(' ');
+                        }
+                    }
+                    spaced.ends_with(&format!("{lead} "))
                 }
             })
         });
@@ -3447,8 +3456,9 @@ mod tests {
         );
     }
 
-    /// UXD-280: the label scrub reads a line once, so four times the text
-    /// takes about four times as long, however many labels the line holds.
+    /// UXD-280: the label scrub reads a line once, so eight times the text
+    /// takes about eight times as long, however many labels the line holds.
+    /// Time that grew with the square would take 64 times as long.
     #[test]
     fn a_long_line_of_labels_is_read_once() {
         for unit in ["key=1 ", "pass: a ", "\"tokens\": 1500, ", "x\": \"y\" "] {
@@ -3458,12 +3468,29 @@ mod tests {
                 let scrubbed = without_labelled_logins(&text);
                 (started.elapsed(), scrubbed.len())
             };
-            let (small, _) = time(1 << 20);
+            let (small, _) = time(1 << 19);
             let (large, _) = time(4 << 20);
             assert!(
-                large < small * 10,
-                "{unit:?}: 1 MB took {small:?} and 4 MB {large:?}"
+                large < small * 20,
+                "{unit:?}: 512 KB took {small:?} and 4 MB {large:?}"
             );
+        }
+    }
+
+    /// UXD-280: a line and column stay only after a file's name, so a
+    /// login of digits and a colon still goes after its label.
+    #[test]
+    fn a_line_and_column_stay_only_after_a_files_name() {
+        for (given, kept) in [
+            ("password:12:34", "password:[redacted]"),
+            ("token:4242:1234", "token:[redacted]"),
+            ("src/auth/token.ts:42:5", "src/auth/token.ts:42:5"),
+            (
+                "at refreshToken (src/auth/token.ts:42:5)",
+                "at refreshToken (src/auth/token.ts:42:5)",
+            ),
+        ] {
+            assert_eq!(scrub_text(given), kept, "{given}");
         }
     }
 

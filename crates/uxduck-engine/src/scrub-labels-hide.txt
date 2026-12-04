@@ -341,3 +341,10 @@ password＝hunter2
 password": "hunter2"
 
 {password": "hunter2", "user": "bob"}
+
+# The review of 51a0e49 (#1375) found this missed: a no-break space inside
+# a label of several words, and two spaces in one.
+
+mot de passe: hunter2
+
+mot  de passe: hunter2
