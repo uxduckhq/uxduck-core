@@ -460,6 +460,7 @@ fn read_qgc_plan(name: &str, plan: &Value, parts: &mut Parts) {
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
             parts.fence.polygons.push(FencePolygon {
+                id: None,
                 inclusion,
                 points,
                 name: None,
@@ -483,6 +484,7 @@ fn read_qgc_plan(name: &str, plan: &Value, parts: &mut Parts) {
                             .and_then(Value::as_bool)
                             .unwrap_or(true);
                         parts.fence.circles.push(FenceCircle {
+                            id: None,
                             inclusion,
                             center: LatLon {
                                 latitude_deg: lat,
@@ -694,6 +696,7 @@ fn read_fence_items(name: &str, items: &[PlanItem], fence: &mut Fence, skipped: 
             MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION | MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION => {
                 match item.params[0].filter(|r| *r > 0.0) {
                     Some(radius_m) => fence.circles.push(FenceCircle {
+                        id: None,
                         inclusion: item.command == MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION,
                         center: at,
                         radius_m,
@@ -723,6 +726,7 @@ fn read_fence_items(name: &str, items: &[PlanItem], fence: &mut Fence, skipped: 
                     continue;
                 }
                 fence.polygons.push(FencePolygon {
+                    id: None,
                     inclusion: command == MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION,
                     points: vertices
                         .iter()
@@ -766,6 +770,7 @@ fn read_fence_text(name: &str, text: &str, parts: &mut Parts) -> Result<(), Stri
     }
     parts.fence.return_point = Some(points[0]);
     parts.fence.polygons.push(FencePolygon {
+        id: None,
         inclusion: true,
         points: polygon,
         name: None,
@@ -857,6 +862,7 @@ fn read_kml(name: &str, text: &str, parts: &mut Parts) -> Result<(), String> {
                     }
                     if points.len() >= 3 {
                         parts.fence.polygons.push(FencePolygon {
+                            id: None,
                             inclusion: true,
                             points,
                             name: placemark.clone(),

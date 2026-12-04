@@ -1005,6 +1005,7 @@ impl Engine {
 
     /// The restart safety rules (ADR-0007), applied on every start.
     pub(crate) fn restore_after_restart(&mut self) {
+        crate::plans::give_fences_ids(self, &daemon());
         self.restore_companions();
         self.restore_terminals();
         // The old seven-day / 5 GB defaults did not record consent. Reset

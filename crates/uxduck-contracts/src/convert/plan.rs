@@ -77,6 +77,7 @@ mod tests {
             pattern: None,
         });
         body.fence.polygons.push(p::FencePolygon {
+            id: None,
             inclusion: true,
             points: vec![
                 p::LatLon {
@@ -88,6 +89,7 @@ mod tests {
             name: Some("Field".into()),
         });
         body.fence.circles.push(p::FenceCircle {
+            id: None,
             inclusion: false,
             center: p::LatLon {
                 latitude_deg: 1.0,

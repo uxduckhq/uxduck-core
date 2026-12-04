@@ -2038,6 +2038,7 @@ mod tests {
             PlanAutopilot::Ardupilot,
         );
         body.fence.polygons.push(FencePolygon {
+            id: None,
             inclusion: false,
             points: vec![
                 at(-35.00072, 149.00088),
@@ -2106,6 +2107,7 @@ mod tests {
         let (mut body, pattern) = field_with_a_pond(0.0);
         body.fence.polygons.clear();
         body.fence.circles.push(FenceCircle {
+            id: None,
             inclusion: false,
             center: at(-34.999_865, 149.0011),
             radius_m: 8.0,
@@ -2145,6 +2147,7 @@ mod tests {
     fn a_margin_keeps_lanes_from_the_edge_and_from_obstacles() {
         let (mut body, pattern) = field_with_a_pond(8.0);
         body.fence.circles.push(FenceCircle {
+            id: None,
             inclusion: false,
             center: at(-35.0004, 149.0004),
             radius_m: 6.0,

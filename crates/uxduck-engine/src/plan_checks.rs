@@ -502,7 +502,7 @@ pub fn about(body: &PlanBody, check: &Check) -> String {
     let index = check
         .item
         .and_then(|n| usize::try_from(n).ok()?.checked_sub(1));
-    let subject = match (check.code, index) {
+    let mut subject = match (check.code, index) {
         // A mission with a repeat can end anywhere in it: all of it, in order.
         ("no-end", Some(_)) if repeats(body) => {
             serde_json::to_value(&body.items).unwrap_or_default()
@@ -522,6 +522,22 @@ pub fn about(body: &PlanBody, check: &Check) -> String {
         ("blimp-auto", None) => serde_json::Value::Null,
         (_, None) => serde_json::to_value(body).unwrap_or_default(),
     };
+    // A fence's id is the plan's own (UXD-322): a warning is not about it,
+    // so a fence given one, or a copy's fences given new ones, keep it kept.
+    if let Some(fence) = subject.get_mut("fence") {
+        for kind in ["polygons", "circles"] {
+            for shape in fence
+                .get_mut(kind)
+                .and_then(serde_json::Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(shape) = shape.as_object_mut() {
+                    shape.remove("id");
+                }
+            }
+        }
+    }
     let fingerprint = serde_json::json!({
         "code": check.code,
         "message": check.message,
@@ -1408,6 +1424,39 @@ mod tests {
             name: None,
         });
         assert_ne!(rally(&three), was, "a rally point changed");
+
+        // A fence given its id (UXD-322), or a new one: the same warning,
+        // about the whole plan or about its rally points and fence.
+        three
+            .fence
+            .circles
+            .push(uxduck_core::domain::plan::FenceCircle {
+                id: None,
+                inclusion: true,
+                center: LatLon {
+                    latitude_deg: 0.0,
+                    longitude_deg: 0.0,
+                },
+                radius_m: 50.0,
+                name: None,
+            });
+        let whole = |plan: &PlanBody| {
+            about(
+                plan,
+                &Check {
+                    severity: Severity::Warning,
+                    code: "fence-unset",
+                    item: None,
+                    message: "the plan has a fence".into(),
+                },
+            )
+        };
+        let (was, plan_was) = (rally(&three), whole(&three));
+        three.fence.circles[0].id = Some("circle-1a2b".into());
+        assert_eq!(rally(&three), was, "a fence id given");
+        assert_eq!(whole(&three), plan_was, "a fence id given");
+        three.fence.circles[0].radius_m = 60.0;
+        assert_ne!(rally(&three), was, "a fence changed");
     }
 
     #[test]
@@ -1654,6 +1703,7 @@ mod tests {
             ]
         };
         plan.fence.polygons.push(FencePolygon {
+            id: None,
             inclusion: true,
             points: square(0.01),
             name: None,

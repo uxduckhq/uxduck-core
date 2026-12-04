@@ -7918,6 +7918,13 @@ export type FenceAction = 'report' | 'return-to-launch' | 'land' | 'brake';
 
 export type FenceCircle = {
     center: LatLon;
+    /**
+     * Its own id in the plan (UXD-322), so a selection or a menu stays on
+     * it while the fences change. Given when it is saved, kept in the plan
+     * only and never sent to the vehicle. A plan saved before ids gets
+     * them when the daemon starts.
+     */
+    id?: string | null;
     inclusion: boolean;
     /**
      * What the person called it; kept in the plan only, never sent to the vehicle.
@@ -7927,6 +7934,13 @@ export type FenceCircle = {
 };
 
 export type FencePolygon = {
+    /**
+     * Its own id in the plan (UXD-322), so a selection or a menu stays on
+     * it while the fences change. Given when it is saved, kept in the plan
+     * only and never sent to the vehicle. A plan saved before ids gets
+     * them when the daemon starts.
+     */
+    id?: string | null;
     inclusion: boolean;
     /**
      * What the person called it; kept in the plan only, never sent to the vehicle.

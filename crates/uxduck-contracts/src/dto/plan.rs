@@ -148,6 +148,12 @@ pub struct LatLon {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FencePolygon {
+    /// Its own id in the plan (UXD-322), so a selection or a menu stays on
+    /// it while the fences change. Given when it is saved, kept in the plan
+    /// only and never sent to the vehicle. A plan saved before ids gets
+    /// them when the daemon starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub inclusion: bool,
     pub points: Vec<LatLon>,
     /// What the person called it; kept in the plan only, never sent to the vehicle.
@@ -158,6 +164,12 @@ pub struct FencePolygon {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FenceCircle {
+    /// Its own id in the plan (UXD-322), so a selection or a menu stays on
+    /// it while the fences change. Given when it is saved, kept in the plan
+    /// only and never sent to the vehicle. A plan saved before ids gets
+    /// them when the daemon starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub inclusion: bool,
     pub center: LatLon,
     pub radius_m: f64,

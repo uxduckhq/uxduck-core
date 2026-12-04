@@ -220,6 +220,12 @@ pub struct LatLon {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FencePolygon {
+    /// Its own id in the plan (UXD-322), so a selection or a menu stays on
+    /// it while the fences change. Given when it is saved, kept in the plan
+    /// only and never sent to the vehicle. A plan saved before ids gets
+    /// them when the daemon starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// Inside is allowed; otherwise inside is kept out of.
     pub inclusion: bool,
     pub points: Vec<LatLon>,
@@ -231,6 +237,12 @@ pub struct FencePolygon {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FenceCircle {
+    /// Its own id in the plan (UXD-322), so a selection or a menu stays on
+    /// it while the fences change. Given when it is saved, kept in the plan
+    /// only and never sent to the vehicle. A plan saved before ids gets
+    /// them when the daemon starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub inclusion: bool,
     pub center: LatLon,
     pub radius_m: f64,
@@ -405,13 +417,14 @@ impl PlanBody {
                 size_of::<FencePolygon>()
                     + size_of_val(polygon.points.as_slice())
                     + named(&polygon.name)
+                    + named(&polygon.id)
             })
             .sum();
         let circles: usize = self
             .fence
             .circles
             .iter()
-            .map(|circle| size_of::<FenceCircle>() + named(&circle.name))
+            .map(|circle| size_of::<FenceCircle>() + named(&circle.name) + named(&circle.id))
             .sum();
         let rally: usize = self
             .rally
@@ -1050,6 +1063,7 @@ mod tests {
         };
         let mut most = waypoints(5_000, "");
         most.fence.polygons = vec![FencePolygon {
+            id: None,
             inclusion: true,
             points: vec![corner; 100],
             name: Some("Field".into()),
@@ -1149,13 +1163,14 @@ mod tests {
                 size_of::<FencePolygon>()
                     + polygon.points.capacity() * size_of::<LatLon>()
                     + named(&polygon.name)
+                    + named(&polygon.id)
             })
             .sum();
         let circles: usize = body
             .fence
             .circles
             .iter()
-            .map(|circle| size_of::<FenceCircle>() + named(&circle.name))
+            .map(|circle| size_of::<FenceCircle>() + named(&circle.name) + named(&circle.id))
             .sum();
         let rally: usize = body
             .rally
@@ -1212,11 +1227,13 @@ mod tests {
             },
         ];
         survey.fence.polygons = vec![FencePolygon {
+            id: None,
             inclusion: false,
             points: vec![corner; 200],
             name: Some("Pond".into()),
         }];
         survey.fence.circles = vec![FenceCircle {
+            id: None,
             inclusion: true,
             center: corner,
             radius_m: 900.0,

@@ -3,7 +3,7 @@
 //! itself. Every edit is a revision, so undo and redo survive a reload;
 //! deleting moves a plan to Deleted for 30 days.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::plan_checks::{Check, Severity};
 use serde_json::Value;
@@ -88,7 +88,11 @@ pub(crate) fn handle(
         }) => {
             require(Capability::Config)?;
             let mut plan = editable(engine, &id, expected_version)?.clone();
-            let body = valid_body(PlanBody::from(&body))?;
+            let mut body = valid_body(PlanBody::from(&body))?;
+            if body == plan.body {
+                return to_value(&PlanDto::from(&plan));
+            }
+            fence_ids(engine, &mut body, Some(&plan.body));
             if body == plan.body {
                 return to_value(&PlanDto::from(&plan));
             }
@@ -767,9 +771,10 @@ fn touch(engine: &Engine, connection: ConnectionId, plan: &mut Plan) {
 fn create(
     engine: &mut Engine,
     connection: ConnectionId,
-    body: PlanBody,
+    mut body: PlanBody,
     copy: Option<uxduck_contracts::dto::plan::VehicleCopy>,
 ) -> Plan {
+    fence_ids(engine, &mut body, None);
     let now = engine.clock.now_us();
     let vehicle_copy = copy.map(|copy| VehicleCopy {
         vehicle_id: copy.vehicle_id,
@@ -850,6 +855,169 @@ pub(crate) fn undo_after_edit(state: &crate::state::State, id: &str, previous: &
         .get(id)
         .map_or(1, |ring| ring.undo_after_edit(previous));
     u32::try_from(kept).unwrap_or(u32::MAX)
+}
+
+/// Longest fence id kept (UXD-322). Ids come from windows, the assistant
+/// and MCP, input UXDuck does not control, and each is kept in the plan
+/// and sent to every window, so a longer one is replaced with a new id.
+const FENCE_ID_MAX: usize = 64;
+
+/// Gives each fence an id of its own (UXD-322), so the app's selection and
+/// menus stay on it while the fences change. A fence sent without an id,
+/// as an app from before ids, the assistant or MCP send them, keeps the id
+/// of the fence before it with the same shape, else of the fence in its
+/// place when no fence was added or removed, else it gets a new one, as
+/// does a copy of another's. A new id is `area-…` or `circle-…`: never a
+/// bare number, which the app reads as an older fence's place, nor with a
+/// colon, which its keys use.
+#[allow(clippy::float_cmp, reason = "the same circle is sent back as it was")]
+fn fence_ids(engine: &mut Engine, body: &mut PlanBody, previous: Option<&PlanBody>) {
+    let given: HashSet<String> = body
+        .fence
+        .polygons
+        .iter()
+        .map(|p| &p.id)
+        .chain(body.fence.circles.iter().map(|c| &c.id))
+        .flatten()
+        .filter(|id| fence_id_fits(id))
+        .cloned()
+        .collect();
+    let mut taken = HashSet::new();
+    let none = PlanBody::default();
+    let before = previous.unwrap_or(&none);
+    let polygons = fence_kind_ids(
+        engine,
+        "area",
+        body.fence.polygons.iter().map(|p| p.id.clone()).collect(),
+        &before
+            .fence
+            .polygons
+            .iter()
+            .map(|p| p.id.clone())
+            .collect::<Vec<_>>(),
+        |i, j| {
+            let (now, old) = (&body.fence.polygons[i], &before.fence.polygons[j]);
+            now.inclusion == old.inclusion && now.points == old.points
+        },
+        &given,
+        &mut taken,
+    );
+    let circles = fence_kind_ids(
+        engine,
+        "circle",
+        body.fence.circles.iter().map(|c| c.id.clone()).collect(),
+        &before
+            .fence
+            .circles
+            .iter()
+            .map(|c| c.id.clone())
+            .collect::<Vec<_>>(),
+        |i, j| {
+            let (now, old) = (&body.fence.circles[i], &before.fence.circles[j]);
+            now.inclusion == old.inclusion
+                && now.center == old.center
+                && now.radius_m == old.radius_m
+        },
+        &given,
+        &mut taken,
+    );
+    for (polygon, id) in body.fence.polygons.iter_mut().zip(polygons) {
+        polygon.id = Some(id);
+    }
+    for (circle, id) in body.fence.circles.iter_mut().zip(circles) {
+        circle.id = Some(id);
+    }
+}
+
+/// One kind of fence's ids, as [`fence_ids`] gives them: `now` and `old`
+/// are the ids sent and the ids before, and `same` says whether fence `i`
+/// sent has the shape of fence `j` before. Each pass finishes before the
+/// next, so a fence matched by place never takes an id another fence's
+/// shape matches: its own id, then a fence of the same shape, then the
+/// fence in its place, then a new one.
+fn fence_kind_ids(
+    engine: &mut Engine,
+    kind: &str,
+    now: Vec<Option<String>>,
+    old: &[Option<String>],
+    same: impl Fn(usize, usize) -> bool,
+    given: &HashSet<String>,
+    taken: &mut HashSet<String>,
+) -> Vec<String> {
+    let free = |j: usize, taken: &HashSet<String>| {
+        old[j]
+            .as_ref()
+            .is_some_and(|id| fence_id_fits(id) && !given.contains(id) && !taken.contains(id))
+    };
+    let in_place = now.len() == old.len();
+    let mut ids: Vec<Option<String>> = Vec::with_capacity(now.len());
+    for id in now {
+        let id = id.filter(|id| fence_id_fits(id) && !taken.contains(id));
+        if let Some(id) = &id {
+            taken.insert(id.clone());
+        }
+        ids.push(id);
+    }
+    for (i, id) in ids.iter_mut().enumerate() {
+        if id.is_none()
+            && let Some(j) = (0..old.len()).find(|j| same(i, *j) && free(*j, taken))
+        {
+            taken.extend(old[j].clone());
+            id.clone_from(&old[j]);
+        }
+    }
+    for (i, id) in ids.iter_mut().enumerate() {
+        if id.is_none() && in_place && free(i, taken) {
+            taken.extend(old[i].clone());
+            id.clone_from(&old[i]);
+        }
+    }
+    ids.into_iter()
+        .map(|id| {
+            id.unwrap_or_else(|| {
+                let id = format!("{kind}-{}", &engine.random.token()[..12]);
+                taken.insert(id.clone());
+                id
+            })
+        })
+        .collect()
+}
+
+/// An id the app can key a fence by: never a bare number, which it reads
+/// as an older fence's place, nor with a colon, which its keys use.
+fn fence_id_fits(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= FENCE_ID_MAX
+        && !id.contains(':')
+        && !id.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Gives the fences of plans saved before ids their ids once, as the daemon
+/// starts, so a window's selection holds from the first edit. Nothing to
+/// undo is recorded.
+pub(crate) fn give_fences_ids(engine: &mut Engine, actor: &uxduck_core::events::Actor) {
+    let legacy: Vec<Plan> = engine
+        .state
+        .plans
+        .values()
+        .filter(|plan| {
+            plan.body.fence.polygons.iter().any(|p| p.id.is_none())
+                || plan.body.fence.circles.iter().any(|c| c.id.is_none())
+        })
+        .cloned()
+        .collect();
+    for mut plan in legacy {
+        let before = plan.body.clone();
+        fence_ids(engine, &mut plan.body, Some(&before));
+        plan.version += 1;
+        engine.commit_as(
+            actor.clone(),
+            Change::PlanSaved {
+                plan,
+                revision: PlanRevision::None,
+            },
+        );
+    }
 }
 
 /// Undo or redo: the stacks are moved on a copy first so the plan carries
