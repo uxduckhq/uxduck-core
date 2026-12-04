@@ -13,12 +13,15 @@ use uxduck_contracts::dto::video::{
 };
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_core::domain::command::{Receipt, ReceiptStatus};
-use uxduck_core::domain::notification::{Action, NotificationAction};
+use uxduck_core::domain::notification::{
+    Action, NotificationAction, NotificationKind, Severity, Subject,
+};
 use uxduck_core::domain::telemetry::AltitudeFrame;
 use uxduck_core::domain::video::VideoPhoto;
 use uxduck_core::events::{Actor, Change};
 use uxduck_media::photo::{Civil, Tags, jpeg_size, with_exif};
 
+use crate::commands::Raise;
 use crate::rpc::handlers::to_value;
 use crate::{Engine, upsert};
 
@@ -64,9 +67,14 @@ pub(crate) fn file_who(vehicle: Option<&str>, camera: &str) -> String {
 impl Engine {
     /// Where a vehicle is now, for a photo's EXIF: the autopilot's own
     /// estimate first, as the map draws it, and its height above sea level.
+    /// None while its position is not usable (UXD-345): a photo left
+    /// without a place is better than one tagged off the coast of Africa.
     fn where_vehicle_is(&self, vehicle_id: Option<&str>) -> Tags {
         let position = vehicle_id.and_then(|id| {
-            let telemetry = self.telemetry.get(id)?;
+            let telemetry = self
+                .telemetry
+                .get(id)
+                .filter(|t| crate::position_fix::no_fix(t).is_none())?;
             telemetry
                 .positions
                 .iter()
@@ -85,6 +93,32 @@ impl Engine {
             heading_deg: position.and_then(|p| p.heading_deg),
             ..Tags::default()
         }
+    }
+
+    /// Says, where the photo was taken, that its file has no place because
+    /// its vehicle's position is not usable (UXD-345). Nothing otherwise.
+    fn say_photo_has_no_place(&mut self, (name, vehicle_id): (&str, &str)) {
+        let Some(lacks) = self
+            .telemetry
+            .get(vehicle_id)
+            .and_then(crate::position_fix::no_fix)
+        else {
+            return;
+        };
+        self.raise(Raise {
+            severity: Severity::Info,
+            kind: NotificationKind::Transient,
+            subject: Subject::Vehicle {
+                id: vehicle_id.to_owned(),
+            },
+            title: "Photo saved without a location".into(),
+            body: Some(format!(
+                "{name} {lacks}, so the photo isn't tagged with where it was taken."
+            )),
+            actions: Vec::new(),
+            condition: None,
+            report: None,
+        });
     }
 
     fn video_photo(&mut self, params: &VideoPhotoParams) -> Result<VideoPhoto, ApiError> {
@@ -152,6 +186,9 @@ impl Engine {
         let file_name = port
             .save_photo(&stem, &bytes)
             .map_err(|why| ApiError::new(ErrorKind::Internal, why))?;
+        if let Some(vehicle) = vehicle_name.as_deref().zip(source.vehicle_id.as_deref()) {
+            self.say_photo_has_no_place(vehicle);
+        }
         // The vehicle's own camera takes its full-size photo too (V20).
         let camera_receipt_id = source
             .vehicle_id

@@ -462,22 +462,27 @@ pub(crate) fn plan_job(
     } else {
         px4_fence_settings(engine, &vehicle_id, body)
     };
-    let fused = engine.telemetry(&vehicle_id).and_then(|telemetry| {
-        telemetry
-            .positions
-            .iter()
-            .filter(|p| {
-                p.source == "fused"
-                    && p.latitude_deg.is_finite()
-                    && p.longitude_deg.is_finite()
-                    && (p.latitude_deg != 0.0 || p.longitude_deg != 0.0)
-            })
-            .max_by_key(|p| p.time_us)
-            .map(|p| LatLon {
-                latitude_deg: p.latitude_deg,
-                longitude_deg: p.longitude_deg,
-            })
-    });
+    // Not a position with no usable fix (UXD-345): a take-off with no
+    // place would go up where DCM reckons it is.
+    let fused = engine
+        .telemetry(&vehicle_id)
+        .filter(|t| crate::position_fix::no_fix(t).is_none())
+        .and_then(|telemetry| {
+            telemetry
+                .positions
+                .iter()
+                .filter(|p| {
+                    p.source == "fused"
+                        && p.latitude_deg.is_finite()
+                        && p.longitude_deg.is_finite()
+                        && (p.latitude_deg != 0.0 || p.longitude_deg != 0.0)
+                })
+                .max_by_key(|p| p.time_us)
+                .map(|p| LatLon {
+                    latitude_deg: p.latitude_deg,
+                    longitude_deg: p.longitude_deg,
+                })
+        });
     let items = mission_items(body, ardupilot, fused)
         .map_err(|why| ApiError::new(ErrorKind::InvalidValue, why))?;
     let px4 = engine

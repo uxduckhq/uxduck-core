@@ -927,6 +927,36 @@ impl Engine {
                 );
                 continue;
             }
+            // Home where the vehicle is, raw, is refused with no usable fix
+            // as `command/send` refuses it (UXD-345).
+            if sets_home_here(&message.name, &message.fields)
+                && let Some(lacks) = self
+                    .telemetry(&vehicle_id)
+                    .and_then(crate::position_fix::no_fix)
+            {
+                let name = self
+                    .vehicle(&vehicle_id)
+                    .map_or_else(|| vehicle_id.clone(), |v| v.name.clone());
+                let why = format!("{name} {lacks}, so home can't be set where it is");
+                tracing_line(
+                    &plugin.id,
+                    &format!(
+                        "{} to set home at the vehicle not sent: {why}",
+                        message.name
+                    ),
+                );
+                self.raise(Raise {
+                    severity: Severity::Warning,
+                    kind: NotificationKind::Transient,
+                    subject: Subject::Vehicle { id: vehicle_id },
+                    title: format!("{} didn't move home", plugin.name),
+                    body: Some(format!("{why}.")),
+                    actions: Vec::new(),
+                    condition: None,
+                    report: None,
+                });
+                continue;
+            }
             self.links.message(MessageOrder {
                 vehicle_id,
                 name: message.name,
@@ -1134,6 +1164,36 @@ const OWN_ITEMS: usize = 64;
 
 /// A plugin raises at most this many notifications in one call.
 const NOTIFICATIONS_PER_CALL: usize = 4;
+
+/// A raw `DO_SET_HOME` that asks for where the vehicle is now: param 1
+/// set, or no place, `x` and `y` of a `COMMAND_INT` both 0 or missing, as
+/// `param5` and `param6` of a `COMMAND_LONG` are once `ArduPilot` turns
+/// them into 1e-7°. One with a place of its own is not.
+fn sets_home_here(name: &str, fields: &serde_json::Map<String, Value>) -> bool {
+    let (x, y) = match name {
+        "COMMAND_LONG" => ("param5", "param6"),
+        "COMMAND_INT" => ("x", "y"),
+        _ => return false,
+    };
+    let field = |key: &str| fields.get(key).and_then(Value::as_f64);
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "x and y are int32 on the wire"
+    )]
+    let wire = |key: &str| {
+        field(key).map(|v| {
+            if name == "COMMAND_LONG" {
+                crate::commands::long_param_e7(v)
+            } else {
+                v as i32
+            }
+        })
+    };
+    fields.get("command").and_then(Value::as_u64)
+        == Some(u64::from(crate::commands::MAV_CMD_DO_SET_HOME))
+        && (field("param1").is_some_and(|p| p >= 0.5)
+            || crate::commands::home_has_no_place(wire(x), wire(y)))
+}
 
 pub(crate) fn tracing_line(id: &str, line: &str) {
     // The engine has no logger of its own; plugin lines are rare and short.

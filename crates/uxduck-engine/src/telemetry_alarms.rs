@@ -30,6 +30,11 @@ const SECOND: u64 = 1_000_000;
 /// notice (UXD-253), so `ArduPilot`'s failsafe message, which clears the
 /// bit, comes first.
 pub(crate) const BATTERY_HOLD_US: u64 = 3 * SECOND;
+/// How long a lost fix holds before its alarm, and how long the fix is
+/// back before it is resolved. What waits for a fix holds as long
+/// (UXD-345).
+pub(crate) const GPS_LOST_HOLD_US: u64 = 2 * SECOND;
+pub(crate) const GPS_LOST_CLEAR_US: u64 = 3 * SECOND;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -70,7 +75,7 @@ impl Kind {
     /// the autopilot's own battery failsafe does.
     const fn timing(self) -> (u64, Option<u64>) {
         match self {
-            Self::GpsLost | Self::PositionBad => (2 * SECOND, Some(3 * SECOND)),
+            Self::GpsLost | Self::PositionBad => (GPS_LOST_HOLD_US, Some(GPS_LOST_CLEAR_US)),
             Self::GpsWeak => (5 * SECOND, Some(5 * SECOND)),
             Self::BatteryLow | Self::BatteryCritical => (BATTERY_HOLD_US, None),
             Self::Failsafe => (SECOND, Some(3 * SECOND)),

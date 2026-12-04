@@ -163,9 +163,21 @@ fn check(engine: &mut Engine, params: &TerrainCheckParams) -> Result<Value, ApiE
         }
     };
     if points.is_empty() {
+        let no_fix = engine
+            .telemetry(&id)
+            .and_then(crate::position_fix::no_fix)
+            .zip(engine.vehicle(&id));
         return Err(ApiError::new(
             ErrorKind::InvalidValue,
-            "the vehicle has no position or home yet",
+            no_fix.map_or_else(
+                || "the vehicle has no position or home yet".to_owned(),
+                |(lacks, vehicle)| {
+                    format!(
+                        "{} {lacks} and no home yet, so there is nowhere to check",
+                        vehicle.name
+                    )
+                },
+            ),
         ));
     }
     let warn = params.latitude_deg.is_none();
@@ -206,7 +218,8 @@ impl Engine {
         self.terrain_flush();
     }
 
-    /// Home and the point under the vehicle, where known.
+    /// Home and the point under the vehicle, where known: not a position
+    /// with no usable fix (UXD-345), which waits for one.
     fn usual_points(&self, vehicle_id: &str) -> Vec<(f64, f64)> {
         let mut points = Vec::new();
         if let Some(telemetry) = self.telemetry(vehicle_id) {
@@ -221,7 +234,12 @@ impl Engine {
             {
                 points.push((lat, lon));
             }
-            if let Some(p) = telemetry.positions.iter().find(|p| p.source == "fused") {
+            if let Some(p) = telemetry
+                .positions
+                .iter()
+                .find(|p| p.source == "fused")
+                .filter(|_| crate::position_fix::no_fix(telemetry).is_none())
+            {
                 points.push((p.latitude_deg, p.longitude_deg));
             }
         }

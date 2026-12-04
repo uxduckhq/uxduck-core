@@ -541,11 +541,17 @@ impl Engine {
     }
 
     /// Every usable reference; display selection is separate from alert evaluation.
+    /// A vehicle whose position is not usable is none until it has a fix
+    /// (UXD-345): traffic is not measured from where DCM reckons it is.
     pub fn traffic_references(&self) -> Vec<TrafficReference> {
         let now = self.clock.now_us();
         let mut references = Vec::new();
         for vehicle in self.state.vehicles.values() {
-            let Some(t) = self.telemetry.get(&vehicle.id) else {
+            let Some(t) = self
+                .telemetry
+                .get(&vehicle.id)
+                .filter(|t| crate::position_fix::no_fix(t).is_none())
+            else {
                 continue;
             };
             let Some(p) = t
@@ -667,24 +673,28 @@ impl Engine {
                         let address = v as u32;
                         address
                     });
-                let at = self.telemetry.get(&vehicle.id).and_then(|t| {
-                    let p = t
-                        .positions
-                        .iter()
-                        .filter(|p| self.clock.now_us().saturating_sub(p.time_us) < GONE_US)
-                        .find(|p| p.source == "fused")
-                        .or_else(|| {
-                            t.positions
-                                .iter()
-                                .find(|p| self.clock.now_us().saturating_sub(p.time_us) < GONE_US)
-                        })?;
-                    let amsl = p
-                        .altitudes
-                        .iter()
-                        .find(|a| a.frame == TelemetryFrame::Amsl)?
-                        .meters;
-                    Some((p.latitude_deg, p.longitude_deg, amsl))
-                });
+                let at = self
+                    .telemetry
+                    .get(&vehicle.id)
+                    .filter(|t| crate::position_fix::no_fix(t).is_none())
+                    .and_then(|t| {
+                        let p = t
+                            .positions
+                            .iter()
+                            .filter(|p| self.clock.now_us().saturating_sub(p.time_us) < GONE_US)
+                            .find(|p| p.source == "fused")
+                            .or_else(|| {
+                                t.positions.iter().find(|p| {
+                                    self.clock.now_us().saturating_sub(p.time_us) < GONE_US
+                                })
+                            })?;
+                        let amsl = p
+                            .altitudes
+                            .iter()
+                            .find(|a| a.frame == TelemetryFrame::Amsl)?
+                            .meters;
+                        Some((p.latitude_deg, p.longitude_deg, amsl))
+                    });
                 Ours {
                     vehicle_id: vehicle.id.clone(),
                     address,

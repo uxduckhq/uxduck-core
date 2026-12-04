@@ -105,8 +105,14 @@ fn readings(
             let _ = write!(out, " ({mark})");
         }
     }
+    // Not a place where it isn't (UXD-345): its heights still count.
+    let no_fix = telemetry.and_then(crate::position_fix::no_fix);
     for position in positions {
-        let _ = write!(out, "\n- {}", place(position, units, now_us));
+        let _ = write!(
+            out,
+            "\n- {}",
+            place(position, no_fix.as_deref(), units, now_us)
+        );
     }
     if let Some(link) = link {
         let mut parts = Vec::new();
@@ -132,8 +138,14 @@ fn readings(
     out
 }
 
-/// A position estimate: where, how high in each frame, and when.
-fn place(position: &PositionEstimate, units: QuantityUnits, now_us: u64) -> String {
+/// A position estimate: where, how high in each frame, and when. Not where
+/// while the vehicle's position is not usable, saying what it lacks.
+fn place(
+    position: &PositionEstimate,
+    no_fix: Option<&str>,
+    units: QuantityUnits,
+    now_us: u64,
+) -> String {
     let mut heights = String::new();
     for altitude in &position.altitudes {
         let frame = match altitude.frame {
@@ -148,11 +160,18 @@ fn place(position: &PositionEstimate, units: QuantityUnits, now_us: u64) -> Stri
             height(altitude.meters, units.altitude)
         );
     }
+    let place = no_fix.map_or_else(
+        || {
+            format!(
+                "{:.6}, {:.6}",
+                position.latitude_deg, position.longitude_deg
+            )
+        },
+        |lacks| format!("no usable place, it {lacks}"),
+    );
     format!(
-        "Position ({}): {:.6}, {:.6}{heights}, {}",
+        "Position ({}): {place}{heights}, {}",
         position.source,
-        position.latitude_deg,
-        position.longitude_deg,
         age(now_us, position.time_us)
     )
 }
@@ -378,6 +397,47 @@ mod tests {
             metric.contains("Home (home.distance_m): 2.00 km"),
             "{metric}"
         );
+    }
+
+    /// UXD-345: a position sent with no usable fix is not said as where the
+    /// vehicle is. Its heights still are, and what it lacks.
+    #[test]
+    fn a_position_with_no_usable_fix_is_said_without_its_place() {
+        let telemetry = VehicleTelemetry {
+            vehicle_id: "v1".into(),
+            positions: vec![PositionEstimate {
+                source: "fused".into(),
+                component_id: 1,
+                latitude_deg: -0.002_094,
+                longitude_deg: 0.002_239,
+                altitudes: vec![Altitude {
+                    meters: 12.0,
+                    frame: AltitudeFrame::AboveHome,
+                }],
+                heading_deg: None,
+                course_deg: None,
+                ground_speed_mps: None,
+                climb_mps: None,
+                horizontal_accuracy_m: None,
+                vertical_accuracy_m: None,
+                time_us: 9_800_000,
+            }],
+            items: vec![item("gps.fix_type", "GPS fix", Unit::None, 1.0, 9_800_000)],
+        };
+        let text = readings(
+            &vehicle(),
+            Some(&telemetry),
+            None,
+            QuantityUnits::default(),
+            10_000_000,
+        );
+        assert!(
+            text.contains(
+                "- Position (fused): no usable place, it has no GPS fix, 12.0 m above home, 0.2 s old"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("0.002"), "{text}");
     }
 
     /// FB-322: a real 0 is 0, and an airspeed whose sensor is not healthy

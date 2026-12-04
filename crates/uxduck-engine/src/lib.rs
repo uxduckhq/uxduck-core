@@ -489,6 +489,8 @@ pub struct Engine {
     supervision: supervision::Supervision,
     /// Each armed vehicle's telemetry alarms (ADR-0005, 2026-11-06).
     telemetry_alarms: telemetry_alarms::TelemetryAlarms,
+    /// Each vehicle's notice of what waits for its fix (UXD-345).
+    no_fix_waits: BTreeMap<String, position_fix::NoFixWait>,
     /// Practice attempts being set up (S100).
     practice: practice::Practice,
     /// A vehicle's files: requests waiting for it, and the copies' port
@@ -736,6 +738,7 @@ impl Engine {
             edge_status: edge::signed_out(),
             supervision: supervision::Supervision::default(),
             telemetry_alarms: telemetry_alarms::TelemetryAlarms::default(),
+            no_fix_waits: BTreeMap::new(),
             practice: practice::Practice::default(),
             files: vehicle_files::Files::default(),
             vehicle_recordings: vehicle_recordings::Recordings::default(),

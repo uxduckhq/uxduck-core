@@ -144,7 +144,7 @@ pub(crate) fn send_checked(
             "only an operator may launch past failing preflight checks",
         ));
     }
-    let params = home_under_an_armed_vehicle(engine, params)?;
+    let params = home_at_the_vehicle(engine, params)?;
     if let Command::Camera { action, .. } = Command::from(params.command.clone())
         && let Some(why) = action.invalid()
     {
@@ -178,23 +178,69 @@ pub(crate) fn send_checked(
     send(engine, connection, params, operator)
 }
 
+/// `MAV_CMD_DO_SET_HOME`: param 1 is 1 for where the vehicle is now.
+pub(crate) const MAV_CMD_DO_SET_HOME: u16 = 179;
+
+/// A `DO_SET_HOME`'s x and y on the wire, in 1e-7°, give no place: both 0
+/// or missing. `ArduPilot` takes that as where the vehicle is, as it does
+/// param 1 set (`handle_command_do_set_home`), and PX4 as 0°, 0°.
+pub(crate) fn home_has_no_place(x: Option<i32>, y: Option<i32>) -> bool {
+    x.unwrap_or(0) == 0 && y.unwrap_or(0) == 0
+}
+
+/// A `COMMAND_LONG`'s latitude or longitude, param 5 or 6, as `ArduPilot`
+/// reads it: `(int32_t)(param * 1e7)` in `convert_COMMAND_LONG_loc_param`,
+/// before `handle_command_do_set_home`. Truncated, so a place under 1e-7°
+/// from 0 is 0.
+#[allow(clippy::cast_possible_truncation, reason = "as ArduPilot truncates")]
+pub(crate) fn long_param_e7(degrees: f64) -> i32 {
+    (degrees * 1e7) as i32
+}
+
+/// Home where the vehicle is, as Set home here and `DO_SET_HOME` with
+/// param 1 set or no place ask, is refused while its position is not usable (UXD-345):
+/// `ArduPlane` and Rover with no GPS fix report the spot DCM reckons from
+/// 0, 0, and a return would fly to a home there. Home at a place chosen on
+/// the map is unchanged.
+///
 /// Home where an armed vehicle is goes on the ground under it, at UXDuck's
 /// terrain height there: ArduPilot's own "where it is now" takes its height
 /// in the air too and locks it, so it would land, and arm next time, below
 /// home. A disarmed vehicle is on the ground, so it keeps its own.
-fn home_under_an_armed_vehicle(
+fn home_at_the_vehicle(
     engine: &mut Engine,
     mut params: CommandSendParams,
 ) -> Result<CommandSendParams, ApiError> {
     let Some(vehicle) = engine.vehicle(&params.vehicle_id) else {
         return Ok(params);
     };
-    if !vehicle.armed
-        || !matches!(
-            Command::from(params.command.clone()),
-            Command::SetHome { place: None }
-        )
+    let command = Command::from(params.command.clone());
+    let here = match &command {
+        Command::SetHome { place: None } => true,
+        Command::Long { command, params } => {
+            let param = |i: usize| params.get(i).copied().map(f64::from);
+            let e7 = |i: usize| param(i).map(long_param_e7);
+            *command == MAV_CMD_DO_SET_HOME
+                && (param(0).is_some_and(|p| p >= 0.5) || home_has_no_place(e7(4), e7(5)))
+        }
+        _ => false,
+    };
+    if !here {
+        return Ok(params);
+    }
+    if let Some(lacks) = engine
+        .telemetry(&params.vehicle_id)
+        .and_then(crate::position_fix::no_fix)
     {
+        return Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            format!(
+                "{} {lacks}, so home can't be set here. Pick home on the map",
+                vehicle.name
+            ),
+        ));
+    }
+    if !vehicle.armed || !matches!(command, Command::SetHome { place: None }) {
         return Ok(params);
     }
     let name = vehicle.name.clone();
@@ -373,6 +419,21 @@ fn unsafe_place(command: &Command, flies: bool) -> Option<String> {
     if let Command::SetHome { place: Some(place) } | Command::SetEkfOrigin { place } = command {
         return unsafe_amsl_place(place);
     }
+    // `DO_SET_HOME` by number with param 1 clear and no place: PX4 puts
+    // home at 0°, 0°, and ArduPilot where the vehicle is. Neither is what
+    // a place of 0, 0 asks for (UXD-345).
+    if let Command::Long {
+        command: MAV_CMD_DO_SET_HOME,
+        params,
+    } = command
+    {
+        let param = |i: usize| params.get(i).copied().map(f64::from);
+        let e7 = |i: usize| param(i).map(long_param_e7);
+        return (!param(0).is_some_and(|p| p >= 0.5) && home_has_no_place(e7(4), e7(5)))
+            .then(|| {
+                "0, 0 is where a missing position reads, so home can't go there. Give it a place, or use Set home here for where the vehicle is".into()
+            });
+    }
     let Command::GoTo {
         latitude_deg,
         longitude_deg,
@@ -418,7 +479,11 @@ fn unsafe_amsl_place(place: &PlaceAmsl) -> Option<String> {
     {
         return Some("that place is not on the map".into());
     }
-    if latitude_deg == 0.0 && longitude_deg == 0.0 {
+    // Sent in 1e-7° (`uxduck_mavlink`'s `amsl_place`): a place that rounds
+    // to 0, 0 there is `ArduPilot`'s "where the vehicle is" for home.
+    #[allow(clippy::cast_possible_truncation, reason = "within ±1.8e9")]
+    let e7 = |degrees: f64| (degrees * 1e7).round() as i32;
+    if e7(latitude_deg) == 0 && e7(longitude_deg) == 0 {
         return Some("0, 0 is where a missing position reads. Choose the place again".into());
     }
     (!AMSL_RANGE_M.contains(&altitude_amsl_m)).then(|| {

@@ -240,11 +240,13 @@ fn amsl_place(command: u16, place: &PlaceAmsl) -> Result<(u16, Wire), String> {
             "a place needs a latitude within 90°, a longitude within 180° and a height".into(),
         );
     }
-    if latitude_deg == 0.0 && longitude_deg == 0.0 {
-        return Err("0, 0 is where a missing position reads. Choose the place again".into());
-    }
     #[allow(clippy::cast_possible_truncation, reason = "within ±1.8e9")]
     let e7 = |degrees: f64| (degrees * 1e7).round() as i32;
+    // Decided on the wire value: a place that rounds to 0, 0 in 1e-7° is
+    // `ArduPilot`'s "where the vehicle is" for home (UXD-345).
+    if e7(latitude_deg) == 0 && e7(longitude_deg) == 0 {
+        return Err("0, 0 is where a missing position reads. Choose the place again".into());
+    }
     Ok((
         command,
         Wire::Int {
@@ -648,8 +650,14 @@ mod tests {
             panic!("{wire:?}")
         };
         assert_eq!((params[0], x, y), (1.0, 0, 0));
-        // 0, 0 would read as "where it is now"; off the Earth, or no height.
-        for (lat, lon, alt) in [(0.0, 0.0, 10.0), (91.0, 0.0, 10.0), (10.0, 10.0, f64::NAN)] {
+        // 0, 0 would read as "where it is now", and so would a place that
+        // rounds to it in 1e-7°. Off the Earth, or no height.
+        for (lat, lon, alt) in [
+            (0.0, 0.0, 10.0),
+            (4e-8, 4e-8, 10.0),
+            (91.0, 0.0, 10.0),
+            (10.0, 10.0, f64::NAN),
+        ] {
             let bad = PlaceAmsl {
                 latitude_deg: lat,
                 longitude_deg: lon,

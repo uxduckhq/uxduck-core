@@ -108,6 +108,7 @@ impl Engine {
         self.track_rules(&vehicle_id);
         self.review_preflight_soon(&vehicle_id);
         self.review_telemetry_alarms(&vehicle_id);
+        self.review_no_fix_notice(&vehicle_id);
     }
 
     /// An item the engine itself says of a vehicle, such as why it can't

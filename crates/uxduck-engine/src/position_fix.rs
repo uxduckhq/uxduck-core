@@ -4,17 +4,33 @@
 //! coast of Africa. A position counts with a 3D GPS fix, or when the EKF says
 //! it has an absolute position of its own, from beacons or another source,
 //! or while it dead-reckons through a short GPS loss; never by how far it is
-//! from 0, 0, since someone may fly there. Commands, arming and the engine's
-//! own checks still read every position the vehicle sends: this decides only
-//! what is shown and offered to a person.
+//! from 0, 0, since someone may fly there. Arming, mode changes and the
+//! commands that take a place still read every position the vehicle sends.
+//! Set home where the vehicle is is refused without a usable position, and
+//! the engine's own readers of where a vehicle is (photo geotags, terrain
+//! checks, traffic, spoken readings, the preflight home check and a PX4
+//! mission's take-off with no place) skip one that is not usable (UXD-345).
 
 use uxduck_contracts::dto::telemetry::PositionEstimate as PositionDto;
 use uxduck_core::domain::telemetry::{PositionEstimate, TelemetryItem, Unit, VehicleTelemetry};
 
+use uxduck_core::domain::notification::{NotificationKind, Severity, Subject};
+
 use crate::Engine;
+use crate::commands::Raise;
+use crate::telemetry_alarms::{GPS_LOST_CLEAR_US, GPS_LOST_HOLD_US};
 
 /// `GPS_FIX_TYPE_3D_FIX`: the least fix `ArduPilot` and PX4 navigate by.
 const FIX_3D: f64 = 3.0;
+
+/// One vehicle's no-fix notice: since when its position has not been
+/// usable, or has been again, and the title it was said with.
+#[derive(Debug, Default)]
+pub(crate) struct NoFixWait {
+    bad_since: Option<u64>,
+    good_since: Option<u64>,
+    said: Option<String>,
+}
 
 /// Whether a vehicle's position can be used, from its values by key: its
 /// GPS's fix (`gps.fix_type`) and its EKF's own word (`ekf.position_abs`).
@@ -40,6 +56,18 @@ pub(crate) fn telemetry_position_usable(telemetry: &VehicleTelemetry) -> Option<
             .find(|i| i.key == key)
             .and_then(|i| i.value)
     })
+}
+
+/// What a vehicle whose position is not usable lacks, to follow its name,
+/// such as "has no GPS fix". None while its position is usable, or while it
+/// has said nothing of its fix, so a reader goes on as before (UXD-345).
+#[must_use]
+pub(crate) fn no_fix(telemetry: &VehicleTelemetry) -> Option<String> {
+    if telemetry_position_usable(telemetry) != Some(false) {
+        return None;
+    }
+    let lacks = lacks(fix_of(telemetry));
+    Some(format!("has {}{}", lacks[..1].to_lowercase(), &lacks[1..]))
 }
 
 /// What a vehicle whose position is not usable lacks, from its GPS's fix.
@@ -134,6 +162,74 @@ impl Engine {
             return None;
         }
         Some(lacks(value("gps.fix_type")))
+    }
+
+    /// What waits for a vehicle's fix, said on it while its position is not
+    /// usable (UXD-345): its traffic alerts while they are on, and the
+    /// terrain check under it while UXDuck has terrain. The lost fix holds
+    /// as the GPS-lost alarm does before it is said, and is resolved once
+    /// the position has been usable as long as that alarm takes to clear,
+    /// so a fix that flickers says it once. Reviewed on every update, so
+    /// turning alerts on or off, or terrain loading, is said on the next one.
+    /// Info and transient: it is shown and not toned.
+    pub(crate) fn review_no_fix_notice(&mut self, vehicle_id: &str) {
+        let condition = format!("no-fix-waits:{vehicle_id}");
+        let now = self.clock.now_us();
+        let mut waiting = Vec::new();
+        if self.state.settings.traffic_controls.alerts_enabled {
+            waiting.push("traffic alerts");
+        }
+        if self.terrain.cache.is_some() {
+            waiting.push("terrain checks");
+        }
+        let lacks = self.telemetry.get(vehicle_id).and_then(no_fix);
+        let name = self.vehicle(vehicle_id).map(|v| v.name.clone());
+        let watch = self.no_fix_waits.entry(vehicle_id.to_owned()).or_default();
+        let (Some(lacks), Some(name)) = (lacks, name) else {
+            watch.bad_since = None;
+            let since = *watch.good_since.get_or_insert(now);
+            if watch.said.is_some() && now.saturating_sub(since) >= GPS_LOST_CLEAR_US {
+                watch.said = None;
+                self.resolve(&condition);
+            }
+            return;
+        };
+        watch.good_since = None;
+        let since = *watch.bad_since.get_or_insert(now);
+        if now.saturating_sub(since) < GPS_LOST_HOLD_US {
+            return;
+        }
+        if waiting.is_empty() {
+            if watch.said.take().is_some() {
+                self.resolve(&condition);
+            }
+            return;
+        }
+        let what = waiting.join(" and ");
+        let title = format!(
+            "{}{} for {name} wait for a GPS fix",
+            what[..1].to_uppercase(),
+            &what[1..]
+        );
+        if watch.said.as_ref() == Some(&title) {
+            return;
+        }
+        watch.said = Some(title.clone());
+        self.resolve(&condition);
+        self.raise(Raise {
+            severity: Severity::Info,
+            kind: NotificationKind::Transient,
+            subject: Subject::Vehicle {
+                id: vehicle_id.to_owned(),
+            },
+            title,
+            body: Some(format!(
+                "{name} {lacks}, so the position it reports isn't where it is. They start again once it has a fix."
+            )),
+            actions: Vec::new(),
+            condition: Some(condition),
+            report: None,
+        });
     }
 
     /// Keeps the vehicle's best position from this update, the fused one

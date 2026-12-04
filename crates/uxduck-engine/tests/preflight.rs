@@ -109,7 +109,7 @@ impl LinkPort for Wire {
     }
 }
 
-/// A plugin that may control, and send `COMMAND_LONG` itself.
+/// A plugin that may control, and send `COMMAND_LONG` and `COMMAND_INT` itself.
 impl PluginPort for Wire {
     fn inspect(&self, _: &str) -> Result<PluginManifest, String> {
         Ok(PluginManifest {
@@ -122,7 +122,7 @@ impl PluginPort for Wire {
             script: None,
             capabilities: vec![Capability::Read, Capability::Control],
             subscribe: Subscriptions::default(),
-            sends: vec!["COMMAND_LONG".into()],
+            sends: vec!["COMMAND_LONG".into(), "COMMAND_INT".into()],
             commands: Vec::new(),
             written_by: None,
             dialect: None,
@@ -2192,4 +2192,133 @@ fn agreed(mut state: uxduck_engine::state::State) -> uxduck_engine::state::State
     .unwrap();
     state.operators.insert("op-agreed".into(), operator);
     state
+}
+
+/// With no usable fix, the position the vehicle reports is not where it is
+/// (UXD-345): how far home is waits for a fix, and Set home here, which
+/// would be refused, is not offered.
+#[test]
+fn the_home_check_waits_for_a_usable_fix() {
+    let mut b = bench();
+    b.seen(true);
+    b.home(-35.0, 149.0);
+    b.at(-0.002_094, 0.002_239);
+    b.telemetry("gps.fix_type", 1.0);
+    let check = b.check("uxduck:home");
+    assert_eq!(check["status"], "unknown", "{check}");
+    assert_eq!(
+        check["detail"],
+        "Copter has no GPS fix, so how far home is isn't known yet."
+    );
+    assert!(check["fix"].is_null(), "{check}");
+    b.telemetry("gps.fix_type", 3.0);
+    b.at(-35.0, 149.0);
+    assert_eq!(b.check("uxduck:home")["status"], "pass");
+}
+
+/// UXD-345: a plugin's raw `DO_SET_HOME` at where the vehicle is, with
+/// no usable fix, is not sent, as `command/send` refuses it, and the
+/// operator is told. One with a place of its own still goes.
+#[test]
+fn a_plugins_raw_home_here_with_no_usable_fix_is_not_sent() {
+    let mut b = bench();
+    let installed = b.call("plugin/install", json!({ "path": "/plugins/launcher" }));
+    assert!(installed.get("error").is_none(), "{installed}");
+    b.engine
+        .plugin_described("launcher", Description { panels: Vec::new() });
+    let message = |fields: Value| SendMessage {
+        vehicle_id: "v".into(),
+        name: "COMMAND_LONG".into(),
+        fields: serde_json::from_value(fields).unwrap(),
+    };
+    let raw = |param1: f64, latitude: f64, longitude: f64| {
+        message(json!({
+            "target_system": 1, "target_component": 1, "command": 179,
+            "confirmation": 0, "param1": param1, "param2": 0.0, "param3": 0.0,
+            "param4": 0.0, "param5": latitude, "param6": longitude, "param7": 584.0
+        }))
+    };
+    let send = |b: &mut Bench, message: SendMessage| {
+        b.engine.plugin_effects(
+            "launcher",
+            Effects {
+                messages: vec![message],
+                ..Effects::default()
+            },
+        );
+        b.wire.messages().len()
+    };
+    b.at(-0.002_094, 0.002_239);
+    b.telemetry("gps.fix_type", 1.0);
+    // Param 1 set, or no place: ArduPilot takes both as where it is.
+    assert_eq!(send(&mut b, raw(1.0, 0.0, 0.0)), 0, "home here is not sent");
+    assert_eq!(send(&mut b, raw(1.0, -35.0, 149.0)), 0, "param 1 wins");
+    assert_eq!(send(&mut b, raw(0.0, 0.0, 0.0)), 0, "no place is here");
+    assert_eq!(
+        send(&mut b, raw(0.0, 1e-8, 1e-8)),
+        0,
+        "under 1e-7° is no place once ArduPilot reads it"
+    );
+    assert_eq!(
+        send(
+            &mut b,
+            message(json!({ "target_system": 1, "target_component": 1, "command": 179 }))
+        ),
+        0,
+        "no params at all is here"
+    );
+    let int = |param1: f64, x: i64, y: i64| SendMessage {
+        vehicle_id: "v".into(),
+        name: "COMMAND_INT".into(),
+        fields: serde_json::from_value(json!({
+            "target_system": 1, "target_component": 1, "frame": 0, "command": 179,
+            "current": 0, "autocontinue": 0, "param1": param1, "param2": 0.0,
+            "param3": 0.0, "param4": 0.0, "x": x, "y": y, "z": 584.0
+        }))
+        .unwrap(),
+    };
+    assert_eq!(send(&mut b, int(1.0, 0, 0)), 0, "COMMAND_INT here");
+    assert_eq!(send(&mut b, int(0.0, 0, 0)), 0, "COMMAND_INT with no place");
+    assert_eq!(
+        send(
+            &mut b,
+            SendMessage {
+                vehicle_id: "v".into(),
+                name: "COMMAND_INT".into(),
+                fields: serde_json::from_value(
+                    json!({ "target_system": 1, "target_component": 1, "command": 179 })
+                )
+                .unwrap(),
+            }
+        ),
+        0,
+        "COMMAND_INT with no params at all"
+    );
+    let told = b
+        .engine
+        .state()
+        .notifications
+        .values()
+        .find(|n| n.title == "Launcher didn't move home")
+        .and_then(|n| n.body.clone());
+    assert_eq!(
+        told.as_deref(),
+        Some("Copter has no GPS fix, so home can't be set where it is.")
+    );
+    assert_eq!(
+        send(&mut b, raw(0.0, -35.0, 149.0)),
+        1,
+        "home at a place still goes"
+    );
+    assert_eq!(
+        send(&mut b, int(0.0, -350_000_000, 1_490_000_000)),
+        1,
+        "COMMAND_INT home at a place still goes"
+    );
+    b.telemetry("gps.fix_type", 3.0);
+    assert_eq!(
+        send(&mut b, raw(1.0, 0.0, 0.0)),
+        1,
+        "with a fix, home here goes"
+    );
 }

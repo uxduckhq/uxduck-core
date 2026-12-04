@@ -1243,7 +1243,12 @@ impl Engine {
         let item = |key: &str| {
             telemetry.and_then(|t| t.items.iter().find(|i| i.key == key).and_then(|i| i.value))
         };
-        let at = telemetry.and_then(|t| t.positions.iter().find(|p| p.source == "fused"));
+        // A position with no usable fix is not where the vehicle is
+        // (UXD-345), so how far home is waits for one.
+        let no_fix = telemetry.and_then(crate::position_fix::no_fix);
+        let at = telemetry
+            .filter(|_| no_fix.is_none())
+            .and_then(|t| t.positions.iter().find(|p| p.source == "fused"));
         // Every family UXDuck knows is offered Set home (`home_and_origin`).
         let fix =
             Family::for_vehicle(&vehicle.autopilot, &vehicle.vehicle_type).map(|_| CheckFix::Home);
@@ -1277,7 +1282,10 @@ impl Engine {
             }
             (Some(_), Some(_), None) => not(
                 CheckStatus::Unknown,
-                format!("{name} hasn't said where it is."),
+                no_fix.map_or_else(
+                    || format!("{name} hasn't said where it is."),
+                    |lacks| format!("{name} {lacks}, so how far home is isn't known yet."),
+                ),
                 None,
             ),
             _ => not(
