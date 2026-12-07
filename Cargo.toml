@@ -99,10 +99,13 @@ gilrs = "0.11"
 # gilrs's platform codes, for the axes it takes for triggers (FB-87).
 gilrs-core = "0.6"
 # Plugins (S14): WebAssembly through wasmtime.
-extism = { version = "1.41", default-features = false }
+# Extism 1.42.0 (tag v1.42.0) moves to wasmtime 50.0.4, which fixes
+# RUSTSEC-2026-0634 and RUSTSEC-2026-0633. The tag is not on crates.io yet, so
+# it comes from the tagged commit. Go back to crates.io once 1.42 is published.
+extism = { git = "https://github.com/extism/extism", rev = "1a5bde176874640d111e4047baa8087438a1917e", default-features = false }
 # Extism's engine, with only what it needs: no component model, no WASI
 # filesystem, no profiling or debugging extras.
-wasmtime = { version = "49", default-features = false, features = [
+wasmtime = { version = "50.0.4", default-features = false, features = [
   "std",
   "anyhow",
   "runtime",
