@@ -23,7 +23,7 @@
 //! daemon that was killed.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -653,7 +653,7 @@ struct Running {
 enum Kind {
     Pty {
         master: Option<Box<dyn MasterPty + Send>>,
-        writer: Option<Box<dyn std::io::Write + Send>>,
+        writer: Option<Writer>,
         killer: Box<dyn ChildKiller + Send + Sync>,
     },
     Piped {
@@ -684,12 +684,12 @@ impl Running {
         let Kind::Pty { writer, .. } = &mut self.kind else {
             return;
         };
-        let (Some(mut writer), Some(mut typed)) = (writer.take(), typed) else {
+        let (Some(writer), Some(mut typed)) = (writer.take(), typed) else {
             return;
         };
         std::thread::spawn(move || {
             while let Some(bytes) = typed.blocking_recv() {
-                if writer.write_all(&bytes).is_err() || writer.flush().is_err() {
+                if !send(&writer, &bytes) {
                     break;
                 }
             }
@@ -746,6 +746,118 @@ impl Drop for Running {
     }
 }
 
+/// Where what is typed goes into `ssh`'s pseudo-terminal, shared with
+/// [`pump_pty`] until it has answered `ConPTY`.
+type Writer = Arc<Mutex<Box<dyn std::io::Write + Send>>>;
+
+/// Writes `bytes` to the pseudo-terminal. False once it is gone.
+fn send(writer: &Writer, bytes: &[u8]) -> bool {
+    let mut writer = writer.lock().unwrap_or_else(PoisonError::into_inner);
+    writer.write_all(bytes).is_ok() && writer.flush().is_ok()
+}
+
+/// What Windows' `ConPTY` asks when `portable-pty` opens it, as it does
+/// with `PSEUDOCONSOLE_INHERIT_CURSOR`: where the cursor is. Until it has an
+/// answer it passes on nothing `ssh` writes and reads nothing typed, so
+/// `ssh` waits on its first write to the console and the terminal stays
+/// empty (FB-369). Before asking, some versions turn modes on
+/// ([`console_start`]).
+const CURSOR_ASKED: &[u8] = b"\x1b[6n";
+
+/// The answer: the top left corner, where a new terminal's cursor is.
+const CURSOR_AT_START: &[u8] = b"\x1b[1;1R";
+
+/// How far the start of a pseudo-terminal's output is from `ConPTY`'s
+/// question.
+#[derive(Debug, PartialEq, Eq)]
+enum Start {
+    /// It asks at this byte, after only modes it turned on or off.
+    Asked(usize),
+    /// What came so far could still lead to the question.
+    More,
+    /// It does not ask, so nothing is answered.
+    Not,
+}
+
+/// Where `ConPTY`'s question is in `start`, its output so far. `ConPTY`
+/// 1.12 to 1.18 first turns on its Win32 input and focus modes
+/// (`ESC[?9001h ESC[?1004h`), later versions ask first, so any number of
+/// private modes set or reset (`ESC[?<numbers>h` or `l`) may come before
+/// it.
+fn console_start(start: &[u8]) -> Start {
+    const MODE: &[u8] = b"\x1b[?";
+    let mut at = 0;
+    loop {
+        let rest = &start[at..];
+        if rest.starts_with(CURSOR_ASKED) {
+            return Start::Asked(at);
+        }
+        if !rest.starts_with(MODE) {
+            let could = CURSOR_ASKED.starts_with(rest) || MODE.starts_with(rest);
+            return if could { Start::More } else { Start::Not };
+        }
+        let numbers = rest[MODE.len()..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit() || **b == b';')
+            .count();
+        match rest.get(MODE.len() + numbers) {
+            None => return Start::More,
+            Some(b'h' | b'l') if numbers > 0 => at += MODE.len() + numbers + 1,
+            Some(_) => return Start::Not,
+        }
+    }
+}
+
+/// Reads `ssh`'s pseudo-terminal into `shown` until it ends. With
+/// `answers`, on Windows, `ConPTY`'s question at the start of its output
+/// ([`console_start`]) is answered here and not shown. The client's
+/// terminal would answer it too, but only once `ssh` has signed in and what
+/// is typed reaches it, which never comes, and its answer would then reach
+/// the computer as typing.
+fn pump_pty(
+    reader: &mut impl std::io::Read,
+    mut answers: Option<Writer>,
+    shown: &mpsc::Sender<Vec<u8>>,
+) {
+    let mut buffer = vec![0_u8; READ];
+    let mut start = Vec::new();
+    // Linux ends a pseudo-terminal's output with an error, macOS and
+    // Windows with nothing more to read.
+    while let Ok(read) = reader.read(&mut buffer) {
+        if read == 0 {
+            break;
+        }
+        let mut bytes = buffer[..read].to_vec();
+        if let Some(writer) = &answers {
+            start.extend_from_slice(&bytes);
+            let asked = match console_start(&start) {
+                Start::More => continue,
+                Start::Asked(at) => Some(at),
+                Start::Not => None,
+            };
+            bytes = std::mem::take(&mut start);
+            if let Some(at) = asked {
+                if !send(writer, CURSOR_AT_START) {
+                    tracing::warn!(
+                        "cannot answer the Windows console's question about the cursor, so the terminal may stay empty"
+                    );
+                }
+                bytes.drain(at..at + CURSOR_ASKED.len());
+            }
+            answers = None;
+            if bytes.is_empty() {
+                continue;
+            }
+        }
+        if shown.blocking_send(bytes).is_err() {
+            return;
+        }
+    }
+    if !start.is_empty() {
+        let _ = shown.blocking_send(start);
+    }
+}
+
 fn spawn_pty(
     program: &Path,
     built: &Ssh,
@@ -776,7 +888,9 @@ fn spawn_pty(
     drop(pair.slave);
     let killer = child.clone_killer();
     let mut reader = pair.master.try_clone_reader().map_err(|e| cannot(&e))?;
-    let writer = pair.master.take_writer().map_err(|e| cannot(&e))?;
+    let writer: Writer = Arc::new(Mutex::new(
+        pair.master.take_writer().map_err(|e| cannot(&e))?,
+    ));
     let (exited_tx, exited) = oneshot::channel();
     std::thread::spawn(move || {
         let status = child.wait().ok().and_then(|status| {
@@ -789,15 +903,9 @@ fn spawn_pty(
         let _ = exited_tx.send(status);
     });
     let (pumped_tx, pumped) = oneshot::channel();
+    let answers = cfg!(windows).then(|| writer.clone());
     std::thread::spawn(move || {
-        let mut buffer = vec![0_u8; READ];
-        // Linux ends a pseudo-terminal's output with an error, macOS and
-        // Windows with nothing more to read.
-        while let Ok(read) = reader.read(&mut buffer) {
-            if read == 0 || shown.blocking_send(buffer[..read].to_vec()).is_err() {
-                break;
-            }
-        }
+        pump_pty(&mut reader, answers, &shown);
         let _ = pumped_tx.send(());
     });
     Ok(Running {
@@ -1170,6 +1278,164 @@ mod tests {
         fn concat_ways(self) -> Vec<Way<'a>> {
             self.into_iter().flatten().collect()
         }
+    }
+
+    /// A pseudo-terminal that hands out `chunks` in turn. One that is None
+    /// stands for Windows' `ConPTY` holding everything back until it is told
+    /// where the cursor is, as it does after asking (FB-369).
+    struct Console {
+        chunks: std::collections::VecDeque<Option<&'static [u8]>>,
+        answered: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl std::io::Read for Console {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            match self.chunks.pop_front() {
+                None => Ok(0),
+                Some(None) => {
+                    self.answered
+                        .recv_timeout(Duration::from_secs(5))
+                        .map_err(|_| {
+                            std::io::Error::other("nobody told the console where the cursor is")
+                        })?;
+                    self.read(buffer)
+                }
+                Some(Some(chunk)) => {
+                    buffer[..chunk.len()].copy_from_slice(chunk);
+                    Ok(chunk.len())
+                }
+            }
+        }
+    }
+
+    /// What is typed into the console, which wakes it once it holds the
+    /// answer about the cursor.
+    struct Typed {
+        bytes: Arc<Mutex<Vec<u8>>>,
+        answered: std::sync::mpsc::Sender<()>,
+    }
+
+    impl std::io::Write for Typed {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let mut typed = self.bytes.lock().unwrap();
+            typed.extend_from_slice(bytes);
+            if typed.ends_with(CURSOR_AT_START) {
+                let _ = self.answered.send(());
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What `pump_pty` shows of `chunks`, and what it typed into them.
+    fn pumped(chunks: &[Option<&'static [u8]>], answers: bool) -> (Vec<u8>, Vec<u8>) {
+        let (answered_tx, answered) = std::sync::mpsc::channel();
+        let typed = Arc::new(Mutex::new(Vec::new()));
+        let writer: Writer = Arc::new(Mutex::new(Box::new(Typed {
+            bytes: typed.clone(),
+            answered: answered_tx,
+        })));
+        let mut console = Console {
+            chunks: chunks.iter().copied().collect(),
+            answered,
+        };
+        let (shown_tx, mut shown_rx) = mpsc::channel(QUEUED);
+        let pump = std::thread::spawn(move || {
+            pump_pty(&mut console, answers.then_some(writer), &shown_tx);
+        });
+        let mut shown = Vec::new();
+        while let Some(bytes) = shown_rx.blocking_recv() {
+            shown.extend(bytes);
+        }
+        pump.join().unwrap();
+        let typed = typed.lock().unwrap().clone();
+        (shown, typed)
+    }
+
+    /// FB-369: on Windows the terminal stayed empty and took no typing,
+    /// because `ConPTY` waited for an answer that only came once `ssh` had
+    /// signed in, and `ssh` waited for `ConPTY`.
+    #[test]
+    fn the_windows_console_is_told_where_the_cursor_is_and_its_question_is_not_shown() {
+        let (shown, typed) = pumped(
+            &[Some(b"\x1b["), Some(b"6n"), None, Some(b"pi@camera:~$ ")],
+            true,
+        );
+        assert_eq!(typed, CURSOR_AT_START);
+        assert_eq!(String::from_utf8(shown).unwrap(), "pi@camera:~$ ");
+
+        let (shown, typed) = pumped(&[Some(b"\x1b[6n"), None, Some(b"\x1b[?25lhi")], true);
+        assert_eq!(typed, CURSOR_AT_START);
+        assert_eq!(shown, b"\x1b[?25lhi");
+    }
+
+    /// `ConPTY` 1.12 to 1.18 turns on its Win32 input and focus modes
+    /// before it asks, and still waits for the answer.
+    #[test]
+    fn the_question_is_answered_after_the_modes_an_older_console_turns_on() {
+        let (shown, typed) = pumped(
+            &[
+                Some(b"\x1b[?9001h"),
+                Some(b"\x1b[?10"),
+                Some(b"04h\x1b["),
+                Some(b"6n"),
+                None,
+                Some(b"pi@camera:~$ "),
+            ],
+            true,
+        );
+        assert_eq!(typed, CURSOR_AT_START);
+        assert_eq!(
+            String::from_utf8(shown).unwrap(),
+            "\x1b[?9001h\x1b[?1004hpi@camera:~$ "
+        );
+    }
+
+    #[test]
+    fn where_the_consoles_question_is() {
+        assert_eq!(console_start(b"\x1b[6n"), Start::Asked(0));
+        assert_eq!(
+            console_start(b"\x1b[?9001h\x1b[?1004l\x1b[6nhi"),
+            Start::Asked(16)
+        );
+        for more in [
+            &b""[..],
+            b"\x1b",
+            b"\x1b[",
+            b"\x1b[6",
+            b"\x1b[?",
+            b"\x1b[?90",
+            b"\x1b[?1;2h\x1b",
+        ] {
+            assert_eq!(console_start(more), Start::More, "{more:?}");
+        }
+        for not in [
+            &b"$ "[..],
+            b"\x1b[1m",
+            b"\x1b[?h",
+            b"\x1b[?25x",
+            b"\x1b[?25h$ \x1b[6n",
+        ] {
+            assert_eq!(console_start(not), Start::Not, "{not:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_consoles_own_first_question_is_answered() {
+        // A program on the computer asking later is answered by the app's terminal.
+        let (shown, typed) = pumped(&[Some(b"\x1b[1mhi"), Some(b"\x1b[6n")], true);
+        assert!(typed.is_empty());
+        assert_eq!(shown, b"\x1b[1mhi\x1b[6n");
+        // Output shorter than the question that ends is shown.
+        let (shown, typed) = pumped(&[Some(b"\x1b[")], true);
+        assert!(typed.is_empty());
+        assert_eq!(shown, b"\x1b[");
+        // Elsewhere no console asks, so nothing is answered.
+        let (shown, typed) = pumped(&[Some(b"\x1b[6n"), Some(b"$ ")], false);
+        assert!(typed.is_empty());
+        assert_eq!(shown, b"\x1b[6n$ ");
     }
 
     #[test]

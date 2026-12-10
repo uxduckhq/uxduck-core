@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "b2c517cd06035803fd741e783198deffa7346ae3",
+  "sourceCommit": "c072c2557c87896d34fdaa4fcb882d27161cd084",
   "licenseReady": true,
   "files": [
     {
@@ -9511,7 +9511,7 @@
     },
     {
       "path": "crates/uxduck/src/terminals.rs",
-      "sha256": "cbca20faf91fc6285cac923dd5d2a6a875f0b07dbb8cd4e030ac46c44591d0c7",
+      "sha256": "3fdab8e9f29cd9f9c76c5910d3c91e8eb48cbc795ce38d2d6113d72c27c003f8",
       "executable": false
     },
     {
