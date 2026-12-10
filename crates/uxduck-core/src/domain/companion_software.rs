@@ -878,6 +878,41 @@ pub fn polkit_rule(version: &str) -> String {
     )
 }
 
+/// The file in `/etc/sudoers.d` a person is told to write so the user
+/// UXDuck signs in as runs sudo without a password. sudo skips a name there
+/// with a dot in it, so it is fixed rather than the user's.
+const SUDOERS: &str = "/etc/sudoers.d/uxduck";
+
+/// Why Install cannot run sudo on `computer`, with the exact command that
+/// lets it (FB-370). The command names the user only when sudoers and the
+/// shell both read its name as written: a line sudo cannot parse would stop
+/// sudo working on the computer, `ALL`, sudoers' word for every user, would
+/// grant every account, and a name in capitals could be read as an alias.
+/// Otherwise `visudo`, which checks the line before it keeps it. The file is
+/// made 0440, the mode `visudo -c` expects.
+fn sudo_needed(computer: &CompanionComputer) -> String {
+    let name = &computer.name;
+    let plain = |user: &&str| {
+        let mut chars = user.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    };
+    if let Some(user) = computer.user.as_deref().filter(plain) {
+        return format!(
+            "{name} asks for a password for sudo, and Install has no one to type it. To let {user} run sudo without a password, open a terminal on {name} and run echo '{user} ALL=(ALL) NOPASSWD: ALL' | sudo tee {SUDOERS} && sudo chmod 0440 {SUDOERS}, type {user}'s password when sudo asks, then check it again."
+        );
+    }
+    let who = computer
+        .user
+        .as_deref()
+        .unwrap_or("the user UXDuck signs in as");
+    format!(
+        "{name} asks for a password for sudo, and Install has no one to type it. To let {who} run sudo without a password, open a terminal on {name}, run sudo visudo -f {SUDOERS} and add the line USER ALL=(ALL) NOPASSWD: ALL with its user name in place of USER, then run sudo chmod 0440 {SUDOERS} and check it again."
+    )
+}
+
 /// What `action` will do on `computer`, with `ground` the version this
 /// computer installs, or why it cannot.
 ///
@@ -908,14 +943,7 @@ pub fn plan(
         ));
     }
     if found.sudo != Some(true) {
-        return Err(format!(
-            "{} asks for a password for sudo, and Install has no one to type it. Let {} run sudo without a password, then check it again.",
-            computer.name,
-            computer
-                .user
-                .as_deref()
-                .unwrap_or("the user UXDuck signs in as")
-        ));
+        return Err(sudo_needed(computer));
     }
     if action == InstallAction::Sound {
         return sound_plan(
@@ -1918,6 +1946,46 @@ WantedBy=multi-user.target
         );
         let why = plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1")).unwrap_err();
         assert!(why.contains("systemd"), "{why}");
+    }
+
+    /// FB-370: the advice to let the user run sudo without a password said
+    /// nothing of how. It now gives the command, and a name sudoers or the
+    /// shell could misread gets `visudo`, which checks the line first.
+    #[test]
+    fn sudo_with_a_password_says_the_exact_command_that_lets_install_run() {
+        let mut c = computer(
+            None,
+            SoftwareFound {
+                sudo: Some(false),
+                ..ready()
+            },
+        );
+        let why = plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1")).unwrap_err();
+        assert_eq!(
+            why,
+            "Camera Pi asks for a password for sudo, and Install has no one to type it. To let pi run sudo without a password, open a terminal on Camera Pi and run echo 'pi ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/uxduck && sudo chmod 0440 /etc/sudoers.d/uxduck, type pi's password when sudo asks, then check it again."
+        );
+        for user in [
+            Some("o'brien"),
+            Some("ad\\ops"),
+            Some("-x"),
+            Some("ALL"),
+            None,
+        ] {
+            c.user = user.map(str::to_owned);
+            let why = plan("0.21.0", &c, InstallAction::Update, &to("udp:a:1")).unwrap_err();
+            assert!(
+                why.contains("run sudo visudo -f /etc/sudoers.d/uxduck and add the line USER ALL=(ALL) NOPASSWD: ALL with its user name in place of USER, then run sudo chmod 0440 /etc/sudoers.d/uxduck"),
+                "{why}"
+            );
+            assert!(!why.contains("echo"), "{why}");
+            assert!(!why.contains(';'), "{why}");
+        }
+        assert!(
+            plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1"))
+                .unwrap_err()
+                .contains("To let the user UXDuck signs in as run sudo")
+        );
     }
 
     #[test]

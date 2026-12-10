@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "c072c2557c87896d34fdaa4fcb882d27161cd084",
+  "sourceCommit": "c5d68662a2dc625d651d824f786a46d25978a496",
   "licenseReady": true,
   "files": [
     {
@@ -6706,7 +6706,7 @@
     },
     {
       "path": "crates/uxduck-core/src/domain/companion_software.rs",
-      "sha256": "99e0dbc70cc707556cb0494fbdf676e01a270b3def5c4d6d70cf6eeb36be0eb9",
+      "sha256": "689252f9b22dd0075708b24993d111392efe03e3cdad3e3c06e91a1260ca6f97",
       "executable": false
     },
     {
