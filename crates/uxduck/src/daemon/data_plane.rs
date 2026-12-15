@@ -595,7 +595,7 @@ pub fn start(
             keys,
         );
         plane.onboard = onboard.map(super::onboard::Computer::new);
-        crate::network::changes::watch(plane.network.clone());
+        crate::network::changes::watch(plane.network.clone(), plane.engine.clone());
         // MANUAL_CONTROL for routed controllers, 25 times a second.
         let mut manual = timer(Duration::from_millis(40));
         // The tick also flushes telemetry, so it sets the update rate: 10 Hz.

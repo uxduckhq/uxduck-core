@@ -108,6 +108,14 @@ pub(crate) struct Definitions {
     loaded: HashMap<String, Arc<DefinitionSet>>,
     asked: BTreeSet<String>,
     failed: BTreeMap<String, String>,
+    /// Catalogue sets waiting for the catalogue to arrive again before they
+    /// are asked for again: a kept catalogue can name a file since replaced.
+    retrying: BTreeSet<String>,
+    /// Catalogue sets asked for again after a fresh catalogue, so their next
+    /// failure is shown rather than tried once more.
+    retried: BTreeSet<String>,
+    /// The catalogue is being fetched again for `retrying`.
+    refetching: bool,
     /// Firmware profiles being read, and why one last failed (S254).
     pub(crate) profiles: HashMap<String, crate::firmware_profiles::Run>,
 }
@@ -169,11 +177,20 @@ impl Engine {
     /// The host fetched something, or could not.
     pub fn definitions_arrived(&mut self, arrived: DefinitionsArrived) {
         match arrived {
-            DefinitionsArrived::Catalogue(Ok(sets)) => {
-                self.definitions.catalogue = Catalogue::Ready(sets);
-            }
-            DefinitionsArrived::Catalogue(Err(why)) => {
-                self.definitions.catalogue = Catalogue::Failed(why);
+            DefinitionsArrived::Catalogue(result) => {
+                let refetched = std::mem::take(&mut self.definitions.refetching);
+                for id in std::mem::take(&mut self.definitions.retrying) {
+                    self.definitions.asked.remove(&id);
+                }
+                match result {
+                    Ok(sets) => self.definitions.catalogue = Catalogue::Ready(sets),
+                    // Fetched again for a set that failed: the catalogue in
+                    // hand still names every other set.
+                    Err(_)
+                        if refetched
+                            && matches!(self.definitions.catalogue, Catalogue::Ready(_)) => {}
+                    Err(why) => self.definitions.catalogue = Catalogue::Failed(why),
+                }
             }
             DefinitionsArrived::Fetched { id, result } => {
                 if !self.profile_fetched(&id, &result) {
@@ -186,13 +203,73 @@ impl Engine {
                     Ok(mut set) => {
                         set.sort();
                         self.definitions.failed.remove(&id);
+                        self.definitions.retried.remove(&id);
                         self.definitions.loaded.insert(id, Arc::new(set));
                     }
                     Err(why) => {
-                        self.definitions.failed.insert(id, why);
+                        if !self.is_catalogue_set(&id)
+                            || self.definitions.retried.contains(&id)
+                            || !self.refetch_catalogue()
+                        {
+                            self.definitions.failed.insert(id, why);
+                        } else {
+                            self.definitions.retried.insert(id.clone());
+                            self.definitions.retrying.insert(id.clone());
+                            self.definitions.asked.insert(id);
+                        }
                     }
                 }
             }
+        }
+        self.choose_all_definitions();
+        // A set waiting for its one more try that nothing asked for again,
+        // such as a vehicle gone meanwhile, gets the try when next asked.
+        let Definitions {
+            retried,
+            asked,
+            failed,
+            ..
+        } = &mut self.definitions;
+        retried.retain(|id| asked.contains(id) || failed.contains_key(id));
+    }
+
+    /// Whether this set id is one of the catalogue's, not a person's or a
+    /// PX4 vehicle's own.
+    fn is_catalogue_set(&self, id: &str) -> bool {
+        !id.starts_with("vehicle:") && !self.state.own_sets.contains_key(id)
+    }
+
+    /// Asks for the catalogue again, unless it is already on its way.
+    fn refetch_catalogue(&mut self) -> bool {
+        if self.definitions.refetching || matches!(self.definitions.catalogue, Catalogue::Loading) {
+            return true;
+        }
+        let asked = self.ask_definitions(DefinitionsOrder::Catalogue { refresh: true });
+        self.definitions.refetching = asked;
+        asked
+    }
+
+    /// Catalogue sets that could not be had are asked for again once the
+    /// catalogue arrives again, and a catalogue that could not be had is
+    /// fetched again: on a refresh, and when this computer's network
+    /// changes, since what failed offline stays failed until something asks.
+    pub fn retry_failed_definitions(&mut self) {
+        let ids: Vec<String> = self
+            .definitions
+            .failed
+            .keys()
+            .filter(|id| self.is_catalogue_set(id))
+            .cloned()
+            .collect();
+        let catalogue_failed = matches!(self.definitions.catalogue, Catalogue::Failed(_));
+        if (ids.is_empty() && !catalogue_failed) || !self.refetch_catalogue() {
+            return;
+        }
+        for id in ids {
+            self.definitions.failed.remove(&id);
+            self.definitions.retried.insert(id.clone());
+            self.definitions.retrying.insert(id.clone());
+            self.definitions.asked.insert(id);
         }
         self.choose_all_definitions();
     }
@@ -1026,6 +1103,7 @@ fn list(engine: &mut Engine, params: &DefinitionsListParams) -> DefinitionsListR
         engine.definitions.catalogue = Catalogue::Loading;
     }
     if refresh {
+        engine.retry_failed_definitions();
         engine.refresh_own_sets();
     }
     let (catalogue, catalogue_detail, catalogue_sets) = match (

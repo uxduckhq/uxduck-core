@@ -2,19 +2,22 @@
 //! down, or an address was added or removed. A UDP client waiting to retry
 //! then does so at once. One poll of the
 //! interface list serves macOS, Windows and Linux alike, because if-addrs has
-//! no change notifier on macOS.
+//! no change notifier on macOS. Parameter descriptions that could not be
+//! downloaded are asked for again too.
 
 use std::collections::HashSet;
 use std::time::Duration;
 
 use uxduck_mavlink::links::NetworkChanges;
 
+use crate::daemon::engine_task::EngineHandle;
+
 /// How often the interface list is read. A waiting client retries within
 /// this long of a change.
 const EVERY: Duration = Duration::from_secs(1);
 
 /// Announces every change for as long as the daemon runs.
-pub fn watch(changes: NetworkChanges) {
+pub fn watch(changes: NetworkChanges, engine: EngineHandle) {
     tokio::spawn(async move {
         let mut last = None;
         loop {
@@ -26,6 +29,7 @@ pub fn watch(changes: NetworkChanges) {
                     "the computer's network changed, so UDP clients waiting to retry do so now"
                 );
                 changes.announce();
+                engine.post(uxduck_engine::Engine::retry_failed_definitions);
             }
             tokio::time::sleep(EVERY).await;
         }
