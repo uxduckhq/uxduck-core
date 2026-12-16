@@ -183,21 +183,9 @@ depends = "$auto, libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils,
 # The tray icon (S64) needs an app indicator; UXDuck runs without one.
 recommends = "libayatana-appindicator3-1"
 assets = [
-  [
-    "target/release/uxduck",
-    "usr/bin/",
-    "755",
-  ],
-  [
-    "target/release/uxduck-tray",
-    "usr/bin/",
-    "755",
-  ],
-  [
-    "../../packaging/linux/uxduck.service",
-    "usr/lib/systemd/user/",
-    "644",
-  ],
+  ["target/release/uxduck", "usr/bin/", "755"],
+  ["target/release/uxduck-tray", "usr/bin/", "755"],
+  ["../../packaging/linux/uxduck.service", "usr/lib/systemd/user/", "644"],
 ]
 
 [[bin]]
