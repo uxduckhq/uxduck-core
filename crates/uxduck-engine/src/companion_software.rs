@@ -20,7 +20,7 @@ use uxduck_core::domain::notification::{
 use uxduck_core::domain::vehicle::{Presence, Vehicle};
 
 use crate::commands::Raise;
-use crate::companions::{CheckAnswer, CompanionOrder, Found, through};
+use crate::companions::{CheckAnswer, CompanionOrder, Found, Password, through};
 use crate::{ConnectionId, Engine};
 
 /// The notice's condition, with the computer and `<theirs>><ours>` after it.
@@ -45,6 +45,28 @@ fn inputs(params: &ComputerInstallParams) -> InstallInputs {
         to: params.to.clone(),
         serial: params.serial.clone(),
     }
+}
+
+/// Why only a person on this computer gives the sudo password of a
+/// vehicle's computer (UXD-400).
+pub(crate) const SUDO_PASSWORD_FROM_A_PERSON: &str = "Only a person on this computer types the sudo password of a vehicle's computer, in Setup › UXDuck on the vehicle.";
+
+/// The sudo password for this run, when the plan asks for one: sudo reads
+/// it up to a line break, so one with a line break or a NUL cannot reach it
+/// as typed (UXD-400). `None` when the plan does not ask, so it is never sent.
+fn sudo_password(plan: &Plan, given: Option<Password>) -> Result<Option<Password>, ApiError> {
+    let Some(given) = given.filter(|p| !p.0.is_empty()) else {
+        return Ok(None);
+    };
+    if !plan.asks_sudo_password {
+        return Ok(None);
+    }
+    if given.0.contains(['\r', '\n', '\0']) {
+        return Err(invalid(
+            "sudo reads a password up to a line break, so UXDuck can't pass one with a line break or a NUL character to it as typed. Let the user run sudo without a password instead, as the plan says.",
+        ));
+    }
+    Ok(Some(given))
 }
 
 fn carries_mavlink(computer: &CompanionComputer) -> bool {
@@ -177,6 +199,7 @@ impl Engine {
         &mut self,
         connection: ConnectionId,
         params: &ComputerInstallParams,
+        password: Option<Password>,
     ) -> Result<Value, ApiError> {
         if self.companions.port.is_none() {
             return Err(invalid(
@@ -184,6 +207,12 @@ impl Engine {
             ));
         }
         let (mut vehicle, plan) = self.install_plan_for(params)?;
+        let sudo_password = sudo_password(&plan, password)?;
+        if plan.asks_sudo_password && sudo_password.is_none() {
+            return Err(invalid(
+                "sudo on the computer asks for a password. Type it to go ahead, or let the user run sudo without one, as the plan says.",
+            ));
+        }
         let computer = vehicle
             .companions
             .iter()
@@ -226,6 +255,7 @@ impl Engine {
             computer: Box::new(computer.clone()),
             through,
             plan: Box::new(plan),
+            sudo_password,
         };
         let vehicle = self.save_companions(Some(connection), vehicle);
         self.send_companion(params.computer_id.clone(), order, waits, !in_flight);

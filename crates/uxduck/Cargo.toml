@@ -17,6 +17,8 @@ uxduck-terrain.workspace = true
 uxduck-media.workspace = true
 md-5.workspace = true
 base64.workspace = true
+# What carries a sudo password to a companion is cleared once sent (UXD-400).
+zeroize.workspace = true
 # Checking UXDuck's own SSH key whole: the public key its seed makes (FB-268).
 aws-lc-rs.workspace = true
 # Pictures attached to a chat, shown to the AI model as JPEGs (FB-248).

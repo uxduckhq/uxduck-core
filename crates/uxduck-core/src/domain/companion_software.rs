@@ -68,6 +68,15 @@ pub struct SoftwareFound {
     /// Whether the user UXDuck signs in as may run `sudo` without a password.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sudo: Option<bool>,
+    /// The user UXDuck signs in as is in no sudo group (`sudo`, `wheel` or
+    /// `admin`), so it has no sudo rights as far as a check can tell, as on
+    /// Debian installed with a root password. Absent from a check before
+    /// UXD-400, when a `sudo` of no reads as sudo asking for a password.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_sudo: bool,
+    /// The user UXDuck signs in as, as `id -un` says there (UXD-400).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
     /// Its serial ports, for `uxduck forward`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub serial: Vec<String>,
@@ -489,6 +498,18 @@ pub struct Plan {
     /// What it needs and takes, such as internet and disk, for people.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
+    /// sudo on the computer asks the user UXDuck signs in as for a
+    /// password, so the person types it for this one run (UXD-400).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks_sudo_password: bool,
+    /// When sudo asks for a password: how to let the user run sudo without
+    /// one instead, so no run asks again (FB-370).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sudo_instead: Option<String>,
+    /// The user UXDuck signs in as is the user its service runs as, so the
+    /// service runs as that login account as it is (UXD-400).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares_login: bool,
 }
 
 /// A word the service's command line may hold: what `uxduck` takes, with
@@ -883,33 +904,56 @@ pub fn polkit_rule(version: &str) -> String {
 /// with a dot in it, so it is fixed rather than the user's.
 const SUDOERS: &str = "/etc/sudoers.d/uxduck";
 
-/// Why Install cannot run sudo on `computer`, with the exact command that
-/// lets it (FB-370). The command names the user only when sudoers and the
-/// shell both read its name as written: a line sudo cannot parse would stop
-/// sudo working on the computer, `ALL`, sudoers' word for every user, would
-/// grant every account, and a name in capitals could be read as an alias.
-/// Otherwise `visudo`, which checks the line before it keeps it. The file is
-/// made 0440, the mode `visudo -c` expects.
-fn sudo_needed(computer: &CompanionComputer) -> String {
+/// A user name sudoers and the shell both read as written: a lowercase
+/// letter or `_` first, then letters, digits, `_`, `.` or `-`. A line sudo
+/// cannot parse would stop sudo working on the computer, `ALL`, sudoers'
+/// word for every user, would grant every account, and a name in capitals
+/// could be read as an alias.
+fn plain_user(user: &&str) -> bool {
+    let mut chars = user.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// The user UXDuck signs in as: as the computer said, else as it was added.
+fn login_user<'a>(computer: &'a CompanionComputer, found: &'a SoftwareFound) -> Option<&'a str> {
+    found.user.as_deref().or(computer.user.as_deref())
+}
+
+/// How to let the user UXDuck signs in as run sudo without a password, so
+/// Install never asks for it (FB-370), with the exact command. The command
+/// names the user only when it is [`plain_user`]. Otherwise `visudo`,
+/// which checks the line before it keeps it. The file is made 0440, the
+/// mode `visudo -c` expects.
+fn sudo_instead(computer: &CompanionComputer, found: &SoftwareFound) -> String {
     let name = &computer.name;
-    let plain = |user: &&str| {
-        let mut chars = user.chars();
-        chars
-            .next()
-            .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
-            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
-    };
-    if let Some(user) = computer.user.as_deref().filter(plain) {
+    let user = login_user(computer, found);
+    if let Some(user) = user.filter(plain_user) {
         return format!(
-            "{name} asks for a password for sudo, and Install has no one to type it. To let {user} run sudo without a password, open a terminal on {name} and run echo '{user} ALL=(ALL) NOPASSWD: ALL' | sudo tee {SUDOERS} && sudo chmod 0440 {SUDOERS}, type {user}'s password when sudo asks, then check it again."
+            "To skip this password next time, let {user} run sudo without a password: open a terminal on {name} and run echo '{user} ALL=(ALL) NOPASSWD: ALL' | sudo tee {SUDOERS} && sudo chmod 0440 {SUDOERS}, type {user}'s password when sudo asks, then check it again."
         );
     }
-    let who = computer
-        .user
-        .as_deref()
-        .unwrap_or("the user UXDuck signs in as");
+    let who = user.unwrap_or("the user UXDuck signs in as");
     format!(
-        "{name} asks for a password for sudo, and Install has no one to type it. To let {who} run sudo without a password, open a terminal on {name}, run sudo visudo -f {SUDOERS} and add the line USER ALL=(ALL) NOPASSWD: ALL with its user name in place of USER, then run sudo chmod 0440 {SUDOERS} and check it again."
+        "To skip this password next time, let {who} run sudo without a password: open a terminal on {name}, run sudo visudo -f {SUDOERS} and add the line USER ALL=(ALL) NOPASSWD: ALL with its user name in place of USER, then run sudo chmod 0440 {SUDOERS} and check it again."
+    )
+}
+
+/// Why Install cannot run on a computer whose user is in no sudo group, so
+/// has no sudo rights there and no password helps (UXD-400). Debian gives
+/// its first user sudo only when the root password is left empty.
+fn no_sudo_rights(computer: &CompanionComputer, found: &SoftwareFound) -> String {
+    let name = &computer.name;
+    let user = login_user(computer, found);
+    let how = match user.filter(plain_user) {
+        Some(user) => format!("run usermod -aG sudo {user}"),
+        None => "add the user to the sudo group with usermod -aG sudo and its user name".to_owned(),
+    };
+    let who = user.unwrap_or("The user UXDuck signs in as");
+    format!(
+        "{who} has no sudo rights on {name}, so Install can't run there. This happens when Debian is installed with a root password. Sign in to {name} as root, {how}, then check it again."
     )
 }
 
@@ -942,9 +986,17 @@ pub fn plan(
             computer.name
         ));
     }
-    if found.sudo != Some(true) {
-        return Err(sudo_needed(computer));
+    if found.no_sudo && found.sudo != Some(true) {
+        return Err(no_sudo_rights(computer, &found));
     }
+    let asks_sudo_password = found.sudo != Some(true);
+    let sudo_password = |mut plan: Plan| {
+        if asks_sudo_password {
+            plan.asks_sudo_password = true;
+            plan.sudo_instead = Some(sudo_instead(computer, &found));
+        }
+        plan
+    };
     if action == InstallAction::Sound {
         return sound_plan(
             computer,
@@ -952,7 +1004,8 @@ pub fn plan(
                 .cameras
                 .as_ref()
                 .and_then(|c| c.sound_support.as_ref()),
-        );
+        )
+        .map(sudo_password);
     }
     let own = found.units.iter().find(|u| u.own);
     let hand: Vec<&FoundUnit> = found.units.iter().filter(|u| !u.own).collect();
@@ -997,7 +1050,7 @@ pub fn plan(
                 and_list(&services)
             ));
         }
-        return Ok(Plan {
+        return Ok(sudo_password(Plan {
             action,
             version: None,
             target: None,
@@ -1026,7 +1079,10 @@ pub fn plan(
             adds: Vec::new(),
             commands: Vec::new(),
             needs: Vec::new(),
-        });
+            asks_sudo_password: false,
+            sudo_instead: None,
+            shares_login: false,
+        }));
     }
     let arch = check.arch.as_deref().unwrap_or_default();
     let target = target(arch, found.bits)?;
@@ -1163,6 +1219,13 @@ pub fn plan(
             ));
         }
     }
+    let shares_login = login_user(computer, &found) == Some(USER);
+    if shares_login {
+        warnings.push(format!(
+            "{} signs in as {USER}, the user UXDuck's service runs as. Install uses that account as it is, so the service runs as your login user, with its password and any sudo rights, and Remove leaves the account in place. To keep them apart, add {} again with another user before you install.",
+            computer.name, computer.name
+        ));
+    }
     if let Some(id) = check.reports_as
         && id != computer.component_id
     {
@@ -1171,7 +1234,7 @@ pub fn plan(
             computer.component_id
         ));
     }
-    Ok(Plan {
+    Ok(sudo_password(Plan {
         action,
         version: Some(version.clone()),
         target: Some(target.to_owned()),
@@ -1194,7 +1257,10 @@ pub fn plan(
         adds: Vec::new(),
         commands: Vec::new(),
         needs: Vec::new(),
-    })
+        asks_sudo_password: false,
+        sudo_instead: None,
+        shares_login,
+    }))
 }
 
 /// The command that refreshes the package lists, as Install sound support
@@ -1348,6 +1414,9 @@ fn sound_plan(
             format!("sudo {SOUND_INSTALL} {}", missing.join(" ")),
         ],
         needs,
+        asks_sudo_password: false,
+        sudo_instead: None,
+        shares_login: false,
     })
 }
 
@@ -1370,6 +1439,7 @@ mod tests {
             component_id: 192,
             key: false,
             check: Some(CompanionCheck {
+                first_sign_in: false,
                 state: CheckState::Reached,
                 at_us: 1,
                 os: Some("Debian GNU/Linux 12 (bookworm)".into()),
@@ -1924,17 +1994,32 @@ WantedBy=multi-user.target
         assert_eq!(p.groups, ["video", "dialout"]);
     }
 
+    /// UXD-400: a user in no sudo group has no sudo rights, which no
+    /// password mends, so Install says so. Debian makes its first user so
+    /// when it is installed with a root password.
     #[test]
-    fn install_needs_sudo_without_a_password_and_systemd() {
-        let c = computer(
+    fn install_needs_sudo_rights_and_systemd() {
+        let mut c = computer(
             None,
             SoftwareFound {
                 sudo: Some(false),
+                no_sudo: true,
                 ..ready()
             },
         );
         let why = plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1")).unwrap_err();
-        assert!(why.contains("sudo"), "{why}");
+        assert_eq!(
+            why,
+            "pi has no sudo rights on Camera Pi, so Install can't run there. This happens when Debian is installed with a root password. Sign in to Camera Pi as root, run usermod -aG sudo pi, then check it again."
+        );
+        assert!(!why.contains("password for sudo"), "{why}");
+        c.user = Some("ALL".into());
+        let why = plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1")).unwrap_err();
+        assert!(
+            why.contains("add the user to the sudo group with usermod -aG sudo and its user name"),
+            "{why}"
+        );
+        assert!(!why.contains("usermod -aG sudo ALL"), "{why}");
         let c = computer(
             None,
             SoftwareFound {
@@ -1946,11 +2031,12 @@ WantedBy=multi-user.target
         assert!(why.contains("systemd"), "{why}");
     }
 
-    /// FB-370: the advice to let the user run sudo without a password said
-    /// nothing of how. It now gives the command, and a name sudoers or the
-    /// shell could misread gets `visudo`, which checks the line first.
+    /// FB-370 and UXD-400: when sudo asks for a password, the plan asks the
+    /// person for it, for every action, and still gives the exact command
+    /// that lets the user run sudo without one. A name sudoers or the shell
+    /// could misread gets `visudo`, which checks the line first.
     #[test]
-    fn sudo_with_a_password_says_the_exact_command_that_lets_install_run() {
+    fn sudo_with_a_password_asks_for_it_and_says_the_exact_command_instead() {
         let mut c = computer(
             None,
             SoftwareFound {
@@ -1958,10 +2044,13 @@ WantedBy=multi-user.target
                 ..ready()
             },
         );
-        let why = plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1")).unwrap_err();
+        let p = plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1")).unwrap();
+        assert!(p.asks_sudo_password);
         assert_eq!(
-            why,
-            "Camera Pi asks for a password for sudo, and Install has no one to type it. To let pi run sudo without a password, open a terminal on Camera Pi and run echo 'pi ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/uxduck && sudo chmod 0440 /etc/sudoers.d/uxduck, type pi's password when sudo asks, then check it again."
+            p.sudo_instead.as_deref(),
+            Some(
+                "To skip this password next time, let pi run sudo without a password: open a terminal on Camera Pi and run echo 'pi ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/uxduck && sudo chmod 0440 /etc/sudoers.d/uxduck, type pi's password when sudo asks, then check it again."
+            )
         );
         for user in [
             Some("o'brien"),
@@ -1971,19 +2060,80 @@ WantedBy=multi-user.target
             None,
         ] {
             c.user = user.map(str::to_owned);
-            let why = plan("0.21.0", &c, InstallAction::Update, &to("udp:a:1")).unwrap_err();
+            let instead = plan("0.21.0", &c, InstallAction::Update, &to("udp:a:1"))
+                .unwrap()
+                .sudo_instead
+                .unwrap();
             assert!(
-                why.contains("run sudo visudo -f /etc/sudoers.d/uxduck and add the line USER ALL=(ALL) NOPASSWD: ALL with its user name in place of USER, then run sudo chmod 0440 /etc/sudoers.d/uxduck"),
-                "{why}"
+                instead.contains("run sudo visudo -f /etc/sudoers.d/uxduck and add the line USER ALL=(ALL) NOPASSWD: ALL with its user name in place of USER, then run sudo chmod 0440 /etc/sudoers.d/uxduck"),
+                "{instead}"
             );
-            assert!(!why.contains("echo"), "{why}");
-            assert!(!why.contains(';'), "{why}");
+            assert!(!instead.contains("echo"), "{instead}");
+            assert!(!instead.contains(';'), "{instead}");
         }
         assert!(
             plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1"))
-                .unwrap_err()
-                .contains("To let the user UXDuck signs in as run sudo")
+                .unwrap()
+                .sudo_instead
+                .unwrap()
+                .contains("let the user UXDuck signs in as run sudo")
         );
+        // The name the computer gave is the one it signs in as.
+        let c = computer(
+            Some("0.20.0"),
+            SoftwareFound {
+                sudo: Some(false),
+                user: Some("deb".into()),
+                link: Some("/opt/uxduck/0.20.0/uxduck".into()),
+                ..ready()
+            },
+        );
+        let removed = plan(
+            "0.21.0",
+            &c,
+            InstallAction::Remove,
+            &InstallInputs::default(),
+        )
+        .unwrap();
+        assert!(removed.asks_sudo_password);
+        assert!(
+            removed
+                .sudo_instead
+                .unwrap()
+                .contains("echo 'deb ALL=(ALL) NOPASSWD: ALL'")
+        );
+        // Without a password for sudo, nothing is asked.
+        let c = computer(None, ready());
+        let p = plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1")).unwrap();
+        assert!(!p.asks_sudo_password);
+        assert!(p.sudo_instead.is_none());
+    }
+
+    /// UXD-400: a computer that signs in as `uxduck`, the user Install makes
+    /// for its service, says before it runs that Install reuses that login
+    /// account as it is.
+    #[test]
+    fn signing_in_as_uxduck_says_install_reuses_that_account() {
+        let mut c = computer(None, ready());
+        let p = plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1")).unwrap();
+        assert!(!p.shares_login);
+        assert!(!p.warnings.iter().any(|w| w.contains("signs in as")));
+        for (added, found) in [(Some("uxduck"), None), (None, Some("uxduck"))] {
+            c.user = added.map(str::to_owned);
+            if let Some(check) = c.check.as_mut()
+                && let Some(software) = check.software.as_mut()
+            {
+                software.user = found.map(str::to_owned);
+            }
+            let p = plan("0.21.0", &c, InstallAction::Install, &to("udp:a:1")).unwrap();
+            assert!(p.shares_login);
+            assert!(
+                p.warnings.contains(&"Camera Pi signs in as uxduck, the user UXDuck's service runs as. Install uses that account as it is, so the service runs as your login user, with its password and any sudo rights, and Remove leaves the account in place. To keep them apart, add Camera Pi again with another user before you install.".to_owned()),
+                "{:?}",
+                p.warnings
+            );
+            assert!(p.warnings.iter().all(|w| !w.contains(';')));
+        }
     }
 
     #[test]

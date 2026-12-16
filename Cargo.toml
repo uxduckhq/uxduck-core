@@ -82,6 +82,8 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 syn = { version = "3", features = ["full"] }
 mavinspect = { version = "0.6.6", default-features = false }
 sha2 = "0.11"
+# Passwords cleared from memory once used (UXD-400).
+zeroize = "1.9"
 # Interface archives (S109): a tar of the web build, zstd-compressed.
 tar = { version = "0.4", default-features = false }
 zstd = { version = "0.14", default-features = false }

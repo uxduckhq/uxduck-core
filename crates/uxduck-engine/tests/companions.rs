@@ -2336,3 +2336,372 @@ fn a_camera_failure_is_the_cameras_and_keeps_the_system() {
     assert_eq!(read.problem.as_deref(), Some(problem));
     assert_eq!(read.paths, cameras(false).paths);
 }
+
+fn connect_as(engine: &mut Engine, kind: &str) -> Client {
+    let (outbox, inbox) = unbounded();
+    let id = engine.connect(Transport::Socket, Trust::LocalUser, outbox);
+    let mut client = Client {
+        id,
+        inbox,
+        queued: VecDeque::new(),
+        next_id: 0,
+    };
+    let init = call(
+        engine,
+        &mut client,
+        "initialize",
+        json!({
+            "clientInfo": { "name": kind, "version": "0.1.0", "kind": kind },
+            "capabilities": { "protocolVersion": 1 }
+        }),
+    );
+    assert!(init.get("result").is_some(), "{init}");
+    client
+}
+
+fn refused_sign_in(
+    engine: &mut Engine,
+    id: &str,
+    kind: uxduck_core::domain::companion::CheckProblem,
+) {
+    engine.companion_checked(CheckAnswer {
+        vehicle_id: "v".into(),
+        computer_id: id.into(),
+        result: Err(uxduck_engine::companions::CheckFailure {
+            problem: "pi.local refused UXDuck's sign-in.".into(),
+            kind,
+            detail: None,
+        }),
+    });
+}
+
+/// UXD-400: the first check of a newly added computer that none of the
+/// person's keys or UXDuck's signs in to is the expected first step, so it
+/// says `firstSignIn` and the app asks for the password straight away.
+/// Later checks, a check with the password, a computer with a pinned host
+/// key and any other problem keep today's failure.
+#[test]
+fn a_first_check_refused_for_want_of_a_key_asks_for_the_password() {
+    use uxduck_core::domain::companion::CheckProblem;
+    let keys = Keys::default();
+    let mut engine = engine(State::default(), &keys);
+    let mut ui = connect(&mut engine);
+    heard(&mut engine);
+    let ssh = Ssh::default();
+    engine.set_companions(Box::new(ssh.clone()));
+    let add = |engine: &mut Engine, ui: &mut Client, host: &str| {
+        let vehicle = ok(
+            engine,
+            ui,
+            "computer/add",
+            json!({ "vehicleId": "v", "host": host, "user": "pi" }),
+        );
+        vehicle["companions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["host"] == host)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let wire = |engine: &Engine, id: &str| {
+        serde_json::to_value(uxduck_contracts::dto::vehicle::Vehicle::from(
+            &engine.state().vehicles["v"],
+        ))
+        .unwrap()["companions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()["check"]
+            .clone()
+    };
+
+    let id = add(&mut engine, &mut ui, "pi.local");
+    let check = json!({ "vehicleId": "v", "computerId": id });
+    ok(&mut engine, &mut ui, "computer/check", check.clone());
+    assert_eq!(
+        wire(&engine, &id).get("firstSignIn"),
+        None,
+        "not while checking"
+    );
+    refused_sign_in(&mut engine, &id, CheckProblem::SignIn);
+    let first = wire(&engine, &id);
+    assert_eq!(first["state"], "failed", "{first}");
+    assert_eq!(first["problemKind"], "sign-in", "{first}");
+    assert_eq!(first["firstSignIn"], true, "{first}");
+
+    // The next check without the password is a later check, as today.
+    ok(&mut engine, &mut ui, "computer/check", check.clone());
+    refused_sign_in(&mut engine, &id, CheckProblem::SignIn);
+    assert_eq!(wire(&engine, &id).get("firstSignIn"), None);
+
+    // A first check that fails for another reason says it as today.
+    let away = add(&mut engine, &mut ui, "away.local");
+    ok(
+        &mut engine,
+        &mut ui,
+        "computer/check",
+        json!({ "vehicleId": "v", "computerId": away }),
+    );
+    refused_sign_in(&mut engine, &away, CheckProblem::Unreachable);
+    assert_eq!(wire(&engine, &away).get("firstSignIn"), None);
+
+    // A first check with the password typed is not asked for it again.
+    let typed = add(&mut engine, &mut ui, "typed.local");
+    ok(
+        &mut engine,
+        &mut ui,
+        "computer/check",
+        json!({ "vehicleId": "v", "computerId": typed, "password": "wrong" }),
+    );
+    refused_sign_in(&mut engine, &typed, CheckProblem::SignIn);
+    assert_eq!(wire(&engine, &typed).get("firstSignIn"), None);
+
+    // The password check that follows a first one clears it once it signs in.
+    let next = add(&mut engine, &mut ui, "next.local");
+    ok(
+        &mut engine,
+        &mut ui,
+        "computer/check",
+        json!({ "vehicleId": "v", "computerId": next }),
+    );
+    refused_sign_in(&mut engine, &next, CheckProblem::SignIn);
+    assert_eq!(wire(&engine, &next)["firstSignIn"], true);
+    ok(
+        &mut engine,
+        &mut ui,
+        "computer/check",
+        json!({ "vehicleId": "v", "computerId": next, "password": "raspberry" }),
+    );
+    assert_eq!(wire(&engine, &next).get("firstSignIn"), None, "checking");
+    engine.companion_checked(CheckAnswer {
+        vehicle_id: "v".into(),
+        computer_id: next.clone(),
+        result: Ok(Found {
+            host_key: Some("SHA256:next".into()),
+            ..Found::default()
+        }),
+    });
+    assert_eq!(wire(&engine, &next)["state"], "reached");
+    assert_eq!(wire(&engine, &next).get("firstSignIn"), None);
+}
+
+/// A checked computer whose sudo asks for a password (UXD-400).
+fn sudo_asks(engine: &mut Engine, id: &str) {
+    engine.companion_checked(CheckAnswer {
+        vehicle_id: "v".into(),
+        computer_id: id.into(),
+        result: Ok(Found {
+            host_key: Some("SHA256:known".into()),
+            arch: Some("aarch64".into()),
+            uxduck: None,
+            software: Some(SoftwareFound {
+                systemd: true,
+                sudo: Some(false),
+                user: Some("deb".into()),
+                bits: Some(64),
+                ..SoftwareFound::default()
+            }),
+            ..Found::default()
+        }),
+    });
+}
+
+/// UXD-400: when sudo on the computer asks for a password, the plan says
+/// so with the sudoers command instead, and Install takes the password from
+/// a person for that one run. It reaches the host wrapped, and never the
+/// vehicle, the trace, a feedback report, the state or an agent.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one password's whole way")]
+fn a_sudo_password_reaches_the_install_alone() {
+    const SECRET: &str = "sudo-hunter2-secret";
+    let keys = Keys::default();
+    let mut engine = engine(State::default(), &keys);
+    let outbox = FeedbackOutbox::default();
+    engine.set_feedback(Box::new(outbox.clone()));
+    let mut ui = connect(&mut engine);
+    let mut tracer = connect_as(&mut engine, "operator-cli");
+    assert!(
+        call(&mut engine, &mut tracer, "trace/subscribe", json!({}))
+            .get("result")
+            .is_some()
+    );
+    heard(&mut engine);
+    let ssh = Ssh::default();
+    engine.set_companions(Box::new(ssh.clone()));
+    let vehicle = ok(
+        &mut engine,
+        &mut ui,
+        "computer/add",
+        json!({"vehicleId":"v","host":"deb.local","user":"deb"}),
+    );
+    let id = vehicle["companions"][0]["id"].as_str().unwrap().to_owned();
+    sudo_asks(&mut engine, &id);
+    let install =
+        json!({"vehicleId":"v","computerId":id,"action":"install","to":"udp:192.168.1.10:14550"});
+
+    let plan = ok(
+        &mut engine,
+        &mut ui,
+        "computer/installPlan",
+        install.clone(),
+    );
+    assert_eq!(plan["asksSudoPassword"], true, "{plan}");
+    assert!(
+        plan["sudoInstead"]
+            .as_str()
+            .unwrap()
+            .contains("echo 'deb ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/uxduck"),
+        "{plan}"
+    );
+
+    // Without the password it does not start, and nothing goes to the host.
+    assert!(
+        refused(&mut engine, &mut ui, "computer/install", install.clone())
+            .contains("asks for a password")
+    );
+    // sudo reads up to a line break, so one with a line break can't reach it.
+    let mut broken = install.clone();
+    broken["password"] = json!("one\ntwo");
+    assert!(refused(&mut engine, &mut ui, "computer/install", broken).contains("line break"));
+    assert!(ssh.0.lock().unwrap().is_empty());
+
+    // An agent is refused the password before anyone is asked.
+    let mut agent = connect_as(&mut engine, "agent");
+    let mut from_agent = install.clone();
+    from_agent["password"] = json!(SECRET);
+    let why = refused(&mut engine, &mut agent, "computer/install", from_agent);
+    assert!(why.contains("Only a person"), "{why}");
+    assert!(engine.state().approvals.is_empty(), "nobody was asked");
+    assert!(ssh.0.lock().unwrap().is_empty());
+
+    let mut with_password = install.clone();
+    with_password["password"] = json!(SECRET);
+    let running = ok(&mut engine, &mut ui, "computer/install", with_password);
+    assert!(!running.to_string().contains(SECRET));
+    let orders = std::mem::take(&mut *ssh.0.lock().unwrap());
+    assert!(
+        matches!(&orders[..], [CompanionOrder::Install { sudo_password: Some(p), plan, .. }] if p.0 == SECRET && plan.asks_sudo_password),
+        "{orders:?}"
+    );
+    assert!(!format!("{orders:?}").contains(SECRET));
+    assert!(!format!("{:?}", engine.state()).contains(SECRET));
+    assert!(
+        !serde_json::to_string(engine.state())
+            .unwrap()
+            .contains(SECRET)
+    );
+
+    engine.companion_installed(InstallAnswer {
+        vehicle_id: "v".into(),
+        computer_id: id.clone(),
+        record: InstallRecord {
+            action: InstallAction::Install,
+            state: InstallState::Failed,
+            at_us: 0,
+            version: Some("0.1.0".into()),
+            steps: Vec::new(),
+            problem: Some(
+                "sudo on deb.local did not take the password, so nothing was changed.".into(),
+            ),
+        },
+        found: None,
+    });
+
+    // A feedback report from this window carries its trace, with the
+    // password hidden there too.
+    ui.next_id += 1;
+    engine.receive(
+        ui.id,
+        &json!({ "jsonrpc": "2.0", "id": ui.next_id, "method": "feedback/send", "params": {
+            "reportId": "0192f3a4-5b6c-4d7e-8f90-a1b2c3d4e5c1",
+            "kind": "problem",
+            "text": "Install asked for sudo",
+            "includeDetails": true,
+            "surface": "desktop",
+            "ui": { "route": "/", "theme": "dark", "density": "comfortable", "mapEngine": "maplibre", "appVersion": "0.1.0", "locale": "en" },
+        }})
+        .to_string(),
+    );
+    let sent = outbox.0.lock().unwrap().clone();
+    let bundle = sent[0].bundle.clone().expect("the details");
+    assert!(bundle.to_string().contains("computer/install"), "{bundle}");
+    assert!(!bundle.to_string().contains(SECRET), "{bundle}");
+    assert!(!format!("{sent:?}").contains(SECRET));
+
+    let mut frames = Vec::new();
+    while let Ok(frame) = tracer.inbox.try_recv() {
+        frames.push(frame);
+    }
+    let installs: Vec<&String> = frames
+        .iter()
+        .filter(|f| f.contains("computer/install\"") && f.contains("\"in\""))
+        .collect();
+    assert!(
+        installs
+            .iter()
+            .any(|f| f.contains("\"password\":\"[redacted]\"")),
+        "{frames:?}"
+    );
+    for frame in &frames {
+        assert!(!frame.contains(SECRET), "{frame}");
+    }
+}
+
+#[derive(Clone, Default)]
+struct FeedbackOutbox(Arc<Mutex<Vec<uxduck_engine::feedback::FeedbackOrder>>>);
+
+impl uxduck_engine::feedback::FeedbackPort for FeedbackOutbox {
+    fn send(&mut self, order: uxduck_engine::feedback::FeedbackOrder) {
+        self.0.lock().unwrap().push(order);
+    }
+    fn add(&mut self, _: uxduck_engine::feedback::FeedbackAddition) {}
+}
+
+/// UXD-400: a user in no sudo group has no sudo rights, so the plan says
+/// so rather than asking for a password no one could type.
+#[test]
+fn a_user_with_no_sudo_rights_is_told_so() {
+    let keys = Keys::default();
+    let mut engine = engine(State::default(), &keys);
+    let mut ui = connect(&mut engine);
+    heard(&mut engine);
+    engine.set_companions(Box::new(Ssh::default()));
+    let vehicle = ok(
+        &mut engine,
+        &mut ui,
+        "computer/add",
+        json!({"vehicleId":"v","host":"deb.local","user":"deb"}),
+    );
+    let id = vehicle["companions"][0]["id"].as_str().unwrap().to_owned();
+    engine.companion_checked(CheckAnswer {
+        vehicle_id: "v".into(),
+        computer_id: id.clone(),
+        result: Ok(Found {
+            host_key: Some("SHA256:known".into()),
+            arch: Some("aarch64".into()),
+            software: Some(SoftwareFound {
+                systemd: true,
+                sudo: Some(false),
+                no_sudo: true,
+                bits: Some(64),
+                ..SoftwareFound::default()
+            }),
+            ..Found::default()
+        }),
+    });
+    let why = refused(
+        &mut engine,
+        &mut ui,
+        "computer/installPlan",
+        json!({"vehicleId":"v","computerId":id,"action":"install","to":"udp:192.168.1.10:14550"}),
+    );
+    assert!(
+        why.starts_with("deb has no sudo rights on deb.local"),
+        "{why}"
+    );
+    assert!(why.contains("usermod -aG sudo deb"), "{why}");
+}

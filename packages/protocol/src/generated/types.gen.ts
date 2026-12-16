@@ -5130,6 +5130,13 @@ export type CompanionCheck = {
      */
     detail?: string | null;
     /**
+     * The first check of a computer UXDuck has never signed in to was
+     * refused, because none of the person's keys and none of UXDuck's is on
+     * it yet (UXD-400). A client asks for its password straight away rather
+     * than showing a failure. Later checks never set it.
+     */
+    firstSignIn?: boolean;
+    /**
      * Its host key's fingerprint, pinned on the first check.
      */
     hostKey?: string | null;
@@ -5478,6 +5485,13 @@ export type ComputerInstallParams = {
      * on a computer that does not carry its MAVLink (ADR-0061 B10).
      */
     despiteArmed?: boolean;
+    /**
+     * `computer/install` only: the sudo password of the user UXDuck signs
+     * in as, when the plan asks for it (UXD-400). Given to sudo on its
+     * standard input for this one run, never kept, logged or traced, and
+     * only from a person on this computer.
+     */
+    password?: string | null;
     /**
      * The serial port wired to the flight controller, `serial:DEVICE@BAUD`,
      * for a computer that forwards its MAVLink.
@@ -10278,6 +10292,11 @@ export type InstallPlan = {
      */
     adds?: Array<string>;
     /**
+     * sudo there asks the user UXDuck signs in as for a password, so the
+     * person types it for this one run, as `password` (UXD-400).
+     */
+    asksSudoPassword?: boolean;
+    /**
      * The commands it runs, exactly.
      */
     commands?: Array<string>;
@@ -10297,7 +10316,17 @@ export type InstallPlan = {
      */
     polkit?: string;
     replaces?: Array<string>;
+    /**
+     * The user UXDuck signs in as is the user its service runs as, so the
+     * service runs as that login account as it is (UXD-400).
+     */
+    sharesLogin?: boolean;
     steps: Array<string>;
+    /**
+     * When sudo asks for a password: how to let the user run sudo without
+     * one instead, so no run asks again.
+     */
+    sudoInstead?: string | null;
     /**
      * The build it copies, such as `aarch64-unknown-linux-gnu`.
      */
@@ -18641,6 +18670,11 @@ export type SoftwareFound = {
      */
     link?: string | null;
     /**
+     * The user UXDuck signs in as is in no sudo group, so it has no sudo
+     * rights as far as a check can tell (UXD-400).
+     */
+    noSudo?: boolean;
+    /**
      * Its serial ports, for `uxduck forward`.
      */
     serial?: Array<string>;
@@ -18656,6 +18690,10 @@ export type SoftwareFound = {
      * The systemd services that run `uxduck companion` or `uxduck forward`.
      */
     units?: Array<FoundUnit>;
+    /**
+     * The user UXDuck signs in as, as the computer says (UXD-400).
+     */
+    user?: string | null;
     /**
      * The features that file turns on: `sender`, `recorder`.
      */

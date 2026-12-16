@@ -67,14 +67,24 @@ pub enum CompanionOrder {
         computer: Box<CompanionComputer>,
         through: Option<Box<CompanionComputer>>,
         plan: Box<uxduck_core::domain::companion_software::Plan>,
+        /// The sudo password for this one run, when sudo there asks for
+        /// one (UXD-400): given to sudo on its standard input, never kept.
+        sudo_password: Option<Password>,
     },
     /// Forget its pinned host key.
     Forget { computer_id: String },
 }
 
-/// A password on its way to `ssh`, never printed.
+/// A password on its way to `ssh` or sudo, never printed, and cleared
+/// from memory when dropped (UXD-400).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Password(pub String);
+
+impl Drop for Password {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
 
 impl std::fmt::Debug for Password {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -223,6 +233,9 @@ pub(crate) struct Companions {
     /// when the read answers, and whether it changes the computer.
     waiting: std::collections::BTreeMap<String, (CompanionOrder, bool)>,
     network_polled_at: std::collections::BTreeMap<String, u64>,
+    /// Computers whose running check is their first, with no password
+    /// typed: a refused sign-in then asks for the password (UXD-400).
+    first: std::collections::BTreeSet<String>,
 }
 
 impl std::fmt::Debug for Companions {
@@ -233,6 +246,7 @@ impl std::fmt::Debug for Companions {
             .field("reading", &self.reading)
             .field("waiting", &self.waiting)
             .field("network_polled_at", &self.network_polled_at)
+            .field("first", &self.first)
             .finish()
     }
 }
@@ -826,6 +840,7 @@ impl Engine {
         {
             check.state = CheckState::Checking;
             check.problem = None;
+            check.first_sign_in = false;
             check.problem_kind = None;
             check.detail = None;
             check.at_us = self.clock.now_us();
@@ -936,6 +951,7 @@ impl Engine {
         if let Some(check) = &mut computer.check {
             check.state = CheckState::Checking;
             check.problem = None;
+            check.first_sign_in = false;
             check.problem_kind = None;
             check.detail = None;
             check.at_us = self.clock.now_us();
@@ -972,8 +988,15 @@ impl Engine {
         };
         let waits = self.take_computer(&computer.id, false)?;
         let last = computer.check.take();
+        let password = password.filter(|p| !p.is_empty());
+        if last.is_none() && password.is_none() {
+            self.companions.first.insert(computer.id.clone());
+        } else {
+            self.companions.first.remove(&computer.id);
+        }
         computer.check = Some(CompanionCheck {
             state: CheckState::Checking,
+            first_sign_in: false,
             at_us,
             os: None,
             arch: None,
@@ -992,7 +1015,7 @@ impl Engine {
             vehicle_id: vehicle.id.clone(),
             computer: Box::new(computer.clone()),
             through,
-            password: password.filter(|p| !p.is_empty()).map(Password),
+            password: password.map(Password),
         };
         let vehicle = self.save_companions(Some(connection), vehicle);
         self.send_companion(computer_id, order, waits, false);
@@ -1065,6 +1088,7 @@ impl Engine {
     pub fn companion_checked(&mut self, answer: CheckAnswer) {
         self.companions.busy.remove(&answer.computer_id);
         self.companions.reading.remove(&answer.computer_id);
+        let first = self.companions.first.remove(&answer.computer_id);
         let waiting = self.companions.waiting.remove(&answer.computer_id);
         let Some(mut vehicle) = self.vehicle(&answer.vehicle_id).cloned() else {
             return;
@@ -1072,6 +1096,7 @@ impl Engine {
         let at_us = self.clock.now_us();
         let stopped = vehicle.armed && waiting.as_ref().is_some_and(|(_, changes)| *changes);
         let waiting = waiting.filter(|_| !stopped).map(|(order, _)| order);
+        let first = first && !stopped && waiting.is_none();
         let Some(computer) = vehicle
             .companions
             .iter_mut()
@@ -1088,6 +1113,7 @@ impl Engine {
         computer.check = Some(match answer.result {
             Ok(found) => CompanionCheck {
                 state: CheckState::Reached,
+                first_sign_in: false,
                 at_us,
                 network: found
                     .network
@@ -1110,6 +1136,9 @@ impl Engine {
             },
             Err(failure) => CompanionCheck {
                 state: CheckState::Failed,
+                // The expected first step for a computer never reached: no
+                // key of the person's or UXDuck's is on it yet (UXD-400).
+                first_sign_in: first && failure.kind == CheckProblem::SignIn && pinned.is_none(),
                 at_us,
                 os: None,
                 arch: None,

@@ -28,7 +28,9 @@ use uxduck_core::domain::companion_software::{
     FoundUnit, InstallAction, InstallRecord, InstallState, InstallStep, Plan, SoftwareFound,
 };
 use uxduck_engine::companion_software::InstallAnswer;
-use uxduck_engine::companions::{CheckAnswer, CheckFailure, CompanionOrder, CompanionPort, Found};
+use uxduck_engine::companions::{
+    CheckAnswer, CheckFailure, CompanionOrder, CompanionPort, Found, Password,
+};
 use uxduck_engine::runtime::Credentials as _;
 
 use crate::adapters::credentials::{
@@ -418,7 +420,7 @@ pub(crate) fn pinned_ways<'a>(pasted: Option<&'a str>, own: Option<&'a OwnKey>) 
 /// runs (`systemctl`, where there is one), then the arguments of each
 /// process naming UXDuck (S372), split by the unit separator, for the id its
 /// readings go out as.
-const SCRIPT: &str = r#"if [ -r /etc/os-release ]; then . /etc/os-release; fi; echo "os=${PRETTY_NAME:-$(uname -sr)}"; echo "arch=$(uname -m)"; v=$(uxduck --version 2>/dev/null || "$HOME/.local/bin/uxduck" --version 2>/dev/null); echo "uxduck=$v"; echo "clock=$(date +%s%N 2>/dev/null)"; if command -v timedatectl >/dev/null 2>&1; then timedatectl show -p NTP -p NTPSynchronized 2>/dev/null; fi; if command -v systemctl >/dev/null 2>&1; then for s in systemd-timesyncd chrony chronyd ntpsec ntp ntpd openntpd; do if systemctl is-active --quiet "$s" 2>/dev/null; then echo "timeservice=$s"; fi; done; fi; u=$(command -v uxduck 2>/dev/null || echo "$HOME/.local/bin/uxduck"); if "$u" companion --help 2>/dev/null | grep -q -e '--config'; then echo has=config; fi; if [ -L /usr/local/bin/uxduck ]; then echo "link=$(readlink /usr/local/bin/uxduck)"; elif [ -e /usr/local/bin/uxduck ]; then echo link=file; fi; for k in /opt/uxduck/*/; do if [ -x "${k}uxduck" ]; then echo "kept=$(basename "$k")"; fi; done; if [ -e /etc/uxduck/companion.toml ]; then echo config=yes; if grep -q '^\[video\]' /etc/uxduck/companion.toml 2>/dev/null; then echo uses=sender; fi; if grep -q '^[[:space:]]*record_path' /etc/uxduck/companion.toml 2>/dev/null; then echo uses=recorder; fi; fi; for f in /etc/systemd/system/*.service; do [ -f "$f" ] || continue; e=$(grep -m1 '^ExecStart=' "$f" | cut -d= -f2-); case "$e" in *uxduck*' companion'*|*uxduck*' forward'*) if head -n 1 "$f" | grep -q '^# Written by UXDuck'; then o=yes; else o=no; fi; w=$(grep -m1 '^User=' "$f" | cut -d= -f2-); if [ -d "$f.d" ]; then i=yes; else i=no; fi; printf 'unit=%s\t%s\t%s\t%s\t%s\n' "$(basename "$f")" "$o" "$w" "$i" "$e"; for g in "$f" "$f".d/*.conf; do [ -f "$g" ] || continue; grep -v -e '^[[:space:]]*$' -e '^[[:space:]]*[#;]' "$g" | while IFS= read -r l; do printf 'unitline=%s\t%s\n' "$(basename "$f")" "$l"; done; done; for n in $(sed -n -e 's/^After=//p' -e 's/^Wants=//p' -e 's/^Requires=//p' -e 's/^BindsTo=//p' "$f" "$f".d/*.conf 2>/dev/null); do if [ "$(systemctl show -p LoadState --value "$n" 2>/dev/null)" = loaded ]; then echo "present=$n"; fi; done;; esac; done; for f in /etc/systemd/system/*.before-uxduck; do if [ -f "$f" ]; then echo "before=$(basename "$f" .before-uxduck)"; fi; done; if [ -e /usr/local/bin/uxduck.before-uxduck ]; then echo before=/usr/local/bin/uxduck; fi; if [ "$(id -u)" = 0 ]; then echo sudo=yes; else case " $(id -nG 2>/dev/null) " in *' sudo '*|*' wheel '*|*' admin '*) if sudo -n true 2>/dev/null; then echo sudo=yes; else echo sudo=no; fi;; *) echo sudo=no;; esac; fi; for s in /dev/serial[0-9] /dev/ttyAMA* /dev/ttyACM* /dev/ttyUSB* /dev/ttyTHS*; do if [ -e "$s" ]; then echo "serial=$s"; fi; done; if [ -d /run/systemd/system ]; then echo systemd=yes; fi; echo "bits=$(getconf LONG_BIT 2>/dev/null)"; for f in /proc/[0-9]*/cmdline; do a=$(tr '\000' '\037' < "$f" 2>/dev/null) || continue; case "$a" in *uxduck*) echo "process=$a";; esac; done"#;
+const SCRIPT: &str = r#"if [ -r /etc/os-release ]; then . /etc/os-release; fi; echo "os=${PRETTY_NAME:-$(uname -sr)}"; echo "arch=$(uname -m)"; v=$(uxduck --version 2>/dev/null || "$HOME/.local/bin/uxduck" --version 2>/dev/null); echo "uxduck=$v"; echo "clock=$(date +%s%N 2>/dev/null)"; if command -v timedatectl >/dev/null 2>&1; then timedatectl show -p NTP -p NTPSynchronized 2>/dev/null; fi; if command -v systemctl >/dev/null 2>&1; then for s in systemd-timesyncd chrony chronyd ntpsec ntp ntpd openntpd; do if systemctl is-active --quiet "$s" 2>/dev/null; then echo "timeservice=$s"; fi; done; fi; u=$(command -v uxduck 2>/dev/null || echo "$HOME/.local/bin/uxduck"); if "$u" companion --help 2>/dev/null | grep -q -e '--config'; then echo has=config; fi; if [ -L /usr/local/bin/uxduck ]; then echo "link=$(readlink /usr/local/bin/uxduck)"; elif [ -e /usr/local/bin/uxduck ]; then echo link=file; fi; for k in /opt/uxduck/*/; do if [ -x "${k}uxduck" ]; then echo "kept=$(basename "$k")"; fi; done; if [ -e /etc/uxduck/companion.toml ]; then echo config=yes; if grep -q '^\[video\]' /etc/uxduck/companion.toml 2>/dev/null; then echo uses=sender; fi; if grep -q '^[[:space:]]*record_path' /etc/uxduck/companion.toml 2>/dev/null; then echo uses=recorder; fi; fi; for f in /etc/systemd/system/*.service; do [ -f "$f" ] || continue; e=$(grep -m1 '^ExecStart=' "$f" | cut -d= -f2-); case "$e" in *uxduck*' companion'*|*uxduck*' forward'*) if head -n 1 "$f" | grep -q '^# Written by UXDuck'; then o=yes; else o=no; fi; w=$(grep -m1 '^User=' "$f" | cut -d= -f2-); if [ -d "$f.d" ]; then i=yes; else i=no; fi; printf 'unit=%s\t%s\t%s\t%s\t%s\n' "$(basename "$f")" "$o" "$w" "$i" "$e"; for g in "$f" "$f".d/*.conf; do [ -f "$g" ] || continue; grep -v -e '^[[:space:]]*$' -e '^[[:space:]]*[#;]' "$g" | while IFS= read -r l; do printf 'unitline=%s\t%s\n' "$(basename "$f")" "$l"; done; done; for n in $(sed -n -e 's/^After=//p' -e 's/^Wants=//p' -e 's/^Requires=//p' -e 's/^BindsTo=//p' "$f" "$f".d/*.conf 2>/dev/null); do if [ "$(systemctl show -p LoadState --value "$n" 2>/dev/null)" = loaded ]; then echo "present=$n"; fi; done;; esac; done; for f in /etc/systemd/system/*.before-uxduck; do if [ -f "$f" ]; then echo "before=$(basename "$f" .before-uxduck)"; fi; done; if [ -e /usr/local/bin/uxduck.before-uxduck ]; then echo before=/usr/local/bin/uxduck; fi; if [ "$(id -u)" = 0 ]; then echo sudo=yes; else case " $(id -nG 2>/dev/null) " in *' sudo '*|*' wheel '*|*' admin '*) if sudo -n true 2>/dev/null; then echo sudo=yes; else echo sudo=no; fi;; *) if sudo -n true 2>/dev/null; then echo sudo=yes; else echo sudo=none; fi;; esac; fi; echo "user=$(id -un 2>/dev/null)"; for s in /dev/serial[0-9] /dev/ttyAMA* /dev/ttyACM* /dev/ttyUSB* /dev/ttyTHS*; do if [ -e "$s" ]; then echo "serial=$s"; fi; done; if [ -d /run/systemd/system ]; then echo systemd=yes; fi; echo "bits=$(getconf LONG_BIT 2>/dev/null)"; for f in /proc/[0-9]*/cmdline; do a=$(tr '\000' '\037' < "$f" 2>/dev/null) || continue; case "$a" in *uxduck*) echo "process=$a";; esac; done"#;
 
 /// One `ssh`'s output, and when it started and ended on this computer's
 /// wall clock, in nanoseconds since 1970, which bound when the computer read
@@ -660,6 +662,7 @@ impl Host {
         computer: Box<CompanionComputer>,
         through: Option<Box<CompanionComputer>>,
         plan: Box<Plan>,
+        sudo_password: Option<Password>,
     ) {
         let dir = self.dir.clone();
         let data_dir = self.data_dir.clone();
@@ -691,10 +694,12 @@ impl Host {
                             through: through.as_ref(),
                         },
                         &plan,
+                        sudo_password.as_ref().map(|p| p.0.as_str()),
                     )
                     .await
                 }
             };
+            drop(sudo_password);
             let answer = InstallAnswer {
                 vehicle_id,
                 computer_id: computer.id,
@@ -755,9 +760,12 @@ impl CompanionPort for Host {
             CompanionOrder::Network {
                 vehicle_id,
                 computer,
-                input,
+                mut input,
                 through,
-            } => self.run_pinned(vehicle_id, computer, through, Adapter::Network, input.0),
+            } => {
+                let input = std::mem::take(&mut input.0);
+                self.run_pinned(vehicle_id, computer, through, Adapter::Network, input);
+            }
             CompanionOrder::Cameras {
                 vehicle_id,
                 computer,
@@ -783,7 +791,8 @@ impl CompanionPort for Host {
                 computer,
                 through,
                 plan,
-            } => self.run_install(vehicle_id, computer, through, plan),
+                sudo_password,
+            } => self.run_install(vehicle_id, computer, through, plan, sudo_password),
             CompanionOrder::Forget { computer_id } => {
                 let path = self.dir.join(format!("{computer_id}.known_hosts"));
                 if let Err(error) = std::fs::remove_file(&path)
@@ -1071,12 +1080,80 @@ impl std::fmt::Display for Unpinned {
     }
 }
 
-/// What an Install, Update or Remove runs on the computer, with a tar of
-/// `install.sh` and what it reads on its stdin: it unpacks them into a new
-/// folder, gives it to root, runs `install.sh` as root in a transient
-/// systemd unit, which a dropped SSH link does not stop, prints what it
-/// said and deletes the folder.
-const INSTALL_COMMAND: &str = r#"if [ "$(id -u)" = 0 ]; then s=; else s="sudo -n"; fi; d=$(mktemp -d /var/tmp/uxduck-install.XXXXXX) && tar -xf - -C "$d" && $s chown -R root:root "$d" && $s systemd-run --quiet --wait --collect --unit "uxduck-install-$$" -p "StandardOutput=file:$d/log" -p StandardError=inherit /bin/sh "$d/install.sh" "$d"; if [ -n "$d" ]; then $s cat "$d/log" 2>/dev/null; $s rm -rf "$d" 2>/dev/null || rm -rf "$d"; fi;"#;
+/// What an Install, Update or Remove runs on the computer, with a line on
+/// its stdin and then a tar of `install.sh` and what it reads. The line is
+/// the sudo password, or empty when sudo needs none (UXD-400). It is read
+/// into a shell variable, never argv, the environment or a file, the tar
+/// is unpacked into a new folder, which it says with `@unpacked`, and one
+/// root shell ([`AS_ROOT`]) runs the
+/// rest through sudo. With a password, the shell's own `printf`, a builtin
+/// in dash, bash, `BusyBox` ash and zsh, gives it to `sudo -S -p ''` on a pipe
+/// that ends after it, so sudo tries it once and never reads the tar as a
+/// second try. A login shell whose `printf` is a program, which would put
+/// the password in its argv, says `@noprintf` and runs nothing: `command -v`
+/// names a builtin bare and a program by its path, in every language. sudo
+/// runs in the C locale there, so its words for a wrong password are the
+/// ones [`sudo_refused`] knows. The variable is cleared once sudo has ended, and the folder
+/// is deleted whatever happened.
+const INSTALL_COMMAND: &str = r#"IFS= read -r p || p=; d=$(mktemp -d /var/tmp/uxduck-install.XXXXXX) && tar -xf - -C "$d" && echo @unpacked && if [ "$(id -u)" = 0 ]; then /bin/sh -c 'AS_ROOT' sh "$d"; elif [ -n "$p" ]; then if [ "$(command -v printf 2>/dev/null)" = printf ]; then printf '%s\n' "$p" | LC_ALL=C sudo -S -p '' /bin/sh -c 'AS_ROOT' sh "$d"; else echo @noprintf; fi; else sudo -n /bin/sh -c 'AS_ROOT' sh "$d"; fi; p=; unset p; if [ -n "$d" ]; then rm -rf "$d" 2>/dev/null; fi;"#;
+
+/// What runs as root, in the folder its first argument names: it says
+/// `@root`, so a run sudo refused is told apart, gives the folder to root,
+/// runs `install.sh` in a transient systemd unit, which a dropped SSH link
+/// does not stop, prints what it said and deletes the folder.
+const AS_ROOT: &str = r#"d=$1; echo @root; chown -R root:root "$d" && systemd-run --quiet --wait --collect --unit "uxduck-install-$$" -p "StandardOutput=file:$d/log" -p StandardError=inherit /bin/sh "$d/install.sh" "$d"; cat "$d/log" 2>/dev/null; rm -rf "$d""#;
+
+/// [`INSTALL_COMMAND`] with [`AS_ROOT`] in it.
+fn install_command() -> String {
+    INSTALL_COMMAND.replace("AS_ROOT", AS_ROOT)
+}
+
+/// What an Install, Update or Remove sends on `ssh`'s stdin: the sudo
+/// password's line, empty without one, then `payload`. It is cleared from
+/// memory when dropped (UXD-400).
+fn install_input(sudo_password: Option<&str>, payload: &[u8]) -> zeroize::Zeroizing<Vec<u8>> {
+    let password = sudo_password.unwrap_or_default().as_bytes();
+    let mut input = zeroize::Zeroizing::new(Vec::with_capacity(password.len() + 1 + payload.len()));
+    input.extend_from_slice(password);
+    input.push(b'\n');
+    input.extend_from_slice(payload);
+    input
+}
+
+/// Why a run with a sudo password never ran as root (UXD-400). sudo says
+/// "Sorry, try again" and counts an incorrect password when it did not take
+/// it, tried once. Anything else it said, such as a missing sudo or a rule
+/// that needs a terminal, is passed on as it said it, so a right password is
+/// never called wrong.
+fn sudo_refused(computer: &CompanionComputer, stderr: &str) -> String {
+    let wrong = ["Sorry, try again", "incorrect password"]
+        .iter()
+        .any(|said| stderr.contains(said));
+    if !wrong {
+        let said = stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
+        return match said {
+            Some(said) => format!(
+                "sudo on {} did not run the change, so nothing was changed. It said: {said}",
+                computer.name
+            ),
+            None => format!(
+                "sudo on {} did not run the change and said nothing, so nothing was changed.",
+                computer.name
+            ),
+        };
+    }
+    let user = computer
+        .check
+        .as_ref()
+        .and_then(|c| c.software.as_ref())
+        .and_then(|s| s.user.clone())
+        .or_else(|| computer.user.clone());
+    let whose = user.map_or_else(|| "its user's".to_owned(), |user| format!("{user}'s"));
+    format!(
+        "sudo on {} did not take the password, so nothing was changed. Check that it is {whose} password and try again, or let the user run sudo without a password, as the plan says.",
+        computer.name
+    )
+}
 
 /// A record of an Install, Update or Remove that failed with `problem`.
 fn failed(plan: &Plan, steps: Vec<InstallStep>, problem: String) -> InstallRecord {
@@ -1243,10 +1320,11 @@ async fn install(
     computer: &CompanionComputer,
     sign_in: SignIn<'_>,
     plan: &Plan,
+    sudo_password: Option<&str>,
 ) -> (InstallRecord, Option<Found>) {
     let mut steps = Vec::new();
     let payload = match payload(data_dir, source, plan, &computer.name, &mut steps).await {
-        Ok(payload) => payload,
+        Ok(payload) => install_input(sudo_password, &payload),
         Err(why) => return (failed(plan, steps, why), None),
     };
     let Some(pinned) = computer.check.as_ref().and_then(|c| c.host_key.as_deref()) else {
@@ -1318,6 +1396,9 @@ async fn install(
         let after: String = lines.map(|line| line.to_owned() + "\n").collect();
         let (said, end, why) = install_said(&log);
         let started = !said.is_empty();
+        let as_root = log.contains(&"@root");
+        let unpacked = log.contains(&"@unpacked");
+        let no_printf = log.contains(&"@noprintf");
         steps.extend(said);
         let version = plan.version.as_deref().unwrap_or_default();
         let sound = plan.action == InstallAction::Sound;
@@ -1349,6 +1430,20 @@ async fn install(
                     computer.name
                 )),
             ),
+            None if no_printf => (
+                InstallState::Failed,
+                Some(format!(
+                    "The login shell on {} has no built-in printf, so UXDuck did not pass it the sudo password, which would show in its process list. Nothing was changed. Let the user run sudo without a password, as the plan says, or give it bash or dash as its login shell.",
+                    computer.name
+                )),
+            ),
+            None if unpacked && !as_root && sudo_password.is_some() => (
+                InstallState::Failed,
+                Some(sudo_refused(
+                    computer,
+                    &String::from_utf8_lossy(&ran.output.stderr),
+                )),
+            ),
             None if started => (
                 InstallState::Failed,
                 Some(format!(
@@ -1359,8 +1454,13 @@ async fn install(
             None => (
                 InstallState::Failed,
                 Some(format!(
-                    "UXDuck could not start the change on {}. It needs passwordless sudo, systemd-run and tar there. Nothing was changed.",
-                    computer.name
+                    "UXDuck could not start the change on {}. It needs {}, systemd-run and tar there. Nothing was changed.",
+                    computer.name,
+                    if sudo_password.is_some() {
+                        "sudo"
+                    } else {
+                        "passwordless sudo"
+                    }
                 )),
             ),
         };
@@ -2075,7 +2175,7 @@ async fn run_route(
         // takes as long as it takes, and the computer finishes it or puts
         // back what was there even if SSH ends first.
         timeout = None;
-        script = format!("{INSTALL_COMMAND} echo @check; {SCRIPT}");
+        script = format!("{} echo @check; {SCRIPT}", install_command());
     } else if network.is_some() {
         let script_python = include_str!("companions/network.py").replace('\'', "'\"'\"'");
         let input: serde_json::Value = serde_json::from_slice(network.unwrap_or_default())
@@ -2346,6 +2446,8 @@ fn answer(
             },
             before: all("before"),
             sudo: yes("sudo"),
+            no_sudo: field("sudo").as_deref() == Some("none"),
+            user: field("user"),
             serial: all("serial"),
             systemd: yes("systemd") == Some(true),
             bits: field("bits").and_then(|bits| bits.parse().ok()),
@@ -3190,6 +3292,7 @@ mod tests {
         .await
         .unwrap();
         computer.check = Some(CompanionCheck {
+            first_sign_in: false,
             state: CheckState::Reached,
             at_us: 1,
             os: None,
@@ -3237,6 +3340,7 @@ mod tests {
         .await
         .unwrap();
         computer.check = Some(CompanionCheck {
+            first_sign_in: false,
             state: CheckState::Reached,
             at_us: 1,
             os: None,
@@ -3284,6 +3388,7 @@ mod tests {
             .await
             .unwrap();
         computer.check = Some(CompanionCheck {
+            first_sign_in: false,
             state: CheckState::Reached,
             at_us: 1,
             os: None,
@@ -3352,6 +3457,7 @@ mod tests {
             "the key is not left on disk"
         );
         computer.check = Some(CompanionCheck {
+            first_sign_in: false,
             state: CheckState::Reached,
             at_us: 1,
             os: None,
@@ -3395,6 +3501,7 @@ mod tests {
         .unwrap();
         let pinned = found.host_key.unwrap();
         computer.check = Some(CompanionCheck {
+            first_sign_in: false,
             state: CheckState::Reached,
             at_us: 1,
             os: None,
@@ -3489,6 +3596,7 @@ mod tests {
         .await
         .unwrap();
         computer.check = Some(CompanionCheck {
+            first_sign_in: false,
             state: CheckState::Reached,
             at_us: 1,
             os: None,
@@ -3784,6 +3892,7 @@ int main(int argc, char **argv) {
 
     fn reached_with(found: Found) -> CompanionCheck {
         CompanionCheck {
+            first_sign_in: false,
             state: CheckState::Reached,
             at_us: 1,
             os: found.os,
@@ -3799,6 +3908,185 @@ int main(int argc, char **argv) {
             cameras: None,
             software: found.software,
         }
+    }
+
+    /// UXD-400: through the real SSH path to a computer whose sudo asks for
+    /// a password, as on Debian. A wrong password is said once and changes
+    /// nothing, the right one installs, and neither reaches the daemon's
+    /// log, the run's files or the computer's disk. A user in no sudo group
+    /// reads as having no sudo rights. Needs Docker and a C compiler:
+    /// `cargo test -p uxduck --bin uxduck companions::tests::install_asks -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "needs Docker, a C compiler and a few minutes"]
+    #[allow(clippy::too_many_lines, reason = "one password's whole story")]
+    async fn install_asks_sudo_for_its_password_in_a_systemd_container() {
+        use std::io::Write as _;
+        use uxduck_core::domain::companion_software::{InstallInputs, plan};
+        const PASSWORD: &str = "deb sudo-secret 'x\"";
+        #[derive(Clone, Default)]
+        struct Logged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Logged {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let logged = Logged::default();
+        let writer = logged.clone();
+        let _log = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
+        let work = tempfile::tempdir().unwrap();
+        let (container, port, client) = computer_in_a_container(work.path());
+        let chpasswd = format!("deb:{PASSWORD}");
+        let mut set = std::process::Command::new("docker")
+            .args(["exec", "-i", &container.0, "chpasswd"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        run_in(
+            &container,
+            "useradd -m -s /bin/bash -G sudo deb && useradd -m -s /bin/bash nosudo && for u in deb nosudo; do mkdir -p /home/$u/.ssh && cp /home/pi/.ssh/authorized_keys /home/$u/.ssh/ && chown -R $u:$u /home/$u/.ssh && chmod 700 /home/$u/.ssh; done",
+        );
+        set.stdin
+            .take()
+            .unwrap()
+            .write_all(format!("{chpasswd}\n").as_bytes())
+            .unwrap();
+        assert!(set.wait().unwrap().success());
+        let good = stand_in(work.path(), "0.2.0", false);
+        let target = "x86_64-unknown-linux-gnu";
+        let source = releases(target, vec![("0.2.0", packed(&good))]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let key = std::fs::read_to_string(&client).unwrap();
+        let as_user = |user: &str| CompanionComputer {
+            connectivity: None,
+            id: format!("cc{user}"),
+            name: "deb computer".into(),
+            host: "127.0.0.1".into(),
+            user: Some(user.into()),
+            port: Some(port),
+            other_hosts: Vec::new(),
+            through: None,
+            role: CompanionRole::Report,
+            component_id: 191,
+            key: true,
+            check: None,
+            install: None,
+            update_noticed: None,
+        };
+
+        let nosudo = check(dir.path(), None, &as_user("nosudo"), pasted(&key))
+            .await
+            .unwrap()
+            .software
+            .unwrap();
+        assert_eq!((nosudo.sudo, nosudo.no_sudo), (Some(false), true));
+        assert_eq!(nosudo.user.as_deref(), Some("nosudo"));
+
+        let mut computer = as_user("deb");
+        let found = check(dir.path(), None, &computer, pasted(&key))
+            .await
+            .unwrap();
+        let software = found.software.clone().unwrap();
+        assert_eq!((software.sudo, software.no_sudo), (Some(false), false));
+        assert_eq!(software.user.as_deref(), Some("deb"));
+        computer.check = Some(reached_with(found));
+        let inputs = InstallInputs {
+            to: Some("udp:127.0.0.1:14550".into()),
+            serial: None,
+        };
+        let install_plan = plan("0.2.0", &computer, InstallAction::Install, &inputs).unwrap();
+        assert!(install_plan.asks_sudo_password);
+
+        let (record, found) = install(
+            dir.path(),
+            data.path(),
+            &source,
+            &computer,
+            pasted(&key),
+            &install_plan,
+            Some("not the password"),
+        )
+        .await;
+        assert_eq!(record.state, InstallState::Failed, "{record:#?}");
+        assert_eq!(
+            record.problem.as_deref(),
+            Some(
+                "sudo on deb computer did not take the password, so nothing was changed. Check that it is deb's password and try again, or let the user run sudo without a password, as the plan says."
+            )
+        );
+        assert!(found.is_some(), "the computer is read after it");
+        assert_eq!(
+            run_in(
+                &container,
+                "ls /usr/local/bin/uxduck 2>/dev/null || echo none"
+            ),
+            "none"
+        );
+
+        let (record, found) = install(
+            dir.path(),
+            data.path(),
+            &source,
+            &computer,
+            pasted(&key),
+            &install_plan,
+            Some(PASSWORD),
+        )
+        .await;
+        assert_eq!(record.state, InstallState::Done, "{record:#?}");
+        assert_eq!(found.unwrap().uxduck.as_deref(), Some("0.2.0"));
+        assert_eq!(
+            run_in(&container, "systemctl is-active uxduck-companion.service"),
+            "active"
+        );
+
+        let logged = String::from_utf8_lossy(&logged.0.lock().unwrap()).into_owned();
+        assert!(!logged.contains(PASSWORD), "the log holds the password");
+        assert!(!format!("{record:?}").contains(PASSWORD));
+        assert_eq!(
+            files_holding_text(dir.path(), PASSWORD),
+            Vec::<PathBuf>::new(),
+            "the run's files hold the password"
+        );
+        assert_eq!(
+            run_in(
+                &container,
+                &format!(
+                    "ls -d /var/tmp/uxduck-install.* 2>/dev/null; grep -rlsF -- '{}' /var/tmp /tmp /home/deb /root /etc/uxduck /etc/systemd/system 2>/dev/null; true",
+                    PASSWORD.split('\'').next().unwrap()
+                )
+            ),
+            "",
+            "the computer keeps neither the folder nor the password"
+        );
+    }
+
+    /// Every file under `dir` whose text holds `text`.
+    fn files_holding_text(dir: &Path, text: &str) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut walk = vec![dir.to_owned()];
+        while let Some(at) = walk.pop() {
+            for entry in std::fs::read_dir(&at).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk.push(path);
+                } else if std::fs::read(&path)
+                    .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(text))
+                {
+                    found.push(path);
+                }
+            }
+        }
+        found
     }
 
     /// S297, ADR-0061 B5: Update over a hand-made service, an update whose
@@ -3880,6 +4168,7 @@ int main(int argc, char **argv) {
             &computer,
             pasted(&key),
             &update,
+            None,
         )
         .await;
         eprintln!("{record:#?}");
@@ -3921,6 +4210,7 @@ int main(int argc, char **argv) {
             &computer,
             pasted(&key),
             &bad,
+            None,
         )
         .await;
         eprintln!("{record:#?}");
@@ -3964,6 +4254,7 @@ int main(int argc, char **argv) {
             &computer,
             pasted(&key),
             &remove,
+            None,
         )
         .await;
         eprintln!("{record:#?}");
@@ -4016,6 +4307,7 @@ int main(int argc, char **argv) {
             &computer,
             pasted(&key),
             &fresh,
+            None,
         )
         .await;
         assert_eq!(record.state, InstallState::Done, "{record:#?}");
@@ -4144,6 +4436,7 @@ WantedBy=multi-user.target
             &computer,
             pasted(&key),
             &sound_plan,
+            None,
         )
         .await;
         eprintln!("{record:#?}");
@@ -4172,6 +4465,7 @@ WantedBy=multi-user.target
             &computer,
             pasted(&key),
             &sound_plan,
+            None,
         )
         .await;
         eprintln!("{record:#?}");
@@ -4218,6 +4512,7 @@ WantedBy=multi-user.target
             &computer,
             pasted(&key),
             &sound_plan,
+            None,
         )
         .await;
         eprintln!("{record:#?}");
@@ -4356,6 +4651,7 @@ WantedBy=multi-user.target
             &computer,
             pasted(&key),
             &bad,
+            None,
         )
         .await;
         eprintln!("{record:#?}");
@@ -4411,6 +4707,7 @@ WantedBy=multi-user.target
             &computer,
             pasted(&key),
             &update,
+            None,
         )
         .await;
         eprintln!("{record:#?}");
@@ -4494,6 +4791,7 @@ WantedBy=multi-user.target
             &computer,
             pasted(&key),
             &remove,
+            None,
         )
         .await;
         eprintln!("{record:#?}");
@@ -4596,6 +4894,53 @@ WantedBy=multi-user.target
             older.software, None,
             "an answer from before S297 reads nothing"
         );
+    }
+
+    /// UXD-400: a check tells sudo that asks for a password apart from a
+    /// user in no sudo group, and reads who it signs in as.
+    #[test]
+    fn a_check_tells_a_sudo_password_from_no_sudo_rights() {
+        let computer = CompanionComputer {
+            connectivity: None,
+            id: "c".into(),
+            name: "camera".into(),
+            host: "pi.local".into(),
+            user: None,
+            port: None,
+            other_hosts: Vec::new(),
+            through: None,
+            role: CompanionRole::Report,
+            component_id: 191,
+            key: false,
+            check: None,
+            install: None,
+            update_noticed: None,
+        };
+        let read = |sudo: &str| {
+            answer(
+                &computer,
+                SignIn::default(),
+                Way::Person,
+                &ran(
+                    &format!("os=Debian\nsudo={sudo}\nuser=deb\nbits=64\n"),
+                    (0, 0),
+                ),
+            )
+            .unwrap()
+            .software
+            .unwrap()
+        };
+        let asks = read("no");
+        assert_eq!((asks.sudo, asks.no_sudo), (Some(false), false));
+        assert_eq!(asks.user.as_deref(), Some("deb"));
+        let none = read("none");
+        assert_eq!((none.sudo, none.no_sudo), (Some(false), true));
+        let yes = read("yes");
+        assert_eq!((yes.sudo, yes.no_sudo), (Some(true), false));
+        assert!(SCRIPT.contains(
+            "*) if sudo -n true 2>/dev/null; then echo sudo=yes; else echo sudo=none; fi;;"
+        ));
+        assert!(SCRIPT.contains("echo \"user=$(id -un 2>/dev/null)\""));
     }
 
     /// S297: what install.sh says becomes the steps people read, and how it
@@ -5695,6 +6040,7 @@ WantedBy=multi-user.target
             update_noticed: None,
         };
         computer.check = Some(CompanionCheck {
+            first_sign_in: false,
             state: CheckState::Reached,
             at_us: 1,
             os: None,
@@ -6313,6 +6659,7 @@ WantedBy=multi-user.target
 
     fn reached(host_key: Option<String>) -> CompanionCheck {
         CompanionCheck {
+            first_sign_in: false,
             state: CheckState::Reached,
             at_us: 1,
             os: None,
@@ -6536,5 +6883,261 @@ WantedBy=multi-user.target
             why.problem,
             "Can't reach Camera Pi. 127.0.0.1: no route to host. 127.0.0.1 through Gateway at 127.0.0.1: connection refused. Nothing was changed on it."
         );
+    }
+
+    /// A stand-in for the tools [`INSTALL_COMMAND`] runs, in `bin`, each
+    /// writing what it was given into `rec`: a `sudo` that runs what it is
+    /// given only when its stdin is exactly `rec/expected`, `id -u` saying
+    /// 1000 so sudo is used even where tests run as root, a `chown` that does
+    /// nothing and a `systemd-run` that runs its command at once.
+    #[cfg(unix)]
+    fn stand_in_tools(bin: &Path, rec: &Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let rec = rec.display();
+        for (name, body) in [
+            (
+                "sudo",
+                format!(
+                    "{{ for a in \"$@\"; do printf '[%s]' \"$a\"; done; echo; }} >> '{rec}/argv'\nenv >> '{rec}/env'\ncase \"$1\" in\n-n) echo 'sudo: a password is required' >&2; exit 1;;\n-S) cat > '{rec}/stdin'; [ \"$2\" = -p ] && [ \"$3\" = '' ] || exit 2; shift 3; if cmp -s '{rec}/stdin' '{rec}/expected'; then exec \"$@\"; fi; echo 'Sorry, try again.' >&2; exit 1;;\nesac\nexit 3\n"
+                ),
+            ),
+            (
+                "id",
+                "if [ \"$1\" = -u ]; then echo 1000; else exec /usr/bin/id \"$@\"; fi\n".to_owned(),
+            ),
+            ("chown", "exit 0\n".to_owned()),
+            (
+                "systemd-run",
+                format!(
+                    "env >> '{rec}/env'\nout=\nwhile [ $# -gt 0 ]; do case \"$1\" in -p) shift; case \"$1\" in StandardOutput=file:*) out=${{1#StandardOutput=file:}};; esac;; --unit) shift;; --*) ;; *) break;; esac; shift; done\n\"$@\" > \"$out\"\n"
+                ),
+            ),
+        ] {
+            let path = bin.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// UXD-400: Install's sudo password reaches sudo on its stdin alone,
+    /// once, as `sudo -S -p ''`, followed by the end of that stdin, so a
+    /// wrong one is tried once and the tar is never read as a second try.
+    /// It is never in sudo's arguments, any environment, or a file the run
+    /// leaves, and the folder the run unpacked is deleted either way.
+    /// Without one, sudo is run with `-n` as before.
+    #[cfg(unix)]
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "the three ways a run goes")]
+    fn the_sudo_password_reaches_sudo_on_its_stdin_alone() {
+        const PASSWORD: &str = "  le\\ad 'q\"$HOME -n %s";
+        let leftovers = || -> std::collections::BTreeSet<PathBuf> {
+            std::fs::read_dir("/var/tmp")
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("uxduck-install."))
+                })
+                .collect()
+        };
+        let payload = pack(vec![(
+            "install.sh",
+            b"echo '@step Say hello'\nenv > \"$UXDUCK_TEST_REC/install-env\"\necho '@end done'\n"
+                .to_vec(),
+        )])
+        .unwrap();
+        let shells: Vec<&str> = ["sh", "bash", "dash"]
+            .into_iter()
+            .filter(|shell| {
+                std::process::Command::new(shell)
+                    .args(["-c", "exit 0"])
+                    .status()
+                    .is_ok_and(|s| s.success())
+            })
+            .collect();
+        assert!(shells.contains(&"sh"));
+        for shell in shells {
+            for (given, right) in [
+                (Some(PASSWORD), true),
+                (Some("wrong"), false),
+                (None, false),
+            ] {
+                let work = tempfile::tempdir().unwrap();
+                let (bin, rec) = (work.path().join("bin"), work.path().join("rec"));
+                std::fs::create_dir_all(&bin).unwrap();
+                std::fs::create_dir_all(&rec).unwrap();
+                stand_in_tools(&bin, &rec);
+                std::fs::write(rec.join("expected"), format!("{PASSWORD}\n")).unwrap();
+                let before = leftovers();
+                let mut child = std::process::Command::new(shell)
+                    .arg("-c")
+                    .arg(format!("{} echo @check", install_command()))
+                    .env(
+                        "PATH",
+                        format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+                    )
+                    .env("UXDUCK_TEST_REC", &rec)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                {
+                    use std::io::Write as _;
+                    let input = install_input(given, &payload);
+                    let mut stdin = child.stdin.take().unwrap();
+                    stdin.write_all(&input).unwrap();
+                }
+                let out = child.wait_with_output().unwrap();
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let read = |name: &str| std::fs::read_to_string(rec.join(name)).unwrap_or_default();
+                let case = format!(
+                    "{shell} {given:?}: {stdout}\n{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                assert!(stdout.contains("@unpacked"), "{case}");
+                assert!(stdout.ends_with("@check\n"), "{case}");
+                let argv = read("argv");
+                assert_eq!(argv.lines().count(), 1, "sudo runs once: {case}\n{argv}");
+                if let Some(given) = given {
+                    assert!(
+                        argv.starts_with("[-S][-p][][/bin/sh][-c]"),
+                        "{case}\n{argv}"
+                    );
+                    assert_eq!(read("stdin"), format!("{given}\n"), "{case}");
+                    assert!(
+                        read("env").lines().any(|l| l == "LC_ALL=C"),
+                        "sudo speaks the C locale: {case}"
+                    );
+                } else {
+                    assert!(argv.starts_with("[-n][/bin/sh][-c]"), "{case}\n{argv}");
+                    assert!(!rec.join("stdin").exists(), "{case}");
+                }
+                if right {
+                    assert!(stdout.contains("@root"), "{case}");
+                    assert!(stdout.contains("@step Say hello\n@end done"), "{case}");
+                } else {
+                    assert!(!stdout.contains("@root"), "{case}");
+                    assert!(!stdout.contains("@step"), "{case}");
+                }
+                for (name, said) in [
+                    ("sudo's arguments", argv.as_str()),
+                    ("an environment", &read("env")),
+                    ("install.sh's environment", &read("install-env")),
+                    ("what it printed", &stdout),
+                    ("what it said", &String::from_utf8_lossy(&out.stderr)),
+                ] {
+                    assert!(
+                        !said.contains(PASSWORD.trim()),
+                        "the password is in {name}: {case}"
+                    );
+                }
+                let left: Vec<_> = leftovers().difference(&before).cloned().collect();
+                assert!(left.is_empty(), "{left:?} is left: {case}");
+            }
+        }
+    }
+
+    /// UXD-400: a login shell whose `printf` is a program, not a builtin,
+    /// would show the password in its process list, so the run says
+    /// `@noprintf`, never runs sudo and still deletes its folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_with_no_builtin_printf_never_passes_the_password() {
+        let bash = std::process::Command::new("bash")
+            .args(["-c", "enable -n printf"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !bash {
+            return;
+        }
+        let payload = pack(vec![("install.sh", b"echo '@end done'\n".to_vec())]).unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (bin, rec) = (work.path().join("bin"), work.path().join("rec"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&rec).unwrap();
+        stand_in_tools(&bin, &rec);
+        std::fs::write(rec.join("expected"), "pw\n").unwrap();
+        let mut child = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!(
+                "enable -n printf; {} echo @check",
+                install_command()
+            ))
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            use std::io::Write as _;
+            let input = install_input(Some("pw"), &payload);
+            child.stdin.take().unwrap().write_all(&input).unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("@unpacked\n@noprintf\n"), "{stdout}");
+        assert!(!stdout.contains("@root"), "{stdout}");
+        assert!(stdout.ends_with("@check\n"), "{stdout}");
+        assert!(!rec.join("argv").exists(), "sudo never ran");
+        // `command -V` says "builtin" only in English, `command -v` names a
+        // builtin bare in every language.
+        assert!(!INSTALL_COMMAND.contains("command -V"));
+        assert!(INSTALL_COMMAND.contains(r#"[ "$(command -v printf 2>/dev/null)" = printf ]"#));
+    }
+
+    /// UXD-400: only sudo's own words for a wrong password are called a
+    /// wrong password. Anything else sudo said is passed on as it said it.
+    #[test]
+    fn only_a_wrong_password_is_called_one() {
+        let computer = CompanionComputer {
+            connectivity: None,
+            id: "c".into(),
+            name: "Camera Pi".into(),
+            host: "pi.local".into(),
+            user: Some("pi".into()),
+            port: None,
+            other_hosts: Vec::new(),
+            through: None,
+            role: CompanionRole::Report,
+            component_id: 191,
+            key: false,
+            check: None,
+            install: None,
+            update_noticed: None,
+        };
+        let wrong = "sudo on Camera Pi did not take the password, so nothing was changed. Check that it is pi's password and try again, or let the user run sudo without a password, as the plan says.";
+        assert_eq!(sudo_refused(&computer, "Sorry, try again.\n"), wrong);
+        assert_eq!(
+            sudo_refused(&computer, "sudo: 1 incorrect password attempt\n"),
+            wrong
+        );
+        assert_eq!(
+            sudo_refused(
+                &computer,
+                "sudo: sorry, you must have a tty to run sudo\n\n"
+            ),
+            "sudo on Camera Pi did not run the change, so nothing was changed. It said: sudo: sorry, you must have a tty to run sudo"
+        );
+        assert_eq!(
+            sudo_refused(&computer, ""),
+            "sudo on Camera Pi did not run the change and said nothing, so nothing was changed."
+        );
+    }
+
+    /// UXD-400: what Install sends on stdin is the password's line, empty
+    /// without one, then the tar, whole.
+    #[test]
+    fn install_input_is_the_password_line_then_the_tar() {
+        assert_eq!(&*install_input(Some("pw"), b"TAR"), b"pw\nTAR");
+        assert_eq!(&*install_input(None, b"TAR"), b"\nTAR");
+        assert!(!install_command().contains("AS_ROOT"));
     }
 }

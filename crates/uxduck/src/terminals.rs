@@ -1064,6 +1064,7 @@ mod tests {
             component_id: 191,
             key: false,
             check: Some(uxduck_core::domain::companion::CompanionCheck {
+                first_sign_in: false,
                 state: uxduck_core::domain::companion::CheckState::Reached,
                 at_us: 1,
                 os: None,

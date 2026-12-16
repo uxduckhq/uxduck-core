@@ -82,6 +82,12 @@ pub struct CompanionCheck {
     /// What kind of problem it was, when it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem_kind: Option<CheckProblem>,
+    /// The first check of a computer UXDuck has never signed in to, refused
+    /// because none of the person's keys and none of UXDuck's is on it yet
+    /// (UXD-400). Its password is the expected way in, so the app asks for
+    /// it rather than showing a failure. Later checks never set it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first_sign_in: bool,
     /// What `ssh` or `ssh-keygen` said when it failed, without their debug
     /// lines, shown under the problem for whoever needs it. Never a key or
     /// a password, which neither prints.

@@ -95,6 +95,16 @@ pub(crate) fn handle(
                     crate::companions::KEY_FROM_A_PERSON,
                 ));
             }
+            // A companion's sudo password is typed by the person (UXD-400),
+            // refused here so no approval or agent ever carries it.
+            ClientRequest::ComputerInstall(params)
+                if params.password.as_deref().is_some_and(|p| !p.is_empty()) =>
+            {
+                return Err(ApiError::new(
+                    ErrorKind::CapabilityDenied,
+                    crate::companion_software::SUDO_PASSWORD_FROM_A_PERSON,
+                ));
+            }
             _ => {}
         }
     }
@@ -272,9 +282,11 @@ pub(crate) fn handle(
             require(Read)?;
             engine.computer_install_plan(&params)
         }
-        ClientRequest::ComputerInstall(params) => {
+        ClientRequest::ComputerInstall(mut params) => {
+            // Moved, not copied, into a `Password`, cleared when dropped.
+            let password = params.password.take().map(crate::companions::Password);
             require(Config)?;
-            engine.install_computer(connection, &params)
+            engine.install_computer(connection, &params, password)
         }
         request @ (ClientRequest::TerminalOpen(_) | ClientRequest::ComputerRun(_)) => {
             require(Terminal)?;

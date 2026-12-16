@@ -5533,6 +5533,7 @@ dependencies = [
  "windows",
  "windows-sys 0.61.2",
  "zbus",
+ "zeroize",
  "zstd 0.14.5",
 ]
 
@@ -5597,6 +5598,7 @@ dependencies = [
  "uxduck-mavlink",
  "uxduck-media",
  "uxduck-terrain",
+ "zeroize",
 ]
 
 [[package]]

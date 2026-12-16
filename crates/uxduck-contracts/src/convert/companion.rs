@@ -58,6 +58,7 @@ impl From<&c::CompanionComputer> for dto::CompanionComputer {
                     c::CheckProblem::Unreachable => dto::CheckProblem::Unreachable,
                     c::CheckProblem::Other => dto::CheckProblem::Other,
                 }),
+                first_sign_in: check.first_sign_in,
                 detail: check.detail.clone(),
                 cameras: check.cameras.as_ref().map(Into::into),
                 software: check.software.as_ref().map(Into::into),

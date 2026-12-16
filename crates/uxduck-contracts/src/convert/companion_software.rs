@@ -24,6 +24,8 @@ impl From<&c::SoftwareFound> for dto::SoftwareFound {
             has: v.has.clone(),
             units: v.units.iter().map(Into::into).collect(),
             sudo: v.sudo,
+            no_sudo: v.no_sudo,
+            user: v.user.clone(),
             serial: v.serial.clone(),
             systemd: v.systemd,
             bits: v.bits,
@@ -115,6 +117,9 @@ impl From<c::Plan> for dto::InstallPlan {
             adds: v.adds,
             commands: v.commands,
             needs: v.needs,
+            asks_sudo_password: v.asks_sudo_password,
+            sudo_instead: v.sudo_instead,
+            shares_login: v.shares_login,
         }
     }
 }

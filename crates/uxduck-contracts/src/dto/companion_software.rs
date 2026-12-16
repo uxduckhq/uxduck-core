@@ -32,6 +32,13 @@ pub struct SoftwareFound {
     /// Whether the user UXDuck signs in as may run `sudo` without a password.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sudo: Option<bool>,
+    /// The user UXDuck signs in as is in no sudo group, so it has no sudo
+    /// rights as far as a check can tell (UXD-400).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_sudo: bool,
+    /// The user UXDuck signs in as, as the computer says (UXD-400).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
     /// Its serial ports, for `uxduck forward`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub serial: Vec<String>,
@@ -181,7 +188,7 @@ pub struct ComputerSoftwareResult {
 }
 
 /// `computer/installPlan` and `computer/install`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ComputerInstallParams {
     pub vehicle_id: String,
@@ -199,6 +206,26 @@ pub struct ComputerInstallParams {
     /// on a computer that does not carry its MAVLink (ADR-0061 B10).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub despite_armed: bool,
+    /// `computer/install` only: the sudo password of the user UXDuck signs
+    /// in as, when the plan asks for it (UXD-400). Given to sudo on its
+    /// standard input for this one run, never kept, logged or traced, and
+    /// only from a person on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+impl std::fmt::Debug for ComputerInstallParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ComputerInstallParams")
+            .field("vehicle_id", &self.vehicle_id)
+            .field("computer_id", &self.computer_id)
+            .field("action", &self.action)
+            .field("to", &self.to)
+            .field("serial", &self.serial)
+            .field("despite_armed", &self.despite_armed)
+            .field("password", &self.password.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
 }
 
 /// `computer/installPlan`: exactly what it will do, before it runs.
@@ -243,4 +270,16 @@ pub struct InstallPlan {
     /// What it needs and takes, such as internet and disk, for people.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
+    /// sudo there asks the user UXDuck signs in as for a password, so the
+    /// person types it for this one run, as `password` (UXD-400).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks_sudo_password: bool,
+    /// When sudo asks for a password: how to let the user run sudo without
+    /// one instead, so no run asks again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sudo_instead: Option<String>,
+    /// The user UXDuck signs in as is the user its service runs as, so the
+    /// service runs as that login account as it is (UXD-400).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares_login: bool,
 }

@@ -32,6 +32,8 @@ idna.workspace = true
 # Logins' labels in feedback read in any script and spelling (UXD-280).
 icu_normalizer.workspace = true
 icu_properties.workspace = true
+# A password on its way to a companion computer is cleared once dropped (UXD-400).
+zeroize.workspace = true
 
 [dev-dependencies]
 # What the in-app agent reads of a result, to keep it within its cap.

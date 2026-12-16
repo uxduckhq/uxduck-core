@@ -73,6 +73,12 @@ pub struct CompanionCheck {
     /// before FB-268.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem_kind: Option<CheckProblem>,
+    /// The first check of a computer UXDuck has never signed in to was
+    /// refused, because none of the person's keys and none of UXDuck's is on
+    /// it yet (UXD-400). A client asks for its password straight away rather
+    /// than showing a failure. Later checks never set it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first_sign_in: bool,
     /// More on why it failed, in UXDuck's own words and values it checked,
     /// such as the ways to sign in the computer offered. Never words a
     /// server sent, a key or a password.
