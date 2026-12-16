@@ -95,14 +95,36 @@ const PX4_STREAM_RATES: [(u32, u32); 2] = [
     (231, 1_000_000), // WIND_COV, 1 Hz
 ];
 
-/// The rates asked of an autopilot: `STREAM_RATES`, and for PX4 its own rows.
-fn stream_rates(autopilot: &str) -> impl Iterator<Item = (u32, u32)> + use<> {
+/// Terrain's rows in `STREAM_RATES`: `TERRAIN_REPORT` and `TERRAIN_REQUEST`.
+const TERRAIN_STREAMS: [u32; 2] = [136, 133];
+
+/// Whether a vehicle's firmware can have terrain, by the type its heartbeat
+/// gives. ArduPilot builds terrain into Plane, Copter and Sub. Rover (a
+/// ground rover or a boat), Blimp (an airship) and the antenna tracker have
+/// none, and Rover 4.6's simulator stops when asked to stream terrain
+/// (FB-365). The type comes with the first heartbeat, before anything is
+/// asked. `AUTOPILOT_VERSION`'s terrain capability comes later and follows
+/// `TERRAIN_ENABLE`, so it would change what a plane or copter is asked.
+fn has_terrain(mav_type: &str) -> bool {
+    !matches!(
+        mav_type,
+        "GroundRover" | "SurfaceBoat" | "Airship" | "AntennaTracker"
+    )
+}
+
+/// The rates asked of an autopilot: `STREAM_RATES`, without terrain for a
+/// vehicle that has none, and for PX4 its own rows.
+fn stream_rates(autopilot: &str, mav_type: &str) -> impl Iterator<Item = (u32, u32)> + use<> {
     let own: &[(u32, u32)] = if autopilot == "Px4" {
         &PX4_STREAM_RATES
     } else {
         &[]
     };
-    STREAM_RATES.into_iter().chain(own.iter().copied())
+    let terrain = has_terrain(mav_type);
+    STREAM_RATES
+        .into_iter()
+        .filter(move |(id, _)| terrain || !TERRAIN_STREAMS.contains(id))
+        .chain(own.iter().copied())
 }
 
 /// A terrain report older than this no longer gives the fused position an
@@ -693,7 +715,7 @@ impl Vehicle {
             last_request_us: 0,
             pending: Produced::default(),
             online_since_us: now_us,
-            streams: stream_rates(autopilot)
+            streams: stream_rates(autopilot, mav_type)
                 .map(|(id, _)| (id, Stream::default()))
                 .collect(),
             boot_instant_us: None,
@@ -2468,9 +2490,12 @@ impl Session {
             let gcs = self.config.gcs_system_id;
             let sequence = self.next_sequence();
             if let Some(vehicle) = self.vehicles.get_mut(key) {
-                vehicle.streams = stream_rates(&vehicle.observation.autopilot)
-                    .map(|(id, _)| (id, Stream::default()))
-                    .collect();
+                vehicle.streams = stream_rates(
+                    &vehicle.observation.autopilot,
+                    &vehicle.observation.vehicle_type,
+                )
+                .map(|(id, _)| (id, Stream::default()))
+                .collect();
                 effects.extend(first_asks(vehicle, gcs, sequence));
             }
         }
@@ -5082,7 +5107,10 @@ impl Session {
                 }
                 let (link_id, peer, system_id) = key.clone();
                 let component = vehicle.autopilot_component;
-                for (message_id, interval_us) in stream_rates(&vehicle.observation.autopilot) {
+                for (message_id, interval_us) in stream_rates(
+                    &vehicle.observation.autopilot,
+                    &vehicle.observation.vehicle_type,
+                ) {
                     let sequence = self.next_sequence();
                     effects.push(Effect::Send {
                         link_id: link_id.clone(),
@@ -5587,7 +5615,7 @@ fn arming_said(vehicle: &mut Vehicle) -> Option<Effect> {
 fn first_asks(vehicle: &Vehicle, gcs: u8, sequence: u8) -> Vec<Effect> {
     let observation = &vehicle.observation;
     let (system, component) = (observation.system_id, vehicle.autopilot_component);
-    let mut frames: Vec<_> = stream_rates(&observation.autopilot)
+    let mut frames: Vec<_> = stream_rates(&observation.autopilot, &observation.vehicle_type)
         .map(|(message_id, interval_us)| {
             set_message_interval_frame(gcs, system, component, sequence, message_id, interval_us)
         })
@@ -5722,7 +5750,10 @@ fn missing_streams(vehicle: &mut Vehicle, config: &Config, now_us: u64) -> Vec<(
         return Vec::new();
     }
     let mut missing = Vec::new();
-    for (message_id, interval_us) in stream_rates(&vehicle.observation.autopilot) {
+    for (message_id, interval_us) in stream_rates(
+        &vehicle.observation.autopilot,
+        &vehicle.observation.vehicle_type,
+    ) {
         if SENT_WHILE_SET.contains(&message_id) {
             continue;
         }
@@ -7294,6 +7325,84 @@ mod tests {
             .collect();
         assert_eq!(asked.len(), STREAM_RATES.len() + 2, "{asked:?}");
         assert!(asked.ends_with(&[230.0, 231.0]), "{asked:?}");
+    }
+
+    #[test]
+    fn a_rover_or_boat_is_never_asked_for_terrain_and_a_plane_or_copter_still_is() {
+        use mavio::dialects::ardupilotmega::enums::{MavAutopilot, MavType};
+        let terrain = [133, 136];
+        let intervals = |effects: &[Effect]| -> Vec<(f64, f64)> {
+            sends(effects)
+                .into_iter()
+                .filter_map(|bytes| match decode(bytes)?.message {
+                    Message::CommandLong {
+                        command: 511,
+                        param1,
+                        param2,
+                        ..
+                    } => Some((f64::from(param1), f64::from(param2))),
+                    _ => None,
+                })
+                .collect()
+        };
+        let beat = |type_, component| {
+            beat_of((1, component), type_, MavAutopilot::Ardupilotmega, false, 0)
+        };
+        let attitude =
+            |time_boot_ms| crate::sim::attitude_frame((1, 0), (0.0, 0.0, 0.0), time_boot_ms);
+        // What it is asked when first heard, when the autopilot takes over
+        // from a component heard first, and when it restarts, and the rows
+        // the session keeps for it.
+        let asked = |type_| {
+            let mut session = Session::new(Config::default());
+            let first = intervals(&session.ingest("l1", PEER, &beat(type_, 1), 0));
+            let kept: BTreeSet<u32> = session
+                .vehicles
+                .values()
+                .flat_map(|vehicle| vehicle.streams.keys().copied())
+                .collect();
+            session.ingest("l1", PEER, &attitude(50_000), 1_000);
+            let restarted = intervals(&session.ingest("l1", PEER, &attitude(1_000), 2_000));
+            let mut session = Session::new(Config::default());
+            session.ingest("l1", PEER, &beat(type_, 192), 0);
+            let took_over = intervals(&session.ingest("l1", PEER, &beat(type_, 1), 10));
+            (first, took_over, restarted, kept)
+        };
+        let table: Vec<(f64, f64)> = STREAM_RATES
+            .iter()
+            .map(|&(id, interval_us)| (f64::from(id), f64::from(interval_us)))
+            .collect();
+        let without_terrain: Vec<(f64, f64)> = STREAM_RATES
+            .iter()
+            .filter(|(id, _)| !terrain.contains(id))
+            .map(|&(id, interval_us)| (f64::from(id), f64::from(interval_us)))
+            .collect();
+        for type_ in [MavType::GroundRover, MavType::SurfaceBoat] {
+            let (first, took_over, restarted, kept) = asked(type_);
+            assert_eq!(first, without_terrain, "{type_:?}");
+            assert_eq!(took_over, without_terrain, "{type_:?} taken over");
+            assert_eq!(restarted, without_terrain, "{type_:?} restarted");
+            assert!(
+                !kept.iter().any(|id| terrain.contains(id)),
+                "{type_:?}: {kept:?}"
+            );
+        }
+        for type_ in [
+            MavType::FixedWing,
+            MavType::VtolTiltrotor,
+            MavType::Quadrotor,
+            MavType::Helicopter,
+        ] {
+            let (first, took_over, restarted, kept) = asked(type_);
+            assert_eq!(first, table, "{type_:?}");
+            assert_eq!(took_over, table, "{type_:?} taken over");
+            assert_eq!(restarted, table, "{type_:?} restarted");
+            assert_eq!(
+                kept,
+                STREAM_RATES.iter().map(|(id, _)| *id).collect(),
+                "{type_:?}"
+            );
+        }
     }
 
     #[test]
@@ -11239,7 +11348,9 @@ mod tests {
             (now.autopilot.as_str(), now.armed, now.component_ids.clone()),
             ("Ardupilotmega", true, vec![1, 192])
         );
-        let ardupilot: BTreeSet<u32> = stream_rates("Ardupilotmega").map(|(id, _)| id).collect();
+        let ardupilot: BTreeSet<u32> = stream_rates("Ardupilotmega", "Quadrotor")
+            .map(|(id, _)| id)
+            .collect();
         let (streams, prearm, targets) = asked(&took);
         assert_eq!(streams, ardupilot, "ArduPilot's own streams");
         assert!(!prearm, "nothing of PX4's is asked of ArduPilot");
@@ -11418,7 +11529,7 @@ mod tests {
             &crate::sim::px4_heartbeat_frame(1, 0, 0x0304_0000),
             10,
         );
-        let px4: BTreeSet<u32> = stream_rates("Px4").map(|(id, _)| id).collect();
+        let px4: BTreeSet<u32> = stream_rates("Px4", "Quadrotor").map(|(id, _)| id).collect();
         let (streams, prearm, targets) = asked(&took);
         assert_eq!(streams, px4);
         assert!(prearm, "RUN_PREARM_CHECKS: {took:?}");
