@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "4f49bee03184ef39f9add8dfc65c94f9ea1a434d",
+  "sourceCommit": "1bac6dbeb3c00493cefba4f5091a8dfff38f63a8",
   "licenseReady": true,
   "files": [
     {
@@ -51,12 +51,12 @@
     },
     {
       "path": "Cargo.lock",
-      "sha256": "d2770cf0ae6f9b46df3ef3fa972a51e01afa89a7e2a4e23255a95b6d30d21b97",
+      "sha256": "b15d6d20033c78412665abb986e5e1e1b1ef9ad8b433435ab1d45b293e65ad86",
       "executable": false
     },
     {
       "path": "Cargo.toml",
-      "sha256": "70e52ebed90e45d5cf57c63ce0c3e2650af75639bd63a793c908241713a77f7a",
+      "sha256": "1e7997d861f5423c095824424b864d2d22b490be86f57764cb50f95fc7544e74",
       "executable": false
     },
     {
@@ -8676,7 +8676,7 @@
     },
     {
       "path": "crates/uxduck/Cargo.toml",
-      "sha256": "513f3670473ae2bc5b7f421f5d8a754a156d6878be2598bccfc749349181eca0",
+      "sha256": "d67434bbba2b2e8c6f205ca479322e23b98d2560f1f01d50c9ed39d2958b42b4",
       "executable": false
     },
     {
@@ -8816,7 +8816,7 @@
     },
     {
       "path": "crates/uxduck/src/app_update/tests.rs",
-      "sha256": "d8fdb5a177a7e81546c8d38a2ba2bd93125763b8aa59591b178e98a1635af6e6",
+      "sha256": "f3a314cab7f233553bc8c0629e58412af34fde5c3d1283c75521c3312757d909",
       "executable": false
     },
     {
@@ -8981,12 +8981,12 @@
     },
     {
       "path": "crates/uxduck/src/companions.rs",
-      "sha256": "d9c6da412ba69724f570a1c005a8445d443bbdf28158fb5daec70e9573142ebc",
+      "sha256": "adfbca9c32f28078ef3fb0be16fda7d7e89496016e3602ded5bc8e3e64bc020a",
       "executable": false
     },
     {
       "path": "crates/uxduck/src/companions/builds.rs",
-      "sha256": "b8ea6b608aae2568e3a69ef6bacfb6eb7f8c58bf42108f33a112adc7f9c0d3b4",
+      "sha256": "5e20f37c33e6864f1970352befe81a5882b97fdbe8e1b9ef1e059281d6743d77",
       "executable": false
     },
     {
@@ -9241,7 +9241,7 @@
     },
     {
       "path": "crates/uxduck/src/interface/tests.rs",
-      "sha256": "0bce052403d593eb5e47a4228323ad85cf57b7ee2d00cf073f9c819b74a14099",
+      "sha256": "8022b5b41005814e65b827aa4375ecc0b0550bfb43763aa0399f533da2554a3b",
       "executable": false
     },
     {
@@ -9991,7 +9991,7 @@
     },
     {
       "path": "plugins/Cargo.lock",
-      "sha256": "47d3a201cc38f2e52ae9dabec3f8d4b8e5c7116ab38aa78cb666eabe541e3db0",
+      "sha256": "49645a332a2c1f37fd6e3fa462903fa87614df8a0c41bac319c550c07bf957db",
       "executable": false
     },
     {

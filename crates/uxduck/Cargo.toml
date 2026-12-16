@@ -70,8 +70,8 @@ tracing-subscriber.workspace = true
 portable-pty.workspace = true
 crossterm.workspace = true
 # This computer's addresses, for "Phones and tablets on this network" (S97).
-if-addrs = "0.15"
-oxc = { version = "0.160", features = ["transformer", "codegen", "semantic"], optional = true }
+if-addrs = "0.16"
+oxc = { version = "0.163", features = ["transformer", "codegen", "semantic"], optional = true }
 
 # Keeping the system and display awake on Windows (SetThreadExecutionState).
 # Pausing a simulation suspends its build's threads (Toolhelp, SuspendThread).
@@ -160,7 +160,7 @@ tokio-tungstenite.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 libc = "0.2"
-mach2 = "0.7"
+mach2 = "0.8"
 
 [build-dependencies]
 cc = "1"

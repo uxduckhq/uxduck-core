@@ -303,7 +303,8 @@ mod tests {
     /// `v<at>/`, whose list names `listed` as its build and whose server
     /// sends `sent`.
     async fn release(version: &str, at: &str, listed: &[u8], sent: &[u8]) -> Source {
-        let key = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let key = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+            .unwrap();
         let public = key.pk.to_box().unwrap().into_string();
         let public = public.lines().nth(1).unwrap().to_owned();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -235,7 +235,8 @@ impl Publisher {
         Self {
             served,
             base,
-            key: minisign::KeyPair::generate_unencrypted_keypair().unwrap(),
+            key: minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+                .unwrap(),
         }
     }
 
@@ -482,7 +483,8 @@ async fn a_bad_signature_a_portal_or_a_replayed_manifest_changes_nothing() {
     interfaces.check().await;
     assert_eq!(interfaces.status().version, "v2");
 
-    let other = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let other =
+        minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap();
     publisher.publish_signed("2026-10-12T00:00:00Z", std::slice::from_ref(&v1), &other);
     let fresh = Arc::new(Interfaces::open(data.path(), None, publisher.config()).unwrap());
     fresh.check().await;

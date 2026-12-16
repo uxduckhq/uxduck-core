@@ -3729,7 +3729,8 @@ int main(int argc, char **argv) {
     async fn releases(target: &str, builds: Vec<(&str, Vec<u8>)>) -> builds::Source {
         use axum::response::IntoResponse as _;
         use sha2::Digest as _;
-        let key = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let key = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+            .unwrap();
         let public = key.pk.to_box().unwrap().into_string();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());

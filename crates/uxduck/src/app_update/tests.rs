@@ -104,7 +104,8 @@ fn installer_lease_blocks_new_daemons_but_a_stale_file_does_not() {
 
 #[test]
 fn worker_checks_the_exact_signed_manifest_and_package_again() {
-    let key = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let key =
+        minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap();
     let public = key.pk.to_box().unwrap().into_string();
     let public = public.lines().nth(1).unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -136,7 +137,7 @@ fn worker_checks_the_exact_signed_manifest_and_package_again() {
     std::fs::write(dir.join(format!("package.{kind}")), b"other").unwrap();
     assert!(verified_artifact(&dir, public).is_err());
     std::fs::write(dir.join(format!("package.{kind}")), b"hello").unwrap();
-    let wrong = minisign::KeyPair::generate_unencrypted_keypair()
+    let wrong = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
         .unwrap()
         .pk
         .to_box()
@@ -210,7 +211,8 @@ async fn installation_freeze_rejects_delayed_host_work_but_allows_the_final_chec
 #[cfg(unix)]
 fn staged_with_files(root: &Path) -> (PathBuf, String, Vec<u8>) {
     use uxduck_contracts::dto::release::{BUNDLE_FILES_KIND, BundleEntry, BundleFiles};
-    let key = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let key =
+        minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap();
     let public = key.pk.to_box().unwrap().into_string();
     let public = public.lines().nth(1).unwrap().to_owned();
     let dir = root.join("0.2.0");
@@ -484,7 +486,8 @@ async fn obsolete_download_progress_and_failures_cannot_replace_the_new_channel(
 /// signed with.
 #[cfg(unix)]
 pub(super) async fn publish_release(artifacts: Vec<ReleaseArtifact>) -> (String, String) {
-    let key = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let key =
+        minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap();
     let public = key.pk.to_box().unwrap().into_string();
     let public = public.lines().nth(1).unwrap().to_owned();
     let manifest = ReleaseManifest {
