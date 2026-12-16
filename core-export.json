@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "b7afd78719f7a29606cdb8a9a53bad9e909a55e2",
+  "sourceCommit": "4f49bee03184ef39f9add8dfc65c94f9ea1a434d",
   "licenseReady": true,
   "files": [
     {
@@ -8361,7 +8361,7 @@
     },
     {
       "path": "crates/uxduck-mavlink/src/router.rs",
-      "sha256": "dc78b2fc636c19eff28ef4c76a22c02cec5464f1e4b874a66953585a4ef7776e",
+      "sha256": "dd2f128fe2ea3c2b0f17f92358d8bb169056811e9350385e96060f4fe78cfe90",
       "executable": false
     },
     {

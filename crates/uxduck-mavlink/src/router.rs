@@ -11,7 +11,9 @@
 //! - Every frame sent is fingerprinted with its original link and peer.
 //!   Repetition from that source is ordinary traffic (sequence numbers wrap).
 //!   A copy returning through another source is a loop; repeated loops disable
-//!   the forward involved.
+//!   the forward involved. A link that closes keeps what was sent out on it
+//!   for the rest of the window: copies still on their way back are loops,
+//!   never a second vehicle, and blame no forward.
 //! - A vehicle's own router may send each frame down every connection it
 //!   serves. On a connection this computer dialed (a UDP or TCP client, or a
 //!   serial device), a copy of a vehicle's frame is that vehicle again, not a
@@ -94,6 +96,9 @@ struct SentFrame {
     to_link: String,
     from: Option<(String, String)>,
     fingerprint: Fingerprint,
+    /// `to_link` has closed since: a copy coming back is still a loop, but
+    /// it blames no forward and carries nothing.
+    closed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -162,9 +167,13 @@ impl Router {
     pub fn remove_link(&mut self, link_id: &str) {
         self.links.remove(link_id);
         self.loops.remove(link_id);
-        self.sent.retain(|sent| {
-            sent.to_link != link_id && sent.from.as_ref().is_none_or(|(from, _)| from != link_id)
-        });
+        self.sent
+            .retain(|sent| sent.from.as_ref().is_none_or(|(from, _)| from != link_id));
+        for sent in &mut self.sent {
+            if sent.to_link == link_id {
+                sent.closed = true;
+            }
+        }
     }
 
     #[must_use]
@@ -268,7 +277,9 @@ impl Router {
         routed.looped = true;
         // A reply echo may return from a vehicle after a forward sent it
         // there. Disable the forward, never the vehicle connection.
-        let sender = if matches!(self.links.get(&sent.to_link), Some(Role::Forward { .. })) {
+        let sender = if sent.closed {
+            None
+        } else if matches!(self.links.get(&sent.to_link), Some(Role::Forward { .. })) {
             Some(sent.to_link.clone())
         } else {
             sent.from.as_ref().and_then(|(source, _)| {
@@ -322,6 +333,7 @@ impl Router {
                 let carried = |to: &str| {
                     self.sent.iter().any(|sent| {
                         sent.to_link == to
+                            && !sent.closed
                             && sent.fingerprint == fingerprint
                             && sent.from.as_ref().is_some_and(|(from, from_peer)| {
                                 from != link_id || from_peer != peer
@@ -384,6 +396,7 @@ impl Router {
                 to_link: send.link_id.clone(),
                 from: Some((link_id.to_owned(), peer.to_owned())),
                 fingerprint,
+                closed: false,
             });
         }
         while self.sent.len() > MAX_SENT {
@@ -404,6 +417,7 @@ impl Router {
                 system_id: header.system_id,
                 sequence: header.sequence,
             },
+            closed: false,
         });
     }
 
@@ -763,6 +777,57 @@ mod tests {
                 )
                 .looped
         );
+    }
+
+    #[test]
+    fn copies_coming_back_after_their_forward_closed_are_loops_that_blame_no_forward() {
+        let mut router = Router::new(LoopConfig::default());
+        router.set_link("radio", Role::Vehicles);
+        let forward = Role::Forward {
+            vehicles: vec![],
+            from_link: None,
+            writable: true,
+        };
+        router.set_link("to-relay", forward.clone());
+        let frames: Vec<Vec<u8>> = (0..5)
+            .map(|sequence| heartbeat_frame(1, 1, sequence))
+            .collect();
+        for (t, frame) in (0..).zip(&frames) {
+            let out = route(&mut router, "radio", frame, Some("a"), t * 1000);
+            assert_eq!(out.sends.len(), 1);
+        }
+        // Loop detection closes the forward while the relay still has copies
+        // on their way back; the user may turn it on again at once.
+        router.remove_link("to-relay");
+        router.set_link("to-relay", forward);
+        for (t, frame) in (0..).zip(&frames) {
+            let back = router.route(
+                ("radio", "relay-peer"),
+                frame,
+                header(frame).unwrap(),
+                None,
+                &[],
+                10_000 + t * 1000,
+            );
+            assert!(back.looped, "a late copy is not a second vehicle");
+            assert!(back.disable.is_empty(), "{back:?}");
+            assert_eq!(back.matched.unwrap().forward_link_id, None);
+        }
+        let again = route(
+            &mut router,
+            "radio",
+            &heartbeat_frame(1, 1, 5),
+            Some("a"),
+            20_000,
+        );
+        assert_eq!(again.sends.len(), 1, "the forward carries traffic again");
+        let late = router.check_loop(
+            ("radio", "relay-peer"),
+            &frames[0],
+            header(&frames[0]).unwrap(),
+            3_000_000,
+        );
+        assert!(!late.looped, "forgotten after the window");
     }
 
     #[test]
