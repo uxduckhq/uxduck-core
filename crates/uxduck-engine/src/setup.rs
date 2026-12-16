@@ -762,8 +762,7 @@ fn sensor_words(sensor: &SensorProgress) -> String {
     let number = u16::from(sensor.index) + 1;
     let fitness = sensor
         .fitness
-        .map(|f| format!("fitness {}", round1(f)))
-        .unwrap_or_default();
+        .map_or_default(|f| format!("fitness {}", round1(f)));
     match (sensor.state, sensor.failure) {
         (SensorState::Succeeded, _) => {
             let quality = sensor.quality.map_or("Calibrated", Fitness::words);
@@ -1066,11 +1065,7 @@ impl Engine {
         };
         let now = self.clock.now_us();
         let accepted = receipt.status == ReceiptStatus::Accepted;
-        let words = setup
-            .heading
-            .as_ref()
-            .map(heading_words)
-            .unwrap_or_default();
+        let words = setup.heading.as_ref().map_or_default(heading_words);
         setup.updated_at_us = now;
         setup.finished_at_us = Some(now);
         setup.progress = 100;
@@ -1770,8 +1765,7 @@ impl Engine {
                 .preflight
                 .restart_params
                 .get(&vehicle.id)
-                .map(|names| names.iter().cloned().collect())
-                .unwrap_or_default(),
+                .map_or_default(|names| names.iter().cloned().collect()),
             restarted_at_us: self.setup.restarted_at.get(&vehicle.id).copied(),
         };
         // Lua scripting, when the firmware has it (S259, ADR-0027 F14).

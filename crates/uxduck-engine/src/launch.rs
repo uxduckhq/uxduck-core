@@ -1012,8 +1012,7 @@ impl Engine {
         let items = launch
             .snapshot
             .as_ref()
-            .map(|s| s.mission.clone())
-            .unwrap_or_default();
+            .map_or_default(|s| s.mission.clone());
         let id = self.upload_mission_as(actor(), &vehicle.id, items);
         self.await_launch_order(link_id, id);
         false

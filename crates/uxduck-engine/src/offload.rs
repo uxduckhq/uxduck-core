@@ -123,12 +123,10 @@ fn numbered(entry: &str, n: u32) -> String {
     let path = std::path::Path::new(entry);
     let stem = path
         .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|s| s.to_string_lossy().into_owned());
     let ext = path
         .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
+        .map_or_default(|e| format!(".{}", e.to_string_lossy()));
     format!("video/{stem} {n}{ext}")
 }
 
@@ -207,10 +205,9 @@ impl Engine {
                         || recording.id.clone(),
                         |s| s.to_string_lossy().into_owned(),
                     );
-                    let ext = path
-                        .extension()
-                        .map(|e| format!(".{}", crate::photos::file_safe(&e.to_string_lossy())))
-                        .unwrap_or_default();
+                    let ext = path.extension().map_or_default(|e| {
+                        format!(".{}", crate::photos::file_safe(&e.to_string_lossy()))
+                    });
                     let entry = format!("video/{}{ext}", crate::photos::file_safe(&stem));
                     (entry.clone(), entry)
                 }

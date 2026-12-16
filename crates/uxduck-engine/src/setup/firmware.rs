@@ -1081,7 +1081,7 @@ fn install_on_port(
         Install {
             vehicle_id: key.clone(),
             device: device.to_owned(),
-            link_id: link.map(|l| l.id).unwrap_or_default(),
+            link_id: link.map_or_default(|l| l.id),
             paused: false,
             order: Some(order),
             started_us: None,

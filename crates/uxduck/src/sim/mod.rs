@@ -302,8 +302,7 @@ impl Simulators {
     fn directories(&self) -> Vec<(PathBuf, bool)> {
         let mut directories: Vec<(PathBuf, bool)> = std::env::var_os("UXDUCK_SITL_DIR")
             .filter(|_| cfg!(debug_assertions))
-            .map(|dirs| std::env::split_paths(&dirs).map(|d| (d, false)).collect())
-            .unwrap_or_default();
+            .map_or_default(|dirs| std::env::split_paths(&dirs).map(|d| (d, false)).collect());
         directories.push((self.data_dir.join("simulators").join("bin"), false));
         let mut installed: Vec<PathBuf> = std::fs::read_dir(self.catalogue_dir())
             .into_iter()

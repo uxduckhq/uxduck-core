@@ -482,25 +482,21 @@ impl Engine {
             self.save_setup(setup, true, actor());
             return;
         }
-        let readings: Vec<(u8, u16)> = self
-            .telemetry
-            .get(vehicle_id)
-            .map(|t| {
-                t.items
-                    .iter()
-                    .filter_map(|item| {
-                        let channel = item.key.strip_prefix("rc.")?.parse::<u8>().ok()?;
-                        #[allow(
-                            clippy::cast_possible_truncation,
-                            clippy::cast_sign_loss,
-                            reason = "a pulse width in microseconds"
-                        )]
-                        let value = item.value?.round().clamp(0.0, 65_535.0) as u16;
-                        Some((channel, value))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let readings: Vec<(u8, u16)> = self.telemetry.get(vehicle_id).map_or_default(|t| {
+            t.items
+                .iter()
+                .filter_map(|item| {
+                    let channel = item.key.strip_prefix("rc.")?.parse::<u8>().ok()?;
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "a pulse width in microseconds"
+                    )]
+                    let value = item.value?.round().clamp(0.0, 65_535.0) as u16;
+                    Some((channel, value))
+                })
+                .collect()
+        });
         if readings.is_empty() {
             return;
         }
@@ -780,11 +776,7 @@ impl Engine {
     ) -> Setup {
         let actor = self.actor(connection);
         let author = self.author(connection);
-        let writes = setup
-            .radio
-            .as_ref()
-            .map(|r| r.writes.clone())
-            .unwrap_or_default();
+        let writes = setup.radio.as_ref().map_or_default(|r| r.writes.clone());
         if writes.is_empty() {
             self.end_radio(&mut setup, vehicle, Ok(()));
             return self.save_setup(setup, true, actor);

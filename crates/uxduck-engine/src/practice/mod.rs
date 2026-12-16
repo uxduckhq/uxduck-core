@@ -575,7 +575,7 @@ impl Engine {
         let setup = self.practice.setups.remove(&ended.id);
         let restore = std::mem::take(&mut ended.restore);
         let restore = if restore.is_empty() {
-            setup.map(|s| s.restore).unwrap_or_default()
+            setup.map_or_default(|s| s.restore)
         } else {
             restore
         };
@@ -701,14 +701,12 @@ impl Engine {
                     .collect()
             }),
             fence_uploaded: uploaded.is_some_and(|m| !m.fence.is_empty()),
-            rally: uploaded
-                .map(|m| {
-                    m.rally
-                        .iter()
-                        .map(|r| (r.latitude_deg, r.longitude_deg))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            rally: uploaded.map_or_default(|m| {
+                m.rally
+                    .iter()
+                    .map(|r| (r.latitude_deg, r.longitude_deg))
+                    .collect()
+            }),
             fence_breached: item("fence.breached")
                 .and_then(|i| i.value)
                 .map(|v| v > 0.5),

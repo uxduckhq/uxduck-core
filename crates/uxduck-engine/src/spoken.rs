@@ -71,9 +71,7 @@ fn readings(
         "Readings of \"{}\" (id {}) from the daemon now, in the operator's units: {presence}, {armed}{mode}.",
         vehicle.name, vehicle.id
     );
-    let mut items: Vec<&TelemetryItem> = telemetry
-        .map(|t| t.items.iter().collect())
-        .unwrap_or_default();
+    let mut items: Vec<&TelemetryItem> = telemetry.map_or_default(|t| t.items.iter().collect());
     let positions = telemetry.map_or(&[][..], |t| t.positions.as_slice());
     if items.is_empty() && positions.is_empty() {
         out.push_str(" No readings have arrived from it.");

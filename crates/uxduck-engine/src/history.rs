@@ -195,8 +195,7 @@ impl Engine {
             .state
             .vehicles
             .get(vehicle_id)
-            .map(|v| v.aliases.clone())
-            .unwrap_or_default();
+            .map_or_default(|v| v.aliases.clone());
         let last = self
             .state
             .history
@@ -454,8 +453,7 @@ impl Engine {
             .state
             .vehicles
             .get(vehicle_id)
-            .map(|v| v.aliases.clone())
-            .unwrap_or_default();
+            .map_or_default(|v| v.aliases.clone());
         self.state
             .history
             .values()

@@ -441,7 +441,7 @@ fn who(tick: &Value) -> &str {
 fn stamp(tick: &Value) -> String {
     format!(
         "{} by {}",
-        tick["atUs"].as_i64().map(when).unwrap_or_default(),
+        tick["atUs"].as_i64().map_or_default(when),
         who(tick)
     )
 }
@@ -528,8 +528,7 @@ pub fn run_lines(runs: &[Value]) -> String {
                 status_word(step["status"].as_str().unwrap_or_default()),
                 step["group"]
                     .as_str()
-                    .map(|group| format!("{group} · "))
-                    .unwrap_or_default(),
+                    .map_or_default(|group| format!("{group} · ")),
                 step["title"].as_str().unwrap_or_default(),
                 if step["when"] == "launch" {
                     " [at launch]"
@@ -544,8 +543,7 @@ pub fn run_lines(runs: &[Value]) -> String {
                     number(&step["value"]),
                     step["unit"]
                         .as_str()
-                        .map(|unit| format!(" {unit}"))
-                        .unwrap_or_default()
+                        .map_or_default(|unit| format!(" {unit}"))
                 );
             }
             if step["tick"].is_object() {
@@ -585,8 +583,7 @@ fn step_lines(n: usize, step: &Value, check: &Value) -> String {
         status_word(check["status"].as_str().unwrap_or_default()),
         step["group"]
             .as_str()
-            .map(|group| format!("{group} · "))
-            .unwrap_or_default(),
+            .map_or_default(|group| format!("{group} · ")),
         step["title"].as_str().unwrap_or_default(),
         if step["when"] == "launch" {
             " [at launch]"
@@ -612,7 +609,7 @@ fn step_lines(n: usize, step: &Value, check: &Value) -> String {
     out.push('\n');
     if step["tick"].is_object() {
         let by = who(&step["tick"]);
-        let at = step["tick"]["atUs"].as_i64().map(when).unwrap_or_default();
+        let at = step["tick"]["atUs"].as_i64().map_or_default(when);
         let since = if step["flownSince"] == true {
             ", a flight since"
         } else {

@@ -283,8 +283,7 @@ impl Recorder {
     pub fn say(&mut self, index: usize, severity: u8, said: &str) -> Vec<Vec<u8>> {
         self.units
             .get_mut(index)
-            .map(|unit| unit.camera.status_text(severity, said))
-            .unwrap_or_default()
+            .map_or_default(|unit| unit.camera.status_text(severity, said))
     }
 
     /// Each camera's heartbeat and, while it records, its capture status.

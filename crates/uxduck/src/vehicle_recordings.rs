@@ -795,8 +795,7 @@ impl Download {
                         .stderr
                         .lines()
                         .rfind(|line| !line.trim().is_empty())
-                        .map(|line| format!(" It said: {}", line.trim()))
-                        .unwrap_or_default();
+                        .map_or_default(|line| format!(" It said: {}", line.trim()));
                     return Err(Ended::Again(format!(
                         "The copy from {} stopped with {} of {} here.{why}",
                         self.computer.name,

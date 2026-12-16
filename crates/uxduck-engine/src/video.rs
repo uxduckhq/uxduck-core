@@ -3538,12 +3538,7 @@ pub(crate) fn handle(
                 sources: engine.video_sources(),
                 port: engine.video.listening,
                 listen_error: engine.video.listen_error.clone(),
-                sockets: engine
-                    .video
-                    .port
-                    .as_ref()
-                    .map(|p| p.sockets())
-                    .unwrap_or_default(),
+                sockets: engine.video.port.as_ref().map_or_default(|p| p.sockets()),
                 extra_ports: engine
                     .state
                     .settings

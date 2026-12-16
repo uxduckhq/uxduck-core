@@ -432,8 +432,7 @@ pub fn flights_in(
     let mut last = 0u64;
     let file = path
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|n| n.to_string_lossy().into_owned());
     let mut record = [0u8; MAX_RECORD];
     let mut at = 0u64;
     let stopped = loop {
@@ -891,8 +890,7 @@ impl Found {
                         }
                         let file = path
                             .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default();
+                            .map_or_default(|n| n.to_string_lossy().into_owned());
                         let flight = FoundFlight {
                             folder: folder.clone(),
                             path: path.display().to_string(),
@@ -935,8 +933,7 @@ impl Found {
                             folder: folder.clone(),
                             file: path
                                 .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_default(),
+                                .map_or_default(|n| n.to_string_lossy().into_owned()),
                             path: path.display().to_string(),
                             bytes: size,
                             modified_us,

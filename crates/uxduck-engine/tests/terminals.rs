@@ -157,7 +157,7 @@ impl TerminalPort for Ssh {
             self.asked.lock().unwrap().push(Asked::Run {
                 terminal: order.terminal_id,
                 computer: order.computer.id.clone(),
-                command: order.command.map(|command| command.0).unwrap_or_default(),
+                command: order.command.map_or_default(|command| command.0),
                 keeps,
             });
             return Ok(());

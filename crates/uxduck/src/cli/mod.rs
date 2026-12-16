@@ -2136,15 +2136,12 @@ async fn watch_link(data_dir: &std::path::Path, action: WatchLinkAction) -> Resu
             }
             for entry in &links {
                 let link = &entry["link"];
-                let ends_in = link["expiresAtMs"]
-                    .as_u64()
-                    .map(|at| {
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-                        format!("ends in {} min", at.saturating_sub(now) / 60_000)
-                    })
-                    .unwrap_or_default();
+                let ends_in = link["expiresAtMs"].as_u64().map_or_default(|at| {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                    format!("ends in {} min", at.saturating_sub(now) / 60_000)
+                });
                 println!(
                     "{}  {}  operator {}  {} watching  {ends_in}",
                     link["id"].as_str().unwrap_or_default(),
@@ -2989,14 +2986,11 @@ async fn plugin_install(
         "Installed {} {}, which may: {}.",
         plugin["name"].as_str().unwrap_or(""),
         plugin["version"].as_str().unwrap_or(""),
-        plugin["capabilities"]
-            .as_array()
-            .map(|c| c
-                .iter()
-                .filter_map(|c| c.as_str())
-                .collect::<Vec<_>>()
-                .join(", "))
-            .unwrap_or_default()
+        plugin["capabilities"].as_array().map_or_default(|c| c
+            .iter()
+            .filter_map(|c| c.as_str())
+            .collect::<Vec<_>>()
+            .join(", "))
     );
     // The hosts it may fetch from (S170).
     if let Some(hosts) = plugin["hosts"].as_array().filter(|h| !h.is_empty()) {
@@ -3072,10 +3066,7 @@ async fn plugin(data_dir: &std::path::Path, command: PluginCommand) -> Result<()
                     p["name"].as_str().unwrap_or(""),
                     p["version"].as_str().unwrap_or(""),
                     p["status"].as_str().unwrap_or(""),
-                    p["detail"]
-                        .as_str()
-                        .map(|d| format!(": {d}"))
-                        .unwrap_or_default()
+                    p["detail"].as_str().map_or_default(|d| format!(": {d}"))
                 );
             }
         }
@@ -4186,8 +4177,7 @@ async fn ports_list(data_dir: &std::path::Path) -> Result<(), CliError> {
         let status = link["status"].as_str().unwrap_or("");
         let detail = link["statusDetail"]
             .as_str()
-            .map(|d| format!(": {d}"))
-            .unwrap_or_default();
+            .map_or_default(|d| format!(": {d}"));
         println!(
             "{:<6} {:<6} {:<36} {status}{detail}",
             port,

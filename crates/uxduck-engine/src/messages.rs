@@ -588,8 +588,7 @@ impl Engine {
         self.messages
             .logs
             .get(vehicle_id)
-            .map(|log| log.prearm.keys().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|log| log.prearm.keys().cloned().collect())
     }
 
     /// Calibrate or Restart for messages a Setup row fixes (S184, ADR-0037

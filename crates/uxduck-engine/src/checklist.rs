@@ -1040,10 +1040,7 @@ impl Engine {
         let lifted = self
             .open_flight(&vehicle.id)
             .and_then(|f| f.checklist.clone());
-        let failing = lifted
-            .as_ref()
-            .map(|r| r.failing.clone())
-            .unwrap_or_default();
+        let failing = lifted.as_ref().map_or_default(|r| r.failing.clone());
         if let Some(lifted) = lifted
             && overridden.is_empty()
         {
@@ -1155,16 +1152,12 @@ impl Engine {
         let titles: Vec<&str> = failing.iter().map(|c| c.title.as_str()).collect();
         let n = failing.len();
         let offers = self.param_offers(vehicle);
-        let hint = offers
-            .iter()
-            .find(|o| !o.held)
-            .map(|o| {
-                format!(
-                    " Set {} so {} holds arming for it itself.",
-                    o.name, vehicle.name
-                )
-            })
-            .unwrap_or_default();
+        let hint = offers.iter().find(|o| !o.held).map_or_default(|o| {
+            format!(
+                " Set {} so {} holds arming for it itself.",
+                o.name, vehicle.name
+            )
+        });
         self.raise_or_update(Raise {
             severity: Severity::Warning,
             kind: NotificationKind::Persistent,

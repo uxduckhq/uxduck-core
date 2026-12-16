@@ -252,8 +252,7 @@ pub fn generate() -> String {
     let ids = |dialect: &str| -> Vec<&'static mavinspect::protocol::Message> {
         protocol
             .get_dialect_by_name(dialect)
-            .map(|d| d.messages().into_iter().collect())
-            .unwrap_or_default()
+            .map_or_default(|d| d.messages().into_iter().collect())
     };
     let common: std::collections::HashSet<u32> = ids("common")
         .into_iter()

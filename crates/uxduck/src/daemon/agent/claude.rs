@@ -19,8 +19,7 @@ pub fn binary() -> Option<PathBuf> {
         "claude"
     };
     let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).map(|p| p.join(name)).collect())
-        .unwrap_or_default();
+        .map_or_default(|p| std::env::split_paths(&p).map(|p| p.join(name)).collect());
     if let Some(home) = directories::BaseDirs::new() {
         candidates.push(home.home_dir().join(".local/bin").join(name));
     }

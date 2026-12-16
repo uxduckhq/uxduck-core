@@ -699,8 +699,7 @@ impl FtpClient {
         let reading = self
             .active
             .as_mut()
-            .map(|a| std::mem::take(&mut a.reading))
-            .unwrap_or_default();
+            .map_or_default(|a| std::mem::take(&mut a.reading));
         let mut out = Output {
             send: self.close_active(),
             events: Vec::new(),

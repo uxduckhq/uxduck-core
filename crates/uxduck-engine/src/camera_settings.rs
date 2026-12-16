@@ -163,8 +163,7 @@ impl Engine {
                 again.extend(
                     definition
                         .setting(MODE)
-                        .map(|setting| setting.updates.clone())
-                        .unwrap_or_default(),
+                        .map_or_default(|setting| setting.updates.clone()),
                 );
                 self.camera_settings_read(&camera.id, Some(again));
             }
@@ -489,8 +488,7 @@ impl Engine {
                 names.extend(
                     definition
                         .setting(name)
-                        .map(|setting| setting.updates.clone())
-                        .unwrap_or_default(),
+                        .map_or_default(|setting| setting.updates.clone()),
                 );
                 Some(names)
             }

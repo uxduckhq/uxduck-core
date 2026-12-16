@@ -195,8 +195,7 @@ fn labels_line(vehicle: &Value) -> String {
     let name = vehicle_text(vehicle);
     let labels: Vec<&str> = vehicle["labels"]
         .as_array()
-        .map(|all| all.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|all| all.iter().filter_map(Value::as_str).collect());
     if labels.is_empty() {
         format!("{name}: no labels")
     } else {
@@ -276,8 +275,7 @@ fn history_text(result: &Value, offset: u64) -> String {
         let line = if kind["type"] == "note" {
             let category = kind["category"]
                 .as_str()
-                .map(|c| format!(" ({c})"))
-                .unwrap_or_default();
+                .map_or_default(|c| format!(" ({c})"));
             let by = entry["author"]["operatorName"]
                 .as_str()
                 .or_else(|| entry["author"]["clientName"].as_str())

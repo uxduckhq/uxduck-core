@@ -794,8 +794,7 @@ fn valid(build: &CatalogueBuild) -> bool {
         let program = build.program.to_ascii_lowercase();
         let name = Path::new(&f.name)
             .file_name()
-            .map(|n| n.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().to_ascii_lowercase());
         name == program || name.starts_with(&format!("{program}."))
     });
     safe_id && safe_files && program_first

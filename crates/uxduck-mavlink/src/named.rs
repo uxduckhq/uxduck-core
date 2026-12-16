@@ -372,8 +372,7 @@ pub fn name_of(id: u32) -> Option<String> {
 static COMMON: LazyLock<std::collections::HashSet<u32>> = LazyLock::new(|| {
     mavio::definitions::protocol()
         .get_dialect_by_name("common")
-        .map(|common| common.messages().into_iter().map(Definition::id).collect())
-        .unwrap_or_default()
+        .map_or_default(|common| common.messages().into_iter().map(Definition::id).collect())
 });
 
 /// The dialect whose page on mavlink.io documents a message: `common`, or

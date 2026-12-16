@@ -929,7 +929,7 @@ pub async fn list(data_dir: &Path, kind: Stored, as_json: bool) -> Result<(), St
                 .or(flight["deviceId"].as_str())
                 .unwrap_or("?"),
             flight["id"].as_str().unwrap_or("?"),
-            minutes.map(|m| format!("{m} min")).unwrap_or_default(),
+            minutes.map_or_default(|m| format!("{m} min")),
             if minutes.is_some() { "," } else { "" },
             flight["bytes"].as_u64().unwrap_or(0) / 1024,
         );

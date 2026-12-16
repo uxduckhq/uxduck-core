@@ -335,22 +335,13 @@ impl Engine {
 
     /// The subnets a network search would cover, for its approval.
     pub(crate) fn finding_subnets(&self) -> Vec<String> {
-        self.finding
-            .port
-            .as_ref()
-            .map(|p| p.subnets())
-            .unwrap_or_default()
+        self.finding.port.as_ref().map_or_default(|p| p.subnets())
     }
 
     fn find_result(&self) -> FindResult {
         FindResult {
             finds: self.finding.finds.values().map(FindDto::from).collect(),
-            subnets: self
-                .finding
-                .port
-                .as_ref()
-                .map(|p| p.subnets())
-                .unwrap_or_default(),
+            subnets: self.finding.port.as_ref().map_or_default(|p| p.subnets()),
         }
     }
 

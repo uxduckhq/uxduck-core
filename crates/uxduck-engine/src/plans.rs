@@ -586,7 +586,7 @@ fn confirmed_areas(
 }
 
 fn new_body(params: PlanCreateParams) -> Result<PlanBody, ApiError> {
-    let mut body = params.body.as_ref().map(PlanBody::from).unwrap_or_default();
+    let mut body = params.body.as_ref().map_or_default(PlanBody::from);
     let vehicle_type = params.vehicle_type.map_or(
         if params.body.is_some() {
             body.vehicle_type

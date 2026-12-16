@@ -218,8 +218,7 @@ impl Engine {
             .seen
             .vehicles
             .get(vehicle_id)
-            .map(|v| v.blocks.iter().map(|(b, _)| *b).collect())
-            .unwrap_or_default()
+            .map_or_default(|v| v.blocks.iter().map(|(b, _)| *b).collect())
     }
 
     /// The vehicle went: what was known of its terrain goes with it.
@@ -292,8 +291,7 @@ impl Engine {
     pub(crate) fn vehicle_terrain(&self, vehicle_id: &str) -> VehicleTerrainResult {
         let view = self.terrain.seen.vehicles.get(vehicle_id);
         let blocks: Vec<VehicleTerrainBlock> = view
-            .map(|v| v.blocks.as_slice())
-            .unwrap_or_default()
+            .map_or_default(|v| v.blocks.as_slice())
             .iter()
             .map(|(block, asked)| {
                 let detail = self

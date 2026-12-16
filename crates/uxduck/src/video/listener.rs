@@ -379,8 +379,7 @@ pub(super) fn report(
             camera_delay_signed_us: status.camera.and_then(|camera| camera.signed_us),
             camera_clock_matches: status
                 .camera
-                .map(|camera| camera.matches.iter().map(clock_match).collect())
-                .unwrap_or_default(),
+                .map_or_default(|camera| camera.matches.iter().map(clock_match).collect()),
         },
     }
 }

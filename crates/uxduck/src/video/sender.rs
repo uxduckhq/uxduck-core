@@ -1404,8 +1404,7 @@ impl Core {
             answer
                 .lines()
                 .find_map(|l| l.strip_prefix(key))
-                .map(str::trim)
-                .unwrap_or_default()
+                .map_or_default(str::trim)
                 .to_owned()
         };
         let mut fragment = format!(

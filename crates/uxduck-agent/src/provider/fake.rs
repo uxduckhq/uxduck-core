@@ -190,8 +190,7 @@ impl FakeProvider {
                         "I asked it to land: {status}{}.",
                         answer["detail"]
                             .as_str()
-                            .map(|d| format!(" ({d})"))
-                            .unwrap_or_default()
+                            .map_or_default(|d| format!(" ({d})"))
                     ),
                     None => format!(
                         "I could not send the landing command: {}",
@@ -204,8 +203,7 @@ impl FakeProvider {
                 let vehicles: Value = serde_json::from_str(output).map_err(|e| e.to_string())?;
                 let described: Vec<String> = vehicles["vehicles"]
                     .as_array()
-                    .map(|list| list.iter().map(describe).collect())
-                    .unwrap_or_default();
+                    .map_or_default(|list| list.iter().map(describe).collect());
                 let _ = call_id;
                 let text = if described.is_empty() {
                     "You have no vehicles yet. Add a link to one and it will appear here."
@@ -602,8 +600,7 @@ impl FakeProvider {
                         "{name} is {value}{}: {}. {} (From {}.)",
                         definition["units"]
                             .as_str()
-                            .map(|u| format!(" {u}"))
-                            .unwrap_or_default(),
+                            .map_or_default(|u| format!(" {u}")),
                         definition["displayName"].as_str().unwrap_or(name),
                         definition["description"].as_str().unwrap_or_default(),
                         {
@@ -1192,8 +1189,7 @@ fn tested_text(answer: &Value) -> String {
         answer["notifications"]
             .as_array()
             .filter(|n| !n.is_empty())
-            .map(|n| format!(", and {} notice(s)", n.len()))
-            .unwrap_or_default()
+            .map_or_default(|n| format!(", and {} notice(s)", n.len()))
     )
 }
 
@@ -1227,8 +1223,7 @@ fn describe(vehicle: &Value) -> String {
     let text = |key: &str| vehicle[key].as_str().unwrap_or("unknown");
     let firmware = vehicle["firmware"]
         .as_str()
-        .map(|f| format!(" {f}"))
-        .unwrap_or_default();
+        .map_or_default(|f| format!(" {f}"));
     format!(
         "{}, a {} on {}{firmware}, {}",
         text("name"),

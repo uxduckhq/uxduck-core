@@ -847,8 +847,7 @@ impl Engine {
                             .places
                             .iter()
                             .find(|(c, _)| c == category)
-                            .map(|(_, places)| places.clone())
-                            .unwrap_or_default(),
+                            .map_or_default(|(_, places)| places.clone()),
                     }
                 })
                 .collect(),

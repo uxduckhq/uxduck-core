@@ -2460,7 +2460,7 @@ impl Engine {
             paths: Vec::new(),
             motion: BTreeMap::new(),
             recordings: Vec::new(),
-            saved: keep.map(|k| k.saved.clone()).unwrap_or_default(),
+            saved: keep.map_or_default(|k| k.saved.clone()),
             name: keep.and_then(|k| k.name.clone()),
             params,
             params_applied: BTreeMap::new(),
@@ -2940,8 +2940,7 @@ impl Engine {
         self.replays
             .open
             .as_ref()
-            .map(|r| r.inputs.iter().flat_map(|i| i.flight_ids.clone()).collect())
-            .unwrap_or_default()
+            .map_or_default(|r| r.inputs.iter().flat_map(|i| i.flight_ids.clone()).collect())
     }
 
     /// The recordings deleting the flights `ids` frees (S348): each file of
@@ -3996,8 +3995,7 @@ impl Engine {
             }
             let mut mission = self.mission(id);
             mission.items = items
-                .map(|items| items.iter().map(crate::plane::from_mavlink).collect())
-                .unwrap_or_default();
+                .map_or_default(|items| items.iter().map(crate::plane::from_mavlink).collect());
             mission.fence.clear();
             mission.rally.clear();
             mission.progress = None;
@@ -4070,24 +4068,18 @@ impl Engine {
             .replays
             .open
             .as_ref()
-            .map(|r| r.session_ids.values().copied().collect())
-            .unwrap_or_default();
-        let gone: BTreeSet<String> = self
-            .replays
-            .open
-            .as_ref()
-            .map(|r| {
-                r.vehicles
-                    .iter()
-                    .filter(|(_, vehicle)| {
-                        !r.vehicles.iter().any(|(system, other)| {
-                            other.replay_id == vehicle.replay_id && heard.contains(system)
-                        })
+            .map_or_default(|r| r.session_ids.values().copied().collect());
+        let gone: BTreeSet<String> = self.replays.open.as_ref().map_or_default(|r| {
+            r.vehicles
+                .iter()
+                .filter(|(_, vehicle)| {
+                    !r.vehicles.iter().any(|(system, other)| {
+                        other.replay_id == vehicle.replay_id && heard.contains(system)
                     })
-                    .map(|(_, v)| v.replay_id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+                })
+                .map(|(_, v)| v.replay_id.clone())
+                .collect()
+        });
         self.remove_replay_vehicles(&gone.into_iter().collect::<Vec<_>>());
     }
 
@@ -4517,7 +4509,7 @@ impl Engine {
                 vehicle_id: identity.original_id.clone(),
                 system_id: vehicle.map(|v| v.system_id),
                 vehicle_name: identity.name.clone(),
-                vehicle_type: vehicle.map(|v| v.vehicle_type.clone()).unwrap_or_default(),
+                vehicle_type: vehicle.map_or_default(|v| v.vehicle_type.clone()),
                 name: None,
                 simulated: vehicle.is_some_and(|v| self.is_simulated(v)),
                 seen_armed: false,
@@ -4613,8 +4605,7 @@ impl Engine {
         let actor = self
             .replying_to
             .as_ref()
-            .map(|(connection, _)| self.actor(*connection))
-            .unwrap_or_default();
+            .map_or_default(|(connection, _)| self.actor(*connection));
         let ids: Vec<String> = saved.iter().map(|f| f.id.clone()).collect();
         for flight in saved {
             self.commit_as(actor.clone(), Change::FlightUpserted { flight });

@@ -332,8 +332,7 @@ impl Engine {
             computer_name: self
                 .vehicle(&waiting.vehicle_id)
                 .and_then(|v| v.companions.iter().find(|c| c.id == waiting.computer_id))
-                .map(|c| c.name.clone())
-                .unwrap_or_default(),
+                .map_or_default(|c| c.name.clone()),
             cameras: cameras
                 .iter()
                 .filter(|c| waiting.camera.as_ref().is_none_or(|only| *only == c.camera))

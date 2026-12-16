@@ -1332,12 +1332,11 @@ impl Engine {
     fn vehicle_ids(&self, vehicle_id: Option<&str>) -> Vec<&str> {
         vehicle_id
             .and_then(|id| self.vehicle(id))
-            .map(|v| {
+            .map_or_default(|v| {
                 std::iter::once(v.id.as_str())
                     .chain(v.aliases.iter().map(String::as_str))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// The mapping the operator holding a controller chose for it on a
@@ -1817,8 +1816,7 @@ impl Engine {
         let with = swapped
             .then(|| mapping(self, &controller.mapping_id))
             .flatten()
-            .map(|m| format!(" with {}", m.name))
-            .unwrap_or_default();
+            .map_or_default(|m| format!(" with {}", m.name));
         self.raise(Raise {
             severity: Severity::Info,
             kind: NotificationKind::Transient,

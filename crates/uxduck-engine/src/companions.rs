@@ -1084,8 +1084,7 @@ impl Engine {
         let (network, cameras) = computer
             .check
             .as_ref()
-            .map(|c| (c.network.clone(), c.cameras.clone()))
-            .unwrap_or_default();
+            .map_or_default(|c| (c.network.clone(), c.cameras.clone()));
         computer.check = Some(match answer.result {
             Ok(found) => CompanionCheck {
                 state: CheckState::Reached,
@@ -1256,13 +1255,9 @@ fn saved_as_given(
     Err(invalid(format!(
         "{} is already one of {vehicle}'s computers, as {}{}{}, {}. Remove it and add it again to change that.",
         saved.host,
-        saved
-            .user
-            .as_deref()
-            .map(|u| format!("{u}@"))
-            .unwrap_or_default(),
+        saved.user.as_deref().map_or_default(|u| format!("{u}@")),
         saved.host,
-        saved.port.map(|p| format!(":{p}")).unwrap_or_default(),
+        saved.port.map_or_default(|p| format!(":{p}")),
         match saved.role {
             CompanionRole::Forward => "forwarding its flight controller",
             CompanionRole::Report => "reporting for itself",

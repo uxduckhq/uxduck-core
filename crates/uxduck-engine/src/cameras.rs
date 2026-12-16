@@ -149,7 +149,7 @@ impl Engine {
             settings: before.and_then(|b| b.settings),
             capture: before.and_then(|b| b.capture),
             storage: before.and_then(|b| b.storage.clone()),
-            photos: before.map(|b| b.photos.clone()).unwrap_or_default(),
+            photos: before.map_or_default(|b| b.photos.clone()),
             photos_listed: before.map_or(0, |b| b.photos_listed),
             photos_dropped: before.map_or(0, |b| b.photos_dropped),
             sources: Vec::new(),
@@ -434,8 +434,7 @@ impl Engine {
             let mut asked = label.chars();
             let asked: String = asked
                 .next()
-                .map(|first| first.to_lowercase().chain(asked).collect())
-                .unwrap_or_default();
+                .map_or_default(|first| first.to_lowercase().chain(asked).collect());
             return Err(ApiError::new(
                 ErrorKind::InvalidValue,
                 format!("None of {name}'s cameras can {asked}, so nothing was sent."),

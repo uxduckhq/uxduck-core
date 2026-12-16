@@ -333,8 +333,7 @@ impl Engine {
             .connections
             .get(&connection)
             .and_then(|c| c.tool_session.as_ref())
-            .map(|s| s.calling.keys().cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|s| s.calling.keys().cloned().collect());
         for request in requests {
             self.tool_interrupted(connection, &request, ToolInterruption::Disconnected);
         }

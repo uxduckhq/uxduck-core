@@ -304,8 +304,7 @@ impl Interfaces {
             .run
             .manifest
             .as_ref()
-            .map(|m| m.published_at.clone())
-            .unwrap_or_default();
+            .map_or_default(|m| m.published_at.clone());
         let source = choose::choose(&Known {
             protocol: PROTOCOL_VERSION,
             followed: followed.as_ref().map(|entry| (entry, manifest_at.as_str())),
@@ -575,8 +574,7 @@ impl Interfaces {
         let followed = store
             .followed()
             .filter(|f| f.channel.as_deref().unwrap_or(CHANNELS[0]) == channel)
-            .map(|f| f.published_at)
-            .unwrap_or_default();
+            .map_or_default(|f| f.published_at);
         // RFC 3339 in UTC compares as text.
         if manifest.published_at < followed {
             return Err(CheckError::Replayed);

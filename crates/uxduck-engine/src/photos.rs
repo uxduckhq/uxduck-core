@@ -264,7 +264,7 @@ impl Engine {
                 format!("Photo saved, but not on {name}"),
                 format!(
                     "UXDuck couldn't ask {name} to take one on its own camera too{}.",
-                    why.map(|why| format!(" ({why})")).unwrap_or_default()
+                    why.map_or_default(|why| format!(" ({why})"))
                 ),
             ),
         };

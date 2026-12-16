@@ -1046,9 +1046,7 @@ pub fn plan(
     let version = ground.to_owned();
     let from = own.or_else(|| hand.first().copied());
     let args = service_args(computer, from, &found, inputs)?;
-    let carried = from
-        .map(|unit| carry(unit, &found.present))
-        .unwrap_or_default();
+    let carried = from.map_or_default(|unit| carry(unit, &found.present));
     let groups: Vec<String> = match computer.role {
         CompanionRole::Report => vec!["video".into()],
         CompanionRole::Forward => vec!["video".into(), "dialout".into()],

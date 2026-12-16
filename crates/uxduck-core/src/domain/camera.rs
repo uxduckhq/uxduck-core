@@ -940,8 +940,7 @@ impl Camera {
                     (Some(_), None) => false,
                 }
             })
-            .map(|before| before.sources.clone())
-            .unwrap_or_default();
+            .map_or_default(|before| before.sources.clone());
         let thermal = self
             .information
             .as_ref()

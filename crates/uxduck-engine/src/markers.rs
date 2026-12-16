@@ -514,7 +514,7 @@ pub(crate) fn handle(
                 latitude_deg,
                 longitude_deg,
                 heading_deg: heading(heading_deg)?,
-                source: source(from.map(Into::into).unwrap_or_default())?,
+                source: source(from.map_or_default(Into::into))?,
                 watch_links: true,
                 outline: building
                     .then(|| outline(footprint.map_or(NEW_BUILDING, Into::into)))

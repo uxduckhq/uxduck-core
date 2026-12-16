@@ -409,8 +409,7 @@ fn forget_connection(
             .connections
             .as_ref()
             .and_then(|c| c.routes.first())
-            .map(|route| (route.link_id.clone(), route.peer.clone()))
-            .unwrap_or_default();
+            .map_or_default(|route| (route.link_id.clone(), route.peer.clone()));
         vehicle.link_id = link;
         vehicle.peer = peer;
     }
@@ -576,7 +575,7 @@ fn create_link_inner(
         ));
     }
     let policy = if carries.is_mavlink() {
-        params.policy.map(Into::into).unwrap_or_default()
+        params.policy.map_or_default(Into::into)
     } else {
         uxduck_core::domain::link::LinkPolicy::Read
     };
@@ -589,7 +588,7 @@ fn create_link_inner(
         name,
         kind,
         policy,
-        topology: params.topology.map(Into::into).unwrap_or_default(),
+        topology: params.topology.map_or_default(Into::into),
         status: if open {
             LinkStatus::Configured
         } else {

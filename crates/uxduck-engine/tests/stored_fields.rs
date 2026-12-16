@@ -170,11 +170,7 @@ fn serde(attrs: &[syn::Attribute]) -> Serde {
     let mut serde = Serde::default();
     for attr in attrs.iter().filter(|a| a.path().is_ident("serde")) {
         attr.parse_nested_meta(|meta| {
-            let name = meta
-                .path
-                .get_ident()
-                .map(ToString::to_string)
-                .unwrap_or_default();
+            let name = meta.path.get_ident().map_or_default(ToString::to_string);
             match name.as_str() {
                 "default" => serde.default = true,
                 "skip" | "skip_deserializing" => serde.skip = true,

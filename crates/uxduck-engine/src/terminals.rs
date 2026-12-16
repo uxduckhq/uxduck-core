@@ -854,7 +854,7 @@ impl Engine {
         self.connections
             .get(&connection)
             .and_then(|c| Some((c, c.admitted.as_ref()?)))
-            .map(|(c, admitted)| {
+            .map_or_default(|(c, admitted)| {
                 let name = self
                     .state
                     .clients
@@ -862,7 +862,6 @@ impl Engine {
                     .map_or_else(|| c.name.clone(), |record| record.name.clone());
                 (admitted.record.clone(), name)
             })
-            .unwrap_or_default()
     }
 
     fn open_terminal_id(&self, terminal_id: &str) -> Result<(), ApiError> {

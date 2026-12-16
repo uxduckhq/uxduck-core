@@ -3262,8 +3262,7 @@ impl FakeVehicle {
     pub fn payload_heartbeats(&mut self) -> Vec<Vec<u8>> {
         self.payload
             .as_mut()
-            .map(crate::payload::Payload::announce)
-            .unwrap_or_default()
+            .map_or_default(crate::payload::Payload::announce)
     }
 
     /// What the payload sends by `t_s`, on the clock `telemetry` keeps.
@@ -3281,15 +3280,12 @@ impl FakeVehicle {
         let silent = self
             .camera_silent_s
             .map(|(from, until)| (from..until).contains(&t_s));
-        self.payload
-            .as_mut()
-            .map(|payload| {
-                if let Some(silent) = silent {
-                    payload.camera_off = silent;
-                }
-                payload.step(boot_ms)
-            })
-            .unwrap_or_default()
+        self.payload.as_mut().map_or_default(|payload| {
+            if let Some(silent) = silent {
+                payload.camera_off = silent;
+            }
+            payload.step(boot_ms)
+        })
     }
 
     /// What the payload makes of a frame that did not name it. A camera

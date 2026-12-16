@@ -525,11 +525,7 @@ fn run_test(order: &TestOrder, tlogs: &Path) -> Result<PluginTestResult, String>
                             .ok()
                             .and_then(|v| v.as_str().map(str::to_owned))
                             .unwrap_or_default();
-                        let words = check
-                            .detail
-                            .as_deref()
-                            .map(|d| format!(": {d}"))
-                            .unwrap_or_default();
+                        let words = check.detail.as_deref().map_or_default(|d| format!(": {d}"));
                         checks.insert(
                             (check.id.clone(), check.vehicle_id.clone()),
                             format!("{} on {}: {status}{words}", check.id, check.vehicle_id),

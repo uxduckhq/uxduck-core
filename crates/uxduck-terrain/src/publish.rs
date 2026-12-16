@@ -102,7 +102,7 @@ impl Cut {
             chunks: self
                 .chunks
                 .iter()
-                .map(|(_, bytes)| bytes.as_deref().map(manifest::sha256).unwrap_or_default())
+                .map(|(_, bytes)| bytes.as_deref().map_or_default(manifest::sha256))
                 .collect(),
             sizes: self
                 .chunks

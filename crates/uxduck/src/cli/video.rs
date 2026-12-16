@@ -265,8 +265,7 @@ fn print_source(s: &Value) {
     };
     let rate = s["frameRate"]
         .as_f64()
-        .map(|r| format!(" {r:.0} fps"))
-        .unwrap_or_default();
+        .map_or_default(|r| format!(" {r:.0} fps"));
     println!(
         "{}  {}  from {} on UDP {}, {}{picture}{rate}  {}",
         text("id"),
@@ -276,8 +275,7 @@ fn print_source(s: &Value) {
         s["codec"].as_str().unwrap_or("codec not known yet"),
         s["vehicleId"]
             .as_str()
-            .map(|v| format!("vehicle {v}"))
-            .unwrap_or_default(),
+            .map_or_default(|v| format!("vehicle {v}")),
     );
     if let Some(detail) = s["stateDetail"].as_str() {
         println!("  {detail}");
@@ -289,8 +287,7 @@ fn print_source(s: &Value) {
         };
         let rate = track["frameRate"]
             .as_f64()
-            .map(|r| format!(" {r:.0} fps"))
-            .unwrap_or_default();
+            .map_or_default(|r| format!(" {r:.0} fps"));
         println!(
             "  track {}: {}{size}{rate}{}",
             track["number"],

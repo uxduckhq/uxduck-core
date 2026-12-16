@@ -97,12 +97,11 @@ fn from_json_value(value: &Value) -> Result<(Option<Firmware>, Vec<ParamDefiniti
                 fields
                     .get(key)
                     .and_then(Value::as_object)
-                    .map(|o| {
+                    .map_or_default(|o| {
                         o.iter()
                             .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
                             .collect()
                     })
-                    .unwrap_or_default()
             };
             parameters.push(ParamDefinition {
                 name: name.clone(),
@@ -316,7 +315,7 @@ pub fn from_px4(text: &str) -> Result<Vec<ParamDefinition>, String> {
                 fields
                     .get(key)
                     .and_then(Value::as_array)
-                    .map(|items| {
+                    .map_or_default(|items| {
                         items
                             .iter()
                             .filter_map(|item| {
@@ -327,7 +326,6 @@ pub fn from_px4(text: &str) -> Result<Vec<ParamDefinition>, String> {
                             })
                             .collect()
                     })
-                    .unwrap_or_default()
             };
             let mut values: Vec<ValueName> = named("values", "value")
                 .into_iter()

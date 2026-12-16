@@ -1058,17 +1058,13 @@ impl Engine {
         if newly {
             self.track(synced.clone());
             // A finished mission's other flights go with it.
-            let others: Vec<Flight> = flight
-                .mission
-                .as_ref()
-                .map(|m| {
-                    self.run_flights(&m.run_id)
-                        .into_iter()
-                        .filter(|f| f.id != flight.id && !f.keep && !f.left_account)
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default();
+            let others: Vec<Flight> = flight.mission.as_ref().map_or_default(|m| {
+                self.run_flights(&m.run_id)
+                    .into_iter()
+                    .filter(|f| f.id != flight.id && !f.keep && !f.left_account)
+                    .cloned()
+                    .collect()
+            });
             for mut other in others {
                 other.keep = true;
                 ask_content(&mut other, wanted);

@@ -199,8 +199,7 @@ impl Engine {
         let mut first = how.chars();
         let how = first
             .next()
-            .map(|c| c.to_lowercase().chain(first).collect::<String>())
-            .unwrap_or_default();
+            .map_or_default(|c| c.to_lowercase().chain(first).collect::<String>());
         let text = format!("Mission {how}: {}", record.counts());
         self.commit_as(
             crate::history::actor(),

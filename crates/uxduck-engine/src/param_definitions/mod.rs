@@ -1060,7 +1060,7 @@ fn definitions_of(engine: &Engine, vehicle_id: &str) -> Result<ParamDefinitionsR
     let helicopter = vehicle.vehicle_type == "Helicopter";
     let definitions = engine
         .vehicle_definitions(&vehicle.id)
-        .map(|layered| {
+        .map_or_default(|layered| {
             let prefix = format!("{}/", vehicle.id);
             engine
                 .state
@@ -1073,8 +1073,7 @@ fn definitions_of(engine: &Engine, vehicle_id: &str) -> Result<ParamDefinitionsR
                     ..definition.into()
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     Ok(ParamDefinitionsResult {
         status: engine
             .state

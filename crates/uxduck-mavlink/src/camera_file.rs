@@ -167,8 +167,7 @@ impl Reads {
         self.by
             .get_mut(key)
             .and_then(|read| read.client.as_mut())
-            .map(|client| client.answer(answer, received_us, now_us))
-            .unwrap_or_default()
+            .map_or_default(|client| client.answer(answer, received_us, now_us))
     }
 
     /// What an FTP client reported of one of these reads.
@@ -192,7 +191,7 @@ impl Reads {
                 // the camera's own component went unanswered by the camera.
                 let own = read.as_ref().is_some_and(|read| read.client.is_some());
                 Step::Done(match result {
-                    Ok(()) => Ok(read.map(|read| read.bytes).unwrap_or_default()),
+                    Ok(()) => Ok(read.map_or_default(|read| read.bytes)),
                     Err(Failure::Timeout) => Err(NO_ANSWER.into()),
                     Err(failure) => {
                         let why = failure.to_string();

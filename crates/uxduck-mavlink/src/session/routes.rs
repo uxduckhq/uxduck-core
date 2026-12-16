@@ -559,8 +559,7 @@ impl Session {
                             .count()
                             > 1
                     })
-                    .map(|key| self.holds(key))
-                    .unwrap_or_default(),
+                    .map_or_default(|key| self.holds(key)),
                 returns_to: best
                     .filter(|key| {
                         stable

@@ -410,10 +410,7 @@ impl Pass {
             want,
             todo: VecDeque::new(),
             done: BTreeSet::new(),
-            kept: record
-                .filter(|r| !r.complete)
-                .map(record_blocks)
-                .unwrap_or_default(),
+            kept: record.filter(|r| !r.complete).map_or_default(record_blocks),
             skipped: Vec::new(),
             total: 0,
             failed: None,
@@ -1439,7 +1436,7 @@ impl Engine {
                             .then(|| "Getting its heights ready".to_owned())
                     });
                 let writing: BTreeSet<&CardBlock> =
-                    job.map(|j| j.blocks.iter().collect()).unwrap_or_default();
+                    job.map_or_default(|j| j.blocks.iter().collect());
                 if pass.remove {
                     for block in &pass.todo {
                         view.card(block, VehicleCardBlockState::Written, &id);

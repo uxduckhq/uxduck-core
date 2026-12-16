@@ -685,8 +685,7 @@ impl Engine {
             .vehicle_id
             .as_ref()
             .and_then(|id| self.state.vehicles.get(id))
-            .map(|v| format!(" from {}", v.name))
-            .unwrap_or_default();
+            .map_or_default(|v| format!(" from {}", v.name));
         let range = format!(
             "{} to {}",
             position(from_us.saturating_sub(recording.started_at_us)),

@@ -142,8 +142,7 @@ fn replay_note(
     let at = super::saved::date_time(at_us);
     let boot = c
         .boot_us
-        .map(|b| format!(" since it restarted at {}", super::saved::date_time(b)))
-        .unwrap_or_default();
+        .map_or_default(|b| format!(" since it restarted at {}", super::saved::date_time(b)));
     let later = if c.later > 0 {
         format!(" {} more are known only from later in the log.", c.later)
     } else {
@@ -260,10 +259,7 @@ fn live_note(
         )),
         TransferStatus::Failed => Some(format!(
             "The last download failed{}: these are the {held} held. {download}",
-            set.detail
-                .as_deref()
-                .map(|d| format!(" ({d})"))
-                .unwrap_or_default()
+            set.detail.as_deref().map_or_default(|d| format!(" ({d})"))
         )),
         TransferStatus::Unknown => Some(format!(
             "Not downloaded yet: only the {held} it reported by itself. {download}"

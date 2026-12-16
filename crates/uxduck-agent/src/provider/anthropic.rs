@@ -341,8 +341,7 @@ pub fn event(value: &Value, answer: &mut Answer) -> Result<Vec<ProviderEvent>, P
         "uxduck.turn" => {
             return Ok(value["turn"]
                 .as_str()
-                .map(|turn| vec![ProviderEvent::Turn(turn.to_owned())])
-                .unwrap_or_default());
+                .map_or_default(|turn| vec![ProviderEvent::Turn(turn.to_owned())]));
         }
         "content_block_start" => {
             if let (Some(index), Some(block)) = (block_index(value), value.get("content_block")) {

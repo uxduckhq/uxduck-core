@@ -135,8 +135,7 @@ fn state(engine: &Engine, vehicle: &Vehicle) -> TuningState {
                     .responses
                     .by_vehicle
                     .get(&vehicle.id)
-                    .map(|r| r.marks.iter().cloned().collect())
-                    .unwrap_or_default(),
+                    .map_or_default(|r| r.marks.iter().cloned().collect()),
             }
         }
     }
@@ -250,8 +249,7 @@ impl Engine {
             .state
             .vehicles
             .get(vehicle_id)
-            .map(|v| tuning_values(self, v))
-            .unwrap_or_default();
+            .map_or_default(|v| tuning_values(self, v));
         let response = self
             .responses
             .by_vehicle
@@ -348,50 +346,47 @@ impl Engine {
             self.clock.now_us()
         };
         let after = |t: u64| after_us.is_none_or(|after| t > after);
-        let axes = response
-            .map(|r| {
-                Axis::ALL
-                    .into_iter()
-                    .filter_map(|axis| {
-                        let kept = &r.axes[index(axis)];
-                        let last = kept.back()?;
-                        let points: Vec<(u64, f64, f64)> = kept
+        let axes = response.map_or_default(|r| {
+            Axis::ALL
+                .into_iter()
+                .filter_map(|axis| {
+                    let kept = &r.axes[index(axis)];
+                    let last = kept.back()?;
+                    let points: Vec<(u64, f64, f64)> = kept
+                        .iter()
+                        .map(|s| (s.t_us, s.desired, s.achieved))
+                        .collect();
+                    let summary = response::summarize(&points);
+                    Some(TuningAxisResponse {
+                        axis: axis_dto(axis),
+                        source: match last.source {
+                            Source::Pid => TuningSource::Pid,
+                            Source::Attitude => TuningSource::Attitude,
+                        },
+                        samples: kept
                             .iter()
-                            .map(|s| (s.t_us, s.desired, s.achieved))
-                            .collect();
-                        let summary = response::summarize(&points);
-                        Some(TuningAxisResponse {
-                            axis: axis_dto(axis),
-                            source: match last.source {
-                                Source::Pid => TuningSource::Pid,
-                                Source::Attitude => TuningSource::Attitude,
-                            },
-                            samples: kept
-                                .iter()
-                                .filter(|s| after(s.t_us))
-                                .map(sample_dto)
-                                .collect(),
-                            summary: TuningSummary {
-                                verdict: verdict_dto(summary.verdict),
-                                asked_degps: summary.asked_degps,
-                                tracking_error_pct: summary.tracking_error_pct,
-                                overshoot_pct: summary.overshoot_pct,
-                                oscillation_hz: summary.oscillation_hz,
-                                oscillation_degps: summary.oscillation_degps,
-                            },
-                        })
+                            .filter(|s| after(s.t_us))
+                            .map(sample_dto)
+                            .collect(),
+                        summary: TuningSummary {
+                            verdict: verdict_dto(summary.verdict),
+                            asked_degps: summary.asked_degps,
+                            tracking_error_pct: summary.tracking_error_pct,
+                            overshoot_pct: summary.overshoot_pct,
+                            oscillation_hz: summary.oscillation_hz,
+                            oscillation_degps: summary.oscillation_degps,
+                        },
                     })
-                    .collect()
-            })
-            .unwrap_or_default();
+                })
+                .collect()
+        });
         TuningResponse {
             vehicle_id: vehicle.id.clone(),
             now_us,
             live: response.is_some_and(|r| r.live),
             axes,
             marks: response
-                .map(|r| r.marks.iter().filter(|m| after(m.t_us)).cloned().collect())
-                .unwrap_or_default(),
+                .map_or_default(|r| r.marks.iter().filter(|m| after(m.t_us)).cloned().collect()),
         }
     }
 

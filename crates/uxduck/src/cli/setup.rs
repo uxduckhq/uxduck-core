@@ -867,8 +867,7 @@ fn sensor_line(sensor: &Value) -> String {
     let number = sensor["index"].as_u64().unwrap_or_default() + 1;
     let fitness = sensor["fitness"]
         .as_f64()
-        .map(|f| format!(" (fitness {f:.1})"))
-        .unwrap_or_default();
+        .map_or_default(|f| format!(" (fitness {f:.1})"));
     match sensor["state"].as_str() {
         Some("succeeded") => {
             let quality = match sensor["quality"].as_str() {

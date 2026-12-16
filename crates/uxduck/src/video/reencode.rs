@@ -157,8 +157,7 @@ async fn helper_has(program: &Path, encoder: &str) -> bool {
                 .args(["-hide_banner", "-encoders"])
                 .output()
                 .await
-                .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-                .unwrap_or_default()
+                .map_or_default(|out| String::from_utf8_lossy(&out.stdout).into_owned())
         })
         .await;
     listed

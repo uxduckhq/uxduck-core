@@ -1028,8 +1028,7 @@ impl Engine {
             features: self
                 .plugin_layers
                 .get(id)
-                .map(|f| f.values().cloned().collect())
-                .unwrap_or_default(),
+                .map_or_default(|f| f.values().cloned().collect()),
         }
     }
 
@@ -1079,8 +1078,7 @@ impl Engine {
             items: self
                 .plugin_own_items
                 .get(id)
-                .map(|items| items.values().map(counted_on).collect())
-                .unwrap_or_default(),
+                .map_or_default(|items| items.values().map(counted_on).collect()),
         }
     }
 

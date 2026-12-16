@@ -65,8 +65,7 @@ impl Session {
         let output = self
             .vehicles
             .get_mut(&key)
-            .map(|vehicle| vehicle.ftp.file(READ_ID, op, now_us))
-            .unwrap_or_default();
+            .map_or_default(|vehicle| vehicle.ftp.file(READ_ID, op, now_us));
         self.ftp_output(&key, output, now_us)
     }
 
@@ -287,8 +286,7 @@ impl Session {
             let output = self
                 .vehicles
                 .get_mut(&key)
-                .map(|vehicle| vehicle.ftp.cancel(READ_ID, now_us))
-                .unwrap_or_default();
+                .map_or_default(|vehicle| vehicle.ftp.cancel(READ_ID, now_us));
             self.ftp_output(&key, output, now_us)
         };
         effects.extend(self.camera_definition_said(heard, camera, Err(why)));

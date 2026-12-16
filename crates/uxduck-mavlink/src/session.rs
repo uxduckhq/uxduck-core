@@ -1974,13 +1974,12 @@ impl Session {
                 vehicle.observation.id == vehicle_id
                     || vehicle.observation.aliases.iter().any(|a| a == vehicle_id)
             })
-            .map(|vehicle| {
+            .map_or_default(|vehicle| {
                 std::iter::once(&vehicle.observation.id)
                     .chain(&vehicle.observation.aliases)
                     .cloned()
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         self.gimbals_watched
             .retain(|id| id != vehicle_id && !names.contains(id));
         if watched {

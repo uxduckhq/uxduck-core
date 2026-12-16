@@ -214,8 +214,7 @@ pub async fn run(data_dir: &Path, command: PlanCommand) -> Result<(), CliError> 
                 },
                 result["detail"]
                     .as_str()
-                    .map(|d| format!(": {d}"))
-                    .unwrap_or_default()
+                    .map_or_default(|d| format!(": {d}"))
             );
             for note in result["notes"].as_array().into_iter().flatten() {
                 println!("  {}", note.as_str().unwrap_or_default());

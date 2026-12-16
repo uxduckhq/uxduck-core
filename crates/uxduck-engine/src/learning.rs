@@ -105,7 +105,7 @@ pub(crate) fn feedback(
             .collect();
         AccountAction::SendConversation {
             thread_id: item.thread_id.clone(),
-            model: thread.map(|t| t.model.clone()).unwrap_or_default(),
+            model: thread.map_or_default(|t| t.model.clone()),
             items,
             rating,
             comment,

@@ -27,8 +27,7 @@ struct Session {
 fn binary() -> Option<PathBuf> {
     let name = if cfg!(windows) { "codex.exe" } else { "codex" };
     let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).map(|p| p.join(name)).collect())
-        .unwrap_or_default();
+        .map_or_default(|p| std::env::split_paths(&p).map(|p| p.join(name)).collect());
     if let Some(home) = directories::BaseDirs::new() {
         paths.push(home.home_dir().join(".local/bin").join(name));
     }

@@ -845,23 +845,19 @@ impl Engine {
     }
 
     fn restart_check(&self, vehicle: &Vehicle) -> Outcome {
-        let rows: Vec<RowDto> = self
-            .setup_state(&vehicle.id)
-            .map(|state| {
-                state
-                    .rows
-                    .iter()
-                    .filter(|r| r.state == RowState::NeedsRestart)
-                    .map(|r| r.row)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let rows: Vec<RowDto> = self.setup_state(&vehicle.id).map_or_default(|state| {
+            state
+                .rows
+                .iter()
+                .filter(|r| r.state == RowState::NeedsRestart)
+                .map(|r| r.row)
+                .collect()
+        });
         let params: Vec<String> = self
             .preflight
             .restart_params
             .get(&vehicle.id)
-            .map(|names| names.iter().cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|names| names.iter().cloned().collect());
         if rows.is_empty() && params.is_empty() {
             return pass("Nothing waits for a restart.");
         }

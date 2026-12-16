@@ -333,8 +333,7 @@ async fn get(interfaces: &Arc<Interfaces>, path: &str) -> (StatusCode, String, S
     let cache = response
         .headers()
         .get(header::CACHE_CONTROL)
-        .map(|v| v.to_str().unwrap().to_owned())
-        .unwrap_or_default();
+        .map_or_default(|v| v.to_str().unwrap().to_owned());
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();

@@ -625,11 +625,7 @@ impl Engine {
     fn px4_quick(&mut self, mut setup: Setup, quick: QuickCal) {
         let now = self.clock.now_us();
         let name = self.vehicle_name(&setup.vehicle_id);
-        let words = setup
-            .heading
-            .as_ref()
-            .map(heading_words)
-            .unwrap_or_default();
+        let words = setup.heading.as_ref().map_or_default(heading_words);
         let (succeeded, text) = match quick {
             QuickCal::Facing(_) => return,
             QuickCal::Finished => {

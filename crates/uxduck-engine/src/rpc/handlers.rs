@@ -1264,10 +1264,10 @@ fn operator_create(
     let mut operator = Operator {
         id: format!("op{}", &engine.random.token()[..16]),
         name: clean_name(&params.name)?,
-        units: params.units.map(Into::into).unwrap_or_default(),
+        units: params.units.map_or_default(Into::into),
         quantity_units: None,
-        coordinate_format: params.coordinate_format.map(Into::into).unwrap_or_default(),
-        altitude_frame: params.altitude_frame.map(Into::into).unwrap_or_default(),
+        coordinate_format: params.coordinate_format.map_or_default(Into::into),
+        altitude_frame: params.altitude_frame.map_or_default(Into::into),
         layout: operator::Layout::default(),
         place_search: true,
         basemap: operator::Basemap::default(),

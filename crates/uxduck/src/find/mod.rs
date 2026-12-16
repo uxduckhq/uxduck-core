@@ -140,12 +140,10 @@ impl DiscoveryPort for Finder {
     }
 
     fn subnets(&self) -> Vec<String> {
-        local_ipv4()
-            .map(|ip| {
-                let [a, b, c, _] = ip.octets();
-                vec![format!("{a}.{b}.{c}.0/24")]
-            })
-            .unwrap_or_default()
+        local_ipv4().map_or_default(|ip| {
+            let [a, b, c, _] = ip.octets();
+            vec![format!("{a}.{b}.{c}.0/24")]
+        })
     }
 }
 

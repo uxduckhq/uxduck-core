@@ -112,8 +112,7 @@ fn card_logs(volume: &Path) -> Vec<(PathBuf, String)> {
         for day in days {
             let prefix = day
                 .file_name()
-                .map(|n| format!("{}_", n.to_string_lossy()))
-                .unwrap_or_default();
+                .map_or_default(|n| format!("{}_", n.to_string_lossy()));
             logs.extend(named(files_in(&day, &["ulg"]), &prefix));
         }
     }
@@ -812,10 +811,7 @@ impl uxduck_engine::runtime::AutopilotLogs for Logs {
                 inspected(None, name, read)
             }
             Ok((name, given)) => {
-                let path = given
-                    .file()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default();
+                let path = given.file().map_or_default(|p| p.display().to_string());
                 let read = match std::fs::metadata(&path) {
                     Ok(meta) => read_span(&path, meta.len()),
                     Err(e) => Read::unread(format!("UXDuck couldn't read it: {e}"), 0),

@@ -11,19 +11,17 @@ use uxduck_engine::runtime::{Deleted, StorageReport};
 /// The files and directories of a category.
 fn places(data_dir: &Path, category: StorageCategory) -> Vec<PathBuf> {
     let file_prefixed = |prefix: &str| -> Vec<PathBuf> {
-        std::fs::read_dir(data_dir)
-            .map(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(|n| n.starts_with(prefix))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+        std::fs::read_dir(data_dir).map_or_default(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(prefix))
+                })
+                .collect()
+        })
     };
     match category {
         StorageCategory::Tlogs => vec![data_dir.join("tlogs")],
@@ -323,8 +321,7 @@ fn simulation_dirs(data_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// A simulation's id: its directory's name.
 fn simulation_id(dir: &Path) -> String {
     dir.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 fn logs_in(dir: &Path) -> std::io::Result<Vec<(PathBuf, std::fs::Metadata)>> {

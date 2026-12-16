@@ -1819,7 +1819,7 @@ impl Engine {
             _ => PlanRevision::None,
         };
         let plan = Plan {
-            uploads: here.map(|p| p.uploads.clone()).unwrap_or_default(),
+            uploads: here.map_or_default(|p| p.uploads.clone()),
             undo: match &revision {
                 PlanRevision::Edit { previous } => {
                     crate::plans::undo_after_edit(&self.state, &from.id, previous)
@@ -1828,7 +1828,7 @@ impl Engine {
             },
             redo: 0,
             version: here.map_or(1, |p| p.version + 1),
-            acknowledged: here.map(|p| p.acknowledged.clone()).unwrap_or_default(),
+            acknowledged: here.map_or_default(|p| p.acknowledged.clone()),
             ..from.clone()
         };
         self.commit_as(actor, Change::PlanSaved { plan, revision });

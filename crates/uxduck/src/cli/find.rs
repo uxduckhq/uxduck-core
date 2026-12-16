@@ -51,19 +51,13 @@ fn line(f: &Value) -> String {
     let text = |v: &Value| v.as_str().unwrap_or("").to_owned();
     let what = match (&f["vehicle"], f["reason"].as_str()) {
         (v, _) if v.is_object() => {
-            let name = v["name"]
-                .as_str()
-                .map(|n| format!(" ({n})"))
-                .unwrap_or_default();
+            let name = v["name"].as_str().map_or_default(|n| format!(" ({n})"));
             format!("{} {}{name}", text(&v["vehicleType"]), v["systemId"])
         }
         (_, Some(reason)) => format!("not a vehicle: {reason}"),
         _ => "something".into(),
     };
-    let detail = f["detail"]
-        .as_str()
-        .map(|d| format!(" ({d})"))
-        .unwrap_or_default();
+    let detail = f["detail"].as_str().map_or_default(|d| format!(" ({d})"));
     format!(
         "{}  {what}  {}{detail}",
         text(&f["id"]),

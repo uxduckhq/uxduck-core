@@ -138,9 +138,7 @@ impl Listener {
                 return None;
             }
             let started = at.checked_sub(Duration::from_millis(u64::from(STEPS[step].ms)));
-            let gap = started
-                .map(|started| started.saturating_duration_since(last.at))
-                .unwrap_or_default();
+            let gap = started.map_or_default(|started| started.saturating_duration_since(last.at));
             let gap = u64::try_from(gap.as_micros() * 48 / 1000).unwrap_or(u64::MAX);
             return Some(self.send(step, ssrc, timestamp, last.after().saturating_add(gap), at));
         }

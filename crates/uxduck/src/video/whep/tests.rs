@@ -618,7 +618,7 @@ async fn a_move_to_another_connection_restarts_ice_in_the_same_session() {
     let before = camera
         .pictures
         .since(Instant::now().checked_sub(Duration::from_secs(1)).unwrap());
-    let last_before = before.last().map(|(_, _, t)| *t).unwrap_or_default();
+    let last_before = before.last().map_or_default(|(_, _, t)| *t);
     // The radio is lost and the vehicle moves to the internet at once.
     radio.cut.store(true, Ordering::SeqCst);
     let cut = Instant::now();
@@ -642,8 +642,7 @@ async fn a_move_to_another_connection_restarts_ice_in_the_same_session() {
         .pictures
         .since(cut)
         .first()
-        .map(|(_, _, t)| *t)
-        .unwrap_or_default();
+        .map_or_default(|(_, _, t)| *t);
     assert!(
         first_after > last_before && first_after - last_before < 3_000_000,
         "{last_before} then {first_after}"

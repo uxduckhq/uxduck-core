@@ -2264,17 +2264,13 @@ impl Engine {
         notifications.sort_by_key(|n| std::cmp::Reverse(n.created_at_us));
         let settings = serde_json::to_value(self.settings_dto(&self.state.settings))
             .unwrap_or(Value::Object(Map::new()));
-        let trace = self
-            .connections
-            .get(&connection)
-            .map(|c| {
-                c.recent
-                    .iter()
-                    .filter(|f| now.saturating_sub(f.ts_us) <= RECENT_US)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
+        let trace = self.connections.get(&connection).map_or_default(|c| {
+            c.recent
+                .iter()
+                .filter(|f| now.saturating_sub(f.ts_us) <= RECENT_US)
+                .cloned()
+                .collect()
+        });
         let chat = params.chat_thread_id.as_deref().map(|thread| {
             self.state
                 .items_of(thread)

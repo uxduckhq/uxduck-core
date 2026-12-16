@@ -379,8 +379,7 @@ impl Engine {
                 source
                     .state_detail
                     .as_deref()
-                    .map(|why| format!(": {why}"))
-                    .unwrap_or_default()
+                    .map_or_default(|why| format!(": {why}"))
             )));
         }
         if source.capture.as_ref().is_some_and(|c| !c.enabled) {

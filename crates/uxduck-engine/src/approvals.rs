@@ -608,8 +608,7 @@ impl Engine {
                         .as_ref()
                         .and_then(|w| w.thread_id.as_ref())
                         .and_then(|t| self.state.threads.get(t))
-                        .map(|t| format!(", written in the chat “{}”", t.title))
-                        .unwrap_or_default();
+                        .map_or_default(|t| format!(", written in the chat “{}”", t.title));
                     format!(
                         "install the plugin “{}” {}, which may {}{chat}",
                         manifest.name,
@@ -693,8 +692,7 @@ impl Engine {
                 params
                     .vehicle_id
                     .as_deref()
-                    .map(|id| format!(" of the vehicle {id}"))
-                    .unwrap_or_default()
+                    .map_or_default(|id| format!(" of the vehicle {id}"))
             ),
             ClientRequest::VideoRecordWithOthers(params) => format!(
                 "{} the camera {} when the others record",
@@ -923,8 +921,7 @@ impl Engine {
                 let vehicle = params
                     .for_vehicle
                     .as_deref()
-                    .map(|id| format!(" for {}", self.vehicle_name(id)))
-                    .unwrap_or_default();
+                    .map_or_default(|id| format!(" for {}", self.vehicle_name(id)));
                 let saved = params
                     .reuse
                     .then(|| rpc::vehicles::saved_at_same_address(self, params))
@@ -947,10 +944,9 @@ impl Engine {
                 params
                     .user
                     .as_deref()
-                    .map(|u| format!("{}@", u.trim()))
-                    .unwrap_or_default(),
+                    .map_or_default(|u| format!("{}@", u.trim())),
                 params.host.trim(),
-                params.port.map(|p| format!(":{p}")).unwrap_or_default(),
+                params.port.map_or_default(|p| format!(":{p}")),
                 self.vehicle_name(&params.vehicle_id)
             ),
             ClientRequest::ComputerRoute(params) => {
@@ -969,14 +965,13 @@ impl Engine {
                     .through
                     .as_deref()
                     .filter(|t| !t.is_empty())
-                    .map(|t| {
+                    .map_or_default(|t| {
                         let name = self
                             .vehicle(&params.vehicle_id)
                             .and_then(|v| v.companions.iter().find(|c| c.id == t))
                             .map_or(t, |c| c.name.as_str());
                         format!(" through {name}")
-                    })
-                    .unwrap_or_default();
+                    });
                 if hosts.is_empty() && through.is_empty() {
                     format!("reach {computer} at its own address only")
                 } else if hosts.is_empty() {

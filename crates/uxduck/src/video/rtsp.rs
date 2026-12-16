@@ -981,10 +981,7 @@ async fn start_playing(
     let (headers, _) = s
         .ask("PLAY", base, &[("Range", "npt=0.000-".into())])
         .await?;
-    let info = headers
-        .get("rtp-info")
-        .map(|h| rtp_info(h))
-        .unwrap_or_default();
+    let info = headers.get("rtp-info").map_or_default(|h| rtp_info(h));
     Ok(sound.map(|(mut playing, control)| {
         if let (Some(v), Some(a)) = (rtptime_of(&info, video), rtptime_of(&info, &control)) {
             playing.sync.rtp_info(v, a);
@@ -1918,7 +1915,7 @@ async fn keep_answering(
                     if status == 454 {
                         return Some("the camera ended the session".to_owned());
                     }
-                    for asker in waiting.take().map(|w| w.2).unwrap_or_default() {
+                    for asker in waiting.take().map_or_default(|w| w.2) {
                         let _ = asker.send(true);
                     }
                     next_ping = tokio::time::Instant::now() + prepared.keepalive;

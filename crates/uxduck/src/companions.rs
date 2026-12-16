@@ -2517,8 +2517,7 @@ async fn their_known_hosts(config: Option<&Path>, computer: &CompanionComputer) 
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .find_map(|line| line.strip_prefix("userknownhostsfile "))
-        .map(|files| files.split_whitespace().map(str::to_owned).collect())
-        .unwrap_or_default()
+        .map_or_default(|files| files.split_whitespace().map(str::to_owned).collect())
 }
 
 /// The lines of `ssh`'s log before a server's own words first reach it. A

@@ -117,15 +117,12 @@ fn choose(
     let named = |value: &Value, name: String| Named {
         id: value["id"].as_str().unwrap_or_default().to_owned(),
         name,
-        also: value["aliases"]
-            .as_array()
-            .map(|aliases| {
-                aliases
-                    .iter()
-                    .filter_map(|alias| alias.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        also: value["aliases"].as_array().map_or_default(|aliases| {
+            aliases
+                .iter()
+                .filter_map(|alias| alias.as_str().map(str::to_owned))
+                .collect()
+        }),
     };
     let all: Vec<Named> = vehicles
         .iter()
@@ -154,13 +151,12 @@ fn choose(
         .iter()
         .find(|value| value["id"] == chosen.id.as_str())
         .and_then(|value| value["companions"].as_array())
-        .map(|computers| {
+        .map_or_default(|computers| {
             computers
                 .iter()
                 .map(|value| named(value, value["name"].as_str().unwrap_or_default().to_owned()))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let every: Vec<&Named> = computers.iter().collect();
     let picked = match computer {
         Some(wanted) => match pick(&computers, wanted) {
@@ -335,8 +331,7 @@ async fn attach(data_dir: &Path, args: SshArgs) -> Result<u8, CliError> {
             args.vehicle,
             args.computer
                 .as_ref()
-                .map(|computer| format!("{computer} "))
-                .unwrap_or_default()
+                .map_or_default(|computer| format!("{computer} "))
         )));
     }
     let mut client = LocalClient::connect(data_dir).await?;
