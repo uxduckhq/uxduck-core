@@ -1246,13 +1246,14 @@ dependencies = [
 
 [[package]]
 name = "extism"
-version = "0.0.0+replaced-by-ci"
-source = "git+https://github.com/extism/extism?rev=1a5bde176874640d111e4047baa8087438a1917e#1a5bde176874640d111e4047baa8087438a1917e"
+version = "1.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b9835d92ebbd29a1314b1281aec48bfaec1b8a8ffac6cb0398ff3a7421c8e3a"
 dependencies = [
  "anyhow",
  "cbindgen",
- "extism-convert 0.0.0+replaced-by-ci",
- "extism-manifest 0.0.0+replaced-by-ci",
+ "extism-convert",
+ "extism-manifest",
  "glob",
  "libc",
  "serde",
@@ -1269,21 +1270,6 @@ dependencies = [
 
 [[package]]
 name = "extism-convert"
-version = "0.0.0+replaced-by-ci"
-source = "git+https://github.com/extism/extism?rev=1a5bde176874640d111e4047baa8087438a1917e#1a5bde176874640d111e4047baa8087438a1917e"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "bytemuck",
- "extism-convert-macros 0.0.0+replaced-by-ci",
- "prost",
- "rmp-serde",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "extism-convert"
 version = "1.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "62126b0a1356f6b51d3710e7b89fba8dcb3ac52ae5604bf204bbd2ba32107024"
@@ -1291,23 +1277,11 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bytemuck",
- "extism-convert-macros 1.42.0",
+ "extism-convert-macros",
  "prost",
  "rmp-serde",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "extism-convert-macros"
-version = "0.0.0+replaced-by-ci"
-source = "git+https://github.com/extism/extism?rev=1a5bde176874640d111e4047baa8087438a1917e#1a5bde176874640d111e4047baa8087438a1917e"
-dependencies = [
- "manyhow",
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -1321,16 +1295,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "extism-manifest"
-version = "0.0.0+replaced-by-ci"
-source = "git+https://github.com/extism/extism?rev=1a5bde176874640d111e4047baa8087438a1917e#1a5bde176874640d111e4047baa8087438a1917e"
-dependencies = [
- "base64 0.22.1",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1352,8 +1316,8 @@ checksum = "352fcb5a66eb74145a1c4a01f2bd15d59c62c85be73aac8471880c65b26b798f"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
- "extism-convert 1.42.0",
- "extism-manifest 1.42.0",
+ "extism-convert",
+ "extism-manifest",
  "extism-pdk-derive",
  "serde",
  "serde_json",
