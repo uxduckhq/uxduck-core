@@ -124,6 +124,10 @@ pub struct Flight {
     /// UXDuck from before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<FlightSize>,
+    /// Time armed covered by recorded video, counting simultaneous cameras once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "crate::safe::optional_integer")]
+    pub video_us: Option<u64>,
     /// The autopilot's own logs copied off its card that cover it (S426),
     /// as `flight/list` matches them: its vehicle's system id, and any of
     /// its armed time inside the log's span on GPS time. This computer's
@@ -458,6 +462,20 @@ pub struct FlightRenameParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FlightListParams {
+    /// Match an entry name, vehicle name or mission plan name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
+    /// Only entries with recorded video (true) or without (false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_video: Option<bool>,
+    /// Only entries with more than this much video coverage while armed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "crate::safe::optional_integer")]
+    pub video_longer_than_us: Option<u64>,
+    /// Only entries with video coverage strictly shorter than this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "crate::safe::optional_integer")]
+    pub video_shorter_than_us: Option<u64>,
     /// Only this vehicle's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vehicle_id: Option<String>,
@@ -689,6 +707,7 @@ impl From<&uxduck_core::domain::flight::Flight> for Flight {
                 .collect(),
             offload: None,
             size: None,
+            video_us: None,
             autopilot_logs: Vec::new(),
             telemetry_gaps: f.telemetry_gaps.as_ref().map(|t| FlightTelemetryGaps {
                 missing_us: t.missing_us(),

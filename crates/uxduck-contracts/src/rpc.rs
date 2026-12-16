@@ -2352,15 +2352,15 @@ pub enum ClientRequest {
     /// `Vehicle`.
     #[serde(rename = "vehicle/simulated")]
     VehicleSimulated(crate::dto::vehicle::VehicleSimulatedParams),
-    /// Operations, newest first (ADR-0039 R16): the flights of one event,
-    /// made by itself where two or more vehicles flew within 30 minutes of
-    /// each other, or named and gathered by a person, with how many of
-    /// their flights are in the account. Changes nothing. Needs `read`.
+    /// Operations, newest first (ADR-0039 R16): saved groups and automatic
+    /// suggestions for vehicles that flew together, with how many of their
+    /// flights are in the account. Changes nothing. Needs `read`.
     /// Result: `OperationListResult`.
     #[serde(rename = "operation/list")]
     OperationList(Empty),
     /// Makes an operation of flights by hand, such as the 1 am and 3 am
-    /// flights of one night; each flight leaves any operation it was in.
+    /// flights of one night. With `flightGroups` they stay in other saved
+    /// groups. Older hosts move them out of other operations.
     /// Needs `config`. Result: `Operation`.
     #[serde(rename = "operation/create")]
     OperationCreate(crate::dto::operation::OperationCreateParams),
@@ -2368,7 +2368,8 @@ pub enum ClientRequest {
     /// `config`. Result: `Operation`.
     #[serde(rename = "operation/rename")]
     OperationRename(crate::dto::operation::OperationRenameParams),
-    /// Adds flights to an operation; each leaves any other. Needs `config`.
+    /// Adds flights to an operation. Without `flightGroups`, each leaves
+    /// other operations. Needs `config`.
     /// Result: `Operation`.
     #[serde(rename = "operation/addFlights")]
     OperationAddFlights(crate::dto::operation::OperationFlightsParams),

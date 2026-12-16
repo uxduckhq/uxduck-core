@@ -982,6 +982,10 @@ pub struct ReplayState {
     #[schemars(schema_with = "crate::safe::integer")]
     pub generation: u64,
     pub sources: Vec<ReplaySource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flight_ids: Vec<String>,
     pub vehicles: Vec<ReplayVehicle>,
     /// The vehicle to select: the flight's.
     #[serde(default, skip_serializing_if = "Option::is_none")]

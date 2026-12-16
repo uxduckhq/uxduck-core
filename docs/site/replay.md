@@ -49,9 +49,21 @@ A screen recording of your simulator or a phone's video of the flight plays with
 
 To line it up, pause where the video shows the take-off and press **This is the take-off** (or **This is the landing**), nudge it by a tenth or a whole second, or type when it starts. Each video added is its own camera, and stays where you put it.
 
+## Find flights with video
+
+In **Logbook → All entries**, search by flight, vehicle or mission name. Open **Filters** to narrow the list by date, real or simulated vehicles, time armed or video. Close **Filters** to keep the results and leave the active filters visible. Remove one with its **×** or choose **Clear all filters**.
+
+Choose **Video → With video** to find flights with recorded footage. For more than ten minutes, enter **10** in **Longer than** under **Video**, not under **Time armed**. Leave either bound blank or set both. Only footage during the entry counts. Two cameras covering the same minute count as one minute. **Without video** finds entries with no recorded coverage.
+
 ## Several flights together
 
-An operation's **Replay** plays all its flights on one clock. When one is a little off, nudge it in the bar's sources list; the operation keeps the nudge, so it opens matched next time.
+Tick the flights you want. Each entry stays in time order, even when two flights overlap. If a vehicle resumed an unfinished mission, selecting one leg can offer **Select both flights** for the same mission run. You can also pick entries from different dates or change filters without losing your selection.
+
+**Compare** shows the flight summaries and checks recorded parameter sets against a baseline you choose. **Replay together** opens the selection on one clock without saving a group. Choose **Add to group…** to name the selection or add it to an existing group. A flight can belong to several groups.
+
+Open **Groups** to see saved groups, including earlier operations. Open a group to inspect it, add or remove entries, or choose **Replay group**. If a filter hides some entries, the replay button says how many it will play. Clear the filters for the full group. Replaying several entries needs their logs on this computer.
+
+If one clock is a little off, nudge it in the replay bar’s sources list. A full group replay remembers the adjustment for that group only. Deleting a group leaves its flights, their logs and their other groups intact.
 
 ## Save a log to your account
 
@@ -65,7 +77,7 @@ Besides telemetry logs, a Log folder lists ArduPilot `.bin` and PX4 `.ulg` logs,
 
 ## Flights on an external disk
 
-To keep your computer's own disk from filling up, move flights to an external disk. In the Logbook, choose **Select**, tick the entries and choose **Move or copy to…**, or choose **Move or copy to…** in one entry's **…** menu. Choose where: your Log folders come first, then every external disk plugged in, with its free space, then **Choose a folder…**. A disk gets a **UXDuck Flights** folder, which UXDuck adds to **Settings › Log folders**. Then choose:
+To keep your computer's own disk from filling up, move flights to an external disk. In the Logbook, tick the entries and choose **… → Move or copy to…** in the selection bar, or choose **Move or copy to…** in one entry's **…** menu. Choose where: your Log folders come first, then every external disk plugged in, with its free space, then **Choose a folder…**. A disk gets a **UXDuck Flights** folder, which UXDuck adds to **Settings › Log folders**. Then choose:
 
 - **Move**: the video leaves this computer once it is on the disk. The telemetry log stays here.
 - **Copy**: everything stays on this computer too.

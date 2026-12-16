@@ -124,6 +124,10 @@ pub struct DaemonCapabilities {
     pub video: bool,
     pub mcp: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flight_groups: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logbook_filters: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mission_read_float_bits: bool,
     /// Where it runs (ADR-0001 D16). In a browser it has no real vehicles,
     /// links, forwarding or plugins, and the UI hides them.

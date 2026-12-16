@@ -509,6 +509,8 @@ fn start_engine(
         EngineConfig {
             daemon_version: env!("CARGO_PKG_VERSION").into(),
             capabilities: DaemonCapabilities {
+                flight_groups: true,
+                logbook_filters: true,
                 simulator: true,
                 ..DaemonCapabilities::default()
             },

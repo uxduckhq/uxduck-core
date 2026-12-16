@@ -6305,6 +6305,8 @@ export type DaemonAbout = {
  * What the daemon supports.
  */
 export type DaemonCapabilities = {
+    flightGroups?: boolean;
+    logbookFilters?: boolean;
     /**
      * It keeps a marker's `shape`, `colour`, `dashed` and `outlineOnly`,
      * and a building's look, `outline` and `heightM` (ADR-0052, ADR-0053).
@@ -8575,6 +8577,10 @@ export type Flight = {
     vehicleId: string;
     vehicleName: string;
     vehicleType: string;
+    /**
+     * Time armed covered by recorded video, counting simultaneous cameras once.
+     */
+    videoUs?: number | null;
 };
 
 /**
@@ -8824,6 +8830,10 @@ export type FlightListParams = {
      */
     before?: string | null;
     /**
+     * Only entries with recorded video (true) or without (false).
+     */
+    hasVideo?: boolean | null;
+    /**
      * Only the entries on this computer, and totals over them: recorded
      * here, with none of their video moved to a disk. One copied to a disk
      * is here too (S379).
@@ -8853,6 +8863,10 @@ export type FlightListParams = {
      */
     place?: string | null;
     /**
+     * Match an entry name, vehicle name or mission plan name.
+     */
+    search?: string | null;
+    /**
      * Only the entries armed for less time than this, arm to disarm, and
      * totals over them (FB-226). One still armed counts its time so far.
      */
@@ -8876,6 +8890,14 @@ export type FlightListParams = {
      * Only this vehicle's.
      */
     vehicleId?: string | null;
+    /**
+     * Only entries with more than this much video coverage while armed.
+     */
+    videoLongerThanUs?: number | null;
+    /**
+     * Only entries with video coverage strictly shorter than this.
+     */
+    videoShorterThanUs?: number | null;
 };
 
 /**
@@ -12776,7 +12798,7 @@ export type Operation = {
  */
 export type OperationCreateParams = {
     /**
-     * Flights from `flight/list`; each leaves any operation it was in.
+     * Flights from `flight/list`. With `flightGroups` they stay in other saved groups.
      */
     flightIds?: Array<string>;
     name?: string | null;
@@ -16380,6 +16402,7 @@ export type ReplayState = {
     atUs: number;
     clock?: ReplayClock;
     endUs: number;
+    flightIds?: Array<string>;
     /**
      * The vehicle to select: the flight's.
      */
@@ -16405,6 +16428,7 @@ export type ReplayState = {
      * False once closed, or when none was opened.
      */
     open: boolean;
+    operationId?: string | null;
     /**
      * Each vehicle's whole path: in the methods' results, never pushed.
      */

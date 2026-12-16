@@ -183,7 +183,7 @@ pub struct OperationListResult {
 pub struct OperationCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Flights from `flight/list`; each leaves any operation it was in.
+    /// Flights from `flight/list`. With `flightGroups` they stay in other saved groups.
     #[serde(default)]
     pub flight_ids: Vec<String>,
 }

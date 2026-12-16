@@ -850,6 +850,7 @@ impl Engine {
             item.version += 1;
             engine.commit_as(Actor::default(), Change::ItemUpserted { item });
         }
+        engine.preserve_legacy_operations();
         engine.close_interrupted_flights();
         engine.drop_replay_vehicles();
         engine.start_data_plane();

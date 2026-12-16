@@ -826,6 +826,8 @@ impl Browser {
             daemon_version: version.to_owned(),
             capabilities: DaemonCapabilities {
                 runs_in: RunsIn::Browser,
+                flight_groups: true,
+                logbook_filters: true,
                 simulator: true,
                 ..DaemonCapabilities::default()
             },

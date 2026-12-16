@@ -1,8 +1,4 @@
-//! Operations (ADR-0039 R16, S213): flights of two or more vehicles that
-//! overlap or follow within 30 minutes are one operation, made by itself;
-//! a person can make one, name it and gather flights into it. Grouping
-//! leaves a person's operations alone and never files a single vehicle's
-//! flight anywhere.
+//! Operations (ADR-0039 R16, S213): saved groups and simultaneous flights.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +11,7 @@ use uxduck_contracts::dto::operation::{
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_contracts::rpc::ClientRequest;
 use uxduck_core::domain::client::Capability;
-use uxduck_core::domain::operation::{Operation, Span, chains};
+use uxduck_core::domain::operation::{Operation, Span, chains, simultaneous};
 use uxduck_core::events::{Actor, Change};
 
 use crate::rpc::handlers::to_value;
@@ -106,6 +102,32 @@ impl Engine {
 
     /// Its span and kept flag from its flights, oldest first.
     fn settle_operation(&self, operation: &mut Operation) {
+        if self.config.capabilities.flight_groups && !operation.auto {
+            operation
+                .flight_ids
+                .retain(|id| !self.state.forgotten_flights.contains(id));
+            if operation
+                .flight_ids
+                .iter()
+                .any(|id| !self.state.flights.contains_key(id))
+            {
+                operation
+                    .clock_offsets_us
+                    .retain(|id, _| operation.flight_ids.contains(id));
+                for flight in operation
+                    .flight_ids
+                    .iter()
+                    .filter_map(|id| self.state.flights.get(id))
+                {
+                    operation.from_us = operation.from_us.min(flight.armed_at_us);
+                    operation.to_us = operation
+                        .to_us
+                        .max(flight.ended_at_us.unwrap_or(flight.armed_at_us));
+                    operation.keep |= flight.keep;
+                }
+                return;
+            }
+        }
         let mut flights: Vec<_> = operation
             .flight_ids
             .iter()
@@ -126,8 +148,34 @@ impl Engine {
         operation.keep = flights.iter().any(|f| f.keep);
     }
 
-    /// The flights a named replay saved keep its name (ADR-0039 R21): the
-    /// operation holding them all is named, or one is made of them.
+    pub(crate) fn replace_group_member(&mut self, old_id: &str, new_id: &str) {
+        let affected: Vec<_> = self
+            .state
+            .operations
+            .values()
+            .filter(|o| o.flight_ids.iter().any(|id| id == old_id))
+            .cloned()
+            .collect();
+        for mut operation in affected {
+            for id in &mut operation.flight_ids {
+                if id == old_id {
+                    new_id.clone_into(id);
+                }
+            }
+            if let Some(offset) = operation.clock_offsets_us.remove(old_id) {
+                operation.clock_offsets_us.insert(new_id.to_owned(), offset);
+            }
+            if let Some(simulation) = &mut operation.simulation {
+                for run in &mut simulation.runs {
+                    if run.flight_id.as_deref() == Some(old_id) {
+                        run.flight_id = Some(new_id.to_owned());
+                    }
+                }
+            }
+            self.put_operation(grouping(), operation);
+        }
+    }
+
     pub(crate) fn name_saved_flights(&mut self, actor: Actor, name: &str, flight_ids: &[String]) {
         if flight_ids.is_empty() {
             return;
@@ -136,7 +184,11 @@ impl Engine {
             .state
             .operations
             .values()
-            .find(|o| flight_ids.iter().all(|f| o.flight_ids.contains(f)))
+            .find(|o| {
+                (!self.config.capabilities.flight_groups
+                    || o.auto && o.flight_ids.len() == flight_ids.len())
+                    && flight_ids.iter().all(|f| o.flight_ids.contains(f))
+            })
             .cloned();
         let operation = if let Some(mut operation) = holding {
             operation.name = Some(name.to_owned());
@@ -189,10 +241,51 @@ impl Engine {
         operation
     }
 
-    /// Groups the ended flights again: each chain of two or more vehicles
-    /// is an operation made by itself, the one that shares its flights
-    /// kept; flights in a person's operation stay there.
-    pub(crate) fn regroup_operations(&mut self) {
+    pub(crate) fn preserve_legacy_operations(&mut self) {
+        if !self.config.capabilities.flight_groups {
+            return;
+        }
+        let saved: Vec<_> = self
+            .state
+            .operations
+            .values()
+            .filter(|o| {
+                if !o.auto {
+                    return false;
+                }
+                if !o.clock_offsets_us.is_empty()
+                    || !o.video_ids.is_empty()
+                    || o.name.is_some()
+                    || o.simulation.is_some()
+                {
+                    return true;
+                }
+                let mut end = 0;
+                let mut simulated = None;
+                for id in &o.flight_ids {
+                    let Some(f) = self.state.flights.get(id) else {
+                        return true;
+                    };
+                    if f.ended_at_us.is_none_or(|to| to <= f.armed_at_us)
+                        || simulated.is_some_and(|s| s != f.simulated || f.armed_at_us >= end)
+                    {
+                        return true;
+                    }
+                    simulated = Some(f.simulated);
+                    end = end.max(f.ended_at_us.unwrap_or(f.armed_at_us));
+                }
+                false
+            })
+            .cloned()
+            .collect();
+        for mut operation in saved {
+            operation.auto = false;
+            operation.version += 1;
+            self.commit_as(grouping(), Change::OperationUpserted { operation });
+        }
+    }
+
+    fn automatic_groups(&self) -> Vec<Vec<String>> {
         let taken: BTreeSet<String> = self
             .state
             .operations
@@ -214,10 +307,24 @@ impl Engine {
                 })
             })
             .collect();
-        let found: Vec<Vec<String>> = chains(spans)
+        let grouped = if self.config.capabilities.flight_groups {
+            let (sim, real) = spans
+                .into_iter()
+                .partition(|s| self.state.flights[s.id].simulated);
+            let mut groups = simultaneous(real);
+            groups.extend(simultaneous(sim));
+            groups
+        } else {
+            chains(spans)
+        };
+        grouped
             .into_iter()
             .map(|chain| chain.into_iter().map(|f| f.id.to_owned()).collect())
-            .collect();
+            .collect()
+    }
+
+    pub(crate) fn regroup_operations(&mut self) {
+        let found = self.automatic_groups();
         let mut autos: BTreeMap<String, BTreeSet<String>> = self
             .state
             .operations
@@ -275,10 +382,13 @@ impl Engine {
             .collect();
         for operation in people {
             if !operation.flight_ids.is_empty()
-                && operation
-                    .flight_ids
-                    .iter()
-                    .all(|id| !self.state.flights.contains_key(id))
+                && operation.flight_ids.iter().all(|id| {
+                    if self.config.capabilities.flight_groups {
+                        self.state.forgotten_flights.contains(id)
+                    } else {
+                        !self.state.flights.contains_key(id)
+                    }
+                })
             {
                 self.commit_as(grouping(), Change::OperationRemoved { id: operation.id });
             } else {
@@ -303,8 +413,6 @@ impl Engine {
         Ok(out)
     }
 
-    /// Takes flights out of every operation but `keep_in`; one left with
-    /// none goes, one made by itself is regrouped after.
     pub(crate) fn take_flights_from_others(
         &mut self,
         actor: &Actor,
@@ -315,6 +423,7 @@ impl Engine {
             .state
             .operations
             .values()
+            .filter(|o| !self.config.capabilities.flight_groups || o.auto)
             .filter(|o| o.id != keep_in && o.flight_ids.iter().any(|f| flights.contains(f)))
             .cloned()
             .collect();
@@ -384,11 +493,12 @@ pub(crate) fn handle(
         ClientRequest::OperationList(Empty {}) => to_value(&engine.operations()),
         ClientRequest::OperationCreate(OperationCreateParams { name, flight_ids }) => {
             let flights = engine.known_flights(&flight_ids)?;
+            let name = name_of(name.as_deref())?;
             let id = format!("op{}", &engine.random.token()[..16]);
             engine.take_flights_from_others(&actor, &flights, &id);
             let operation = Operation {
                 id,
-                name: name_of(name.as_deref())?,
+                name,
                 auto: false,
                 flight_ids: flights,
                 from_us: engine.clock.now_us(),

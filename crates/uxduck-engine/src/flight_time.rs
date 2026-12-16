@@ -35,10 +35,11 @@ use uxduck_core::domain::telemetry::{TelemetryItem, Unit, VehicleTelemetry, off_
 use uxduck_core::domain::telemetry_layout::VehicleClass;
 
 use uxduck_contracts::dto::analytics::DaemonEvent;
-use uxduck_contracts::dto::flight::place_of;
+use uxduck_contracts::dto::flight::{FlightListParams, place_of};
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_core::domain::flight::{Flight, FlightEnd, FlightMission, FlightOperator};
 use uxduck_core::domain::settings::SyncContent;
+use uxduck_core::domain::video::{RecordingState, VideoRecording};
 use uxduck_core::events::{Actor, Change};
 
 use crate::Engine;
@@ -281,6 +282,89 @@ fn ask_content(flight: &mut Flight, content: SyncContent) -> bool {
         flight.sync_video = true;
     }
     log || video
+}
+
+#[derive(Default)]
+struct VideoCoverage<'a> {
+    vehicle: BTreeMap<&'a str, Vec<(u64, u64)>>,
+    entry: BTreeMap<&'a str, Vec<(u64, u64)>>,
+}
+
+impl<'a> VideoCoverage<'a> {
+    fn new(recordings: impl Iterator<Item = &'a VideoRecording>) -> Self {
+        let mut coverage = Self::default();
+        for r in recordings {
+            if !matches!(r.state, RecordingState::Done | RecordingState::Recovered) {
+                continue;
+            }
+            let end = r.started_at_us.saturating_add(r.duration_us);
+            if end <= r.started_at_us {
+                continue;
+            }
+            let spans = if let Some(id) = r.flight_id.as_deref() {
+                coverage.entry.entry(id)
+            } else if let Some(id) = r.vehicle_id.as_deref() {
+                coverage.vehicle.entry(id)
+            } else {
+                continue;
+            };
+            spans.or_default().push((r.started_at_us, end));
+        }
+        for spans in coverage
+            .vehicle
+            .values_mut()
+            .chain(coverage.entry.values_mut())
+        {
+            spans.sort_unstable();
+            spans.dedup_by(|next, previous| {
+                if next.0 > previous.1 {
+                    return false;
+                }
+                previous.1 = previous.1.max(next.1);
+                true
+            });
+        }
+        coverage
+    }
+
+    fn duration(&self, flight: &Flight, now: u64) -> u64 {
+        let from = flight.armed_at_us;
+        let to = flight.ended_at_us.unwrap_or(now);
+        let mut spans = Vec::new();
+        for source in [
+            self.vehicle.get(flight.vehicle_id.as_str()),
+            self.entry.get(flight.id.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let first = source.partition_point(|&(_, end)| end <= from);
+            spans.extend(
+                source[first..]
+                    .iter()
+                    .copied()
+                    .take_while(|&(start, _)| start < to),
+            );
+        }
+        spans.sort_unstable();
+        let mut through = from;
+        let mut total = 0;
+        for (start, end) in spans {
+            let until = to.min(end);
+            total += until.saturating_sub(through.max(start));
+            through = through.max(until);
+        }
+        total
+    }
+
+    fn matches(&self, flight: &Flight, params: &FlightListParams, now: u64) -> bool {
+        let us = self.duration(flight, now);
+        params.has_video.is_none_or(|video| video == (us > 0))
+            && params.video_longer_than_us.is_none_or(|min| us > min)
+            && params
+                .video_shorter_than_us
+                .is_none_or(|max| us > 0 && us < max)
+    }
 }
 
 fn higher(was: Option<f64>, now: Option<f64>) -> Option<f64> {
@@ -560,7 +644,7 @@ impl Engine {
     /// When `before` is not an `older` this method gave.
     pub(crate) fn list_flights(
         &self,
-        params: &uxduck_contracts::dto::flight::FlightListParams,
+        params: &FlightListParams,
     ) -> Result<uxduck_contracts::dto::flight::FlightListResult, ApiError> {
         let limit = usize::try_from(params.limit.unwrap_or(100).clamp(1, 500)).unwrap_or(100);
         let before = params
@@ -587,6 +671,9 @@ impl Engine {
             .collect();
         let operators = self.logbook_operators(&flights);
         let places = self.logbook_places(&flights);
+        let now = self.clock.now_us();
+        let video = VideoCoverage::new(self.state.video_recordings.values());
+        Self::filter_entries(&mut flights, params, &video, now);
         if let Some(id) = &params.operator_id {
             flights.retain(|f| f.operators.iter().any(|o| &o.operator_id == id));
         }
@@ -614,18 +701,6 @@ impl Engine {
                 && params.armed_since_us.is_none_or(|us| f.armed_at_us >= us)
                 && params.armed_before_us.is_none_or(|us| f.armed_at_us < us)
         });
-        if params.longer_than_us.is_some() || params.shorter_than_us.is_some() {
-            let now = self.clock.now_us();
-            flights.retain(|f| {
-                let armed = if f.end == FlightEnd::Open {
-                    now.saturating_sub(f.armed_at_us)
-                } else {
-                    armed_for_us(f)
-                };
-                params.longer_than_us.is_none_or(|us| armed > us)
-                    && params.shorter_than_us.is_none_or(|us| armed < us)
-            });
-        }
         // Newest first, and the same order every time, so a page ends where
         // the next begins even when two flights armed together.
         flights.sort_by(|a, b| (b.armed_at_us, &b.id).cmp(&(a.armed_at_us, &a.id)));
@@ -658,13 +733,60 @@ impl Engine {
         Ok(uxduck_contracts::dto::flight::FlightListResult {
             flights: page
                 .into_iter()
-                .map(|flight| self.listed_flight(flight, &mut logs, &copied))
+                .map(|flight| {
+                    let mut dto = self.listed_flight(flight, &mut logs, &copied);
+                    dto.video_us = Some(video.duration(flight, now));
+                    dto
+                })
                 .collect(),
             older,
             totals,
             operators,
             places,
         })
+    }
+
+    fn filter_entries(
+        flights: &mut Vec<&Flight>,
+        params: &FlightListParams,
+        video: &VideoCoverage<'_>,
+        now: u64,
+    ) {
+        if let Some(search) = params
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+        {
+            let query = search.to_lowercase();
+            flights.retain(|f| {
+                [
+                    Some(f.vehicle_name.as_str()),
+                    f.name.as_deref(),
+                    f.mission.as_ref().and_then(|m| m.plan_name.as_deref()),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|name| name.to_lowercase().contains(&query))
+            });
+        }
+        if params.longer_than_us.is_some() || params.shorter_than_us.is_some() {
+            flights.retain(|f| {
+                let armed = if f.end == FlightEnd::Open {
+                    now.saturating_sub(f.armed_at_us)
+                } else {
+                    armed_for_us(f)
+                };
+                params.longer_than_us.is_none_or(|us| armed > us)
+                    && params.shorter_than_us.is_none_or(|us| armed < us)
+            });
+        }
+        if params.has_video.is_some()
+            || params.video_longer_than_us.is_some()
+            || params.video_shorter_than_us.is_some()
+        {
+            flights.retain(|f| video.matches(f, params, now));
+        }
     }
 
     /// The disks and folders holding the entries' copies, by name, each
@@ -1038,6 +1160,7 @@ impl Engine {
                     flight: again.clone(),
                 },
             );
+            self.replace_group_member(id, &again.id);
             self.track(synced);
             return Ok(self.flight_dto(&again));
         }

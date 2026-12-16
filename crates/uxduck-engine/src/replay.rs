@@ -250,6 +250,7 @@ type Opened = (Vec<u8>, ReplaySource, Option<(u64, u64)>, Hint);
 #[derive(Clone)]
 struct Input {
     source: ReplaySource,
+    operation_id: Option<String>,
     /// Shared with the replay it is the one source of, and with what reads
     /// the log off the engine.
     bytes: Arc<Vec<u8>>,
@@ -837,6 +838,8 @@ impl Replay {
             playing: self.playing,
             generation: self.generation,
             sources: self.sources.clone(),
+            operation_id: None,
+            flight_ids: Vec::new(),
             vehicles: self
                 .vehicles
                 .iter()
@@ -2191,9 +2194,21 @@ impl Engine {
         }
     }
 
-    /// The operation a replay of several flights is: the one holding all
-    /// of them. None for one source, or flights of several operations.
     fn operation_of(&self, inputs: &[Input]) -> Option<uxduck_core::domain::operation::Operation> {
+        if self.config.capabilities.flight_groups {
+            let id = inputs.first()?.operation_id.as_ref()?;
+            let operation = self.state.operations.get(id)?;
+            if inputs
+                .iter()
+                .any(|input| input.operation_id.as_ref() != Some(id))
+            {
+                return None;
+            }
+            let members: BTreeSet<_> = inputs.iter().flat_map(|i| &i.flight_ids).collect();
+            return (members.len() == operation.flight_ids.len()
+                && operation.flight_ids.iter().all(|f| members.contains(f)))
+            .then(|| operation.clone());
+        }
         if inputs.len() < 2 {
             return None;
         }
@@ -2252,6 +2267,9 @@ impl Engine {
             }
         }
         if self.state.operations.get(&operation.id) != Some(&operation) {
+            if self.config.capabilities.flight_groups {
+                operation.auto = false;
+            }
             operation.version += 1;
             self.commit(connection, Change::OperationUpserted { operation });
         }
@@ -2276,8 +2294,10 @@ impl Engine {
         // Flights on one connection are one read of its log: a fleet on one
         // link would otherwise be heard twice.
         let mut groups: Vec<(String, u64, u64, String, Vec<String>)> = Vec::new();
+        let mut missing = 0;
         for id in &flights {
             let Some(flight) = self.state.flights.get(id) else {
+                missing += 1;
                 continue;
             };
             // A flight without a log here plays from its `.uxflight`
@@ -2294,6 +2314,7 @@ impl Engine {
                         .map(|l| format!("log:{}", l.path))
                 })
             else {
+                missing += 1;
                 continue;
             };
             let (from, to) = self.flight_span(flight, params.ground);
@@ -2311,8 +2332,8 @@ impl Engine {
             }
         }
         let mut inputs = Vec::new();
-        let mut missing = 0;
         for (_, from, to, first, flight_ids) in groups {
+            let count = flight_ids.len();
             let state_before = self.state_before(&first, from);
             match self
                 .flight_bytes(&first, Some((from, to)), params.ground)
@@ -2328,6 +2349,7 @@ impl Engine {
                     };
                     Input {
                         source,
+                        operation_id: params.operation_id.clone(),
                         bytes: Arc::new(bytes),
                         range,
                         hint,
@@ -2338,7 +2360,7 @@ impl Engine {
                     }
                 }) {
                 Ok(input) => inputs.push(input),
-                Err(_) => missing += 1,
+                Err(_) => missing += count,
             }
         }
         if inputs.is_empty() {
@@ -2347,7 +2369,15 @@ impl Engine {
                 "None of these flights' logs are on this computer.",
             ));
         }
-        let _ = missing;
+        if missing > 0 && self.config.capabilities.flight_groups {
+            return Err(ApiError::new(
+                ErrorKind::NotFound,
+                format!(
+                    "Logs unavailable for {missing} of {} entries. Select only entries with available logs to replay them.",
+                    flights.len()
+                ),
+            ));
+        }
         Ok(inputs)
     }
 
@@ -2367,6 +2397,7 @@ impl Engine {
         };
         let here = source.kind == ReplaySourceKind::Flight;
         Ok(Input {
+            operation_id: None,
             flight_ids: source.flight_id.clone().into_iter().collect(),
             source,
             bytes: Arc::new(bytes),
@@ -4838,8 +4869,19 @@ impl Engine {
                 let mut state = r.state(now, with_paths);
                 // An operation's or a lone flight's own name, else the one
                 // given it (R21).
-                state.name = self
-                    .operation_of(&r.inputs)
+                let operation = self.operation_of(&r.inputs);
+                if self.config.capabilities.flight_groups {
+                    state.operation_id = operation.as_ref().map(|o| o.id.clone());
+                    if r.inputs.iter().any(|i| i.flight_ids.len() > 1) {
+                        state.flight_ids = r
+                            .inputs
+                            .iter()
+                            .flat_map(|i| &i.flight_ids)
+                            .cloned()
+                            .collect();
+                    }
+                }
+                state.name = operation
                     .and_then(|o| o.name)
                     .or_else(|| self.flight_of(&r.inputs).and_then(|f| f.name.clone()))
                     .or_else(|| r.name.clone());
@@ -4943,12 +4985,12 @@ impl Engine {
                 Capability::Config.denied_message(),
             ));
         }
-        if let Some(id) = flight {
-            self.rename_flight(connection, &id, name.as_deref().unwrap_or_default())?;
-        } else if let Some(mut operation) = operation {
+        if let Some(mut operation) = operation {
             operation.name = name;
             operation.auto = false;
             self.rename_operation(connection, operation);
+        } else if let Some(id) = flight {
+            self.rename_flight(connection, &id, name.as_deref().unwrap_or_default())?;
         } else if let Some(replay) = self.replays.open.as_mut() {
             replay.name = name;
         }

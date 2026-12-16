@@ -1321,6 +1321,7 @@ impl Engine {
         }
         // Flights from the account join operations as this computer's do.
         if taken > 0 {
+            self.preserve_legacy_operations();
             self.regroup_operations();
             self.merge_operators();
         }

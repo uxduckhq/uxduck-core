@@ -1,15 +1,13 @@
 //! An operation (ADR-0039 R16): the thing above a mission, one event with
 //! the flights that were part of it, so four vehicles launched at 1 am and
-//! two more at 3 am are reopened as one. Made by itself where flights of
-//! two or more vehicles overlap or follow within 30 minutes; a person can
-//! make one, name it and add or remove flights. Nobody files a single
-//! flight anywhere.
+//! two more at 3 am are reopened as one. Saved groups may share flights.
+//! Automatic groups suggest simultaneous flights of multiple vehicles.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Flights of different vehicles this close are one operation.
+/// Compatibility window for hosts without flight groups.
 pub const FOLLOW_US: u64 = 30 * 60 * 1_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,13 +130,26 @@ pub struct Span<'a> {
 /// Chains of flights that overlap or follow within [`FOLLOW_US`] of each
 /// other, oldest first; only chains of two or more vehicles are kept.
 #[must_use]
-pub fn chains<'a>(mut flights: Vec<Span<'a>>) -> Vec<Vec<Span<'a>>> {
+pub fn chains(flights: Vec<Span<'_>>) -> Vec<Vec<Span<'_>>> {
+    group_spans(flights, |start, end| start <= end.saturating_add(FOLLOW_US))
+}
+
+#[must_use]
+pub fn simultaneous(mut flights: Vec<Span<'_>>) -> Vec<Vec<Span<'_>>> {
+    flights.retain(|flight| flight.to_us > flight.from_us);
+    group_spans(flights, |start, end| start < end)
+}
+
+fn group_spans<'a>(
+    mut flights: Vec<Span<'a>>,
+    together: impl Fn(u64, u64) -> bool,
+) -> Vec<Vec<Span<'a>>> {
     flights.sort_by_key(|f| (f.from_us, f.id));
     let mut chains: Vec<Vec<Span<'a>>> = Vec::new();
     let mut reach = 0u64;
     for flight in flights {
         match chains.last_mut() {
-            Some(chain) if flight.from_us <= reach.saturating_add(FOLLOW_US) => {
+            Some(chain) if together(flight.from_us, reach) => {
                 reach = reach.max(flight.to_us);
                 chain.push(flight);
             }
@@ -175,6 +186,19 @@ mod tests {
             .iter()
             .map(|c| c.iter().map(|f| f.id).collect())
             .collect()
+    }
+
+    #[test]
+    fn only_simultaneous_vehicles_are_suggested() {
+        let flights = vec![
+            span("a", "alpha", 0, 10),
+            span("b", "bravo", 5, 12),
+            span("c", "alpha", 12, 20),
+            span("d", "bravo", 21, 30),
+            span("e", "alpha", 50, 60),
+            span("f", "bravo", 52, 52),
+        ];
+        assert_eq!(ids(&simultaneous(flights)), [["a", "b"]]);
     }
 
     #[test]
