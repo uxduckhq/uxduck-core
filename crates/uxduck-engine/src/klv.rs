@@ -146,7 +146,13 @@ pub fn items(m: &CameraMetadata, time_us: u64) -> Vec<TelemetryItem> {
 impl Engine {
     /// A camera's KLV, a few times a second.
     pub fn video_klv(&mut self, source_id: &str, metadata: &CameraMetadata) {
-        let Some(source) = self.state.video_sources.get(source_id).cloned() else {
+        let Some(source) = self
+            .state
+            .video_sources
+            .get(source_id)
+            .filter(|s| !s.is_disabled())
+            .cloned()
+        else {
             return;
         };
         let mut vehicle_id = source.vehicle_id.clone();

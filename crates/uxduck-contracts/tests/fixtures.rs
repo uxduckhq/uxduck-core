@@ -621,6 +621,7 @@ fn check(name: &str) {
             | "video_internet"
             | "video_capture"
             | "video_capture_enable"
+            | "video_enable"
             | "video_file"
             | "video_vehicleCamera"
             | "video_servedBy"

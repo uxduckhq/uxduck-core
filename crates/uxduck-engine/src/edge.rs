@@ -253,6 +253,7 @@ impl Engine {
                         .state
                         .video_sources
                         .values()
+                        .filter(|s| !s.is_disabled())
                         .filter(|s| s.vehicle_id.as_ref().is_some_and(named))
                         .map(|s| uxduck_contracts::dto::edge::RemoteCamera {
                             id: s.id.clone(),
@@ -276,7 +277,11 @@ impl Engine {
         if !self.watch_publishable() {
             return None;
         }
-        let source = self.state.video_sources.get(camera_id)?;
+        let source = self
+            .state
+            .video_sources
+            .get(camera_id)
+            .filter(|s| !s.is_disabled())?;
         let recording_id = self
             .state
             .video_recordings

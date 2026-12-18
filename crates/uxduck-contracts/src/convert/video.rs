@@ -92,6 +92,7 @@ impl From<&core::VideoTrack> for dto::VideoTrack {
 impl From<&core::VideoSource> for dto::VideoSource {
     fn from(v: &core::VideoSource) -> Self {
         Self {
+            disabled: v.is_disabled(),
             recording_requested: v.recording_requested,
             reencoding: v.reencoding.clone(),
             id: v.id.clone(),

@@ -419,6 +419,8 @@ pub enum CameraClock {
     reason = "independent facts about a camera, each said by hand or not"
 )]
 pub struct VideoSource {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     /// Recording is requested, including while waiting for the camera to return.
     /// Recomputed from policy and session intent when the daemon starts.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -538,6 +540,13 @@ pub struct VideoSource {
     /// When it last started or stopped receiving.
     pub changed_at_us: u64,
     pub version: u64,
+}
+
+impl VideoSource {
+    #[must_use]
+    pub fn is_disabled(&self) -> bool {
+        self.disabled || self.capture.as_ref().is_some_and(|input| !input.enabled)
+    }
 }
 
 /// One video track of an RTSP camera, as its SDP describes it (S90).

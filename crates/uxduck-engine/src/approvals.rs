@@ -107,6 +107,7 @@ fn escalatable(request: &ClientRequest) -> Option<Capability> {
         | ClientRequest::VideoCapture(_)
         | ClientRequest::VideoCaptureSettings(_)
         | ClientRequest::VideoCaptureEnable(_)
+        | ClientRequest::VideoEnable(_)
         | ClientRequest::VideoAdd(_)
         | ClientRequest::VideoRemove(_)
         | ClientRequest::VideoRecord(_)
@@ -666,6 +667,11 @@ impl Engine {
                 if params.enabled { "enable" } else { "pause" },
                 params.source_id
             ),
+            ClientRequest::VideoEnable(params) => format!(
+                "{} camera {} on this computer",
+                if params.enabled { "enable" } else { "disable" },
+                params.source_id
+            ),
             ClientRequest::VideoAdd(params) => {
                 format!("add the camera {}", camera_address_words(params.url.urls()))
             }
@@ -839,6 +845,7 @@ impl Engine {
             | ClientRequest::VideoCapture(_)
             | ClientRequest::VideoCaptureSettings(_)
             | ClientRequest::VideoCaptureEnable(_)
+            | ClientRequest::VideoEnable(_)
             | ClientRequest::VideoAdd(_)
             | ClientRequest::VideoRemove(_)
             | ClientRequest::VideoRecord(_)

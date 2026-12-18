@@ -1413,6 +1413,7 @@ impl Engine {
             .state
             .video_sources
             .values()
+            .filter(|s| !s.is_disabled())
             .filter(|s| s.vehicle_id.as_deref().is_some_and(|v| ids.contains(v)))
             .partition(|s| !s.record_alone);
         if cameras.is_empty() && !left_out.is_empty() {

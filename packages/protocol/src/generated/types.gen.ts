@@ -4438,6 +4438,9 @@ export type ClientRequest = {
     method: 'video/capture/enable';
     params: VideoCaptureEnableParams;
 } | {
+    method: 'video/enable';
+    params: VideoCaptureEnableParams;
+} | {
     method: 'video/list';
     params: Empty;
 } | {
@@ -23068,6 +23071,7 @@ export type VideoSource = {
     codec?: string | null;
     container: VideoContainer;
     counters: VideoCounters;
+    disabled?: boolean;
     /**
      * Other addresses of this same camera, in preference order. Only one plays.
      */

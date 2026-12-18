@@ -1,0 +1,30 @@
+{
+  "id": "vs3f9a2c1d7e8b4a60",
+  "name": "Front",
+  "namedByHand": true,
+  "addedByHand": true,
+  "disabled": true,
+  "url": "rtsp://camera/front",
+  "port": 554,
+  "sender": "camera:554",
+  "container": "rtp",
+  "state": "stopped",
+  "stateDetail": "Camera disabled",
+  "counters": {
+    "bitrateBps": 0,
+    "datagrams": 0,
+    "pictures": 0,
+    "keyframes": 0,
+    "recoveryPoints": 0,
+    "lost": 0,
+    "damaged": 0,
+    "pesLengthMismatches": 0,
+    "pesLengthMaxExcess": 0,
+    "nalsDropped": 0,
+    "klv": 0,
+    "klvBad": 0
+  },
+  "firstSeenUs": 1790000000000000,
+  "changedAtUs": 1790000001000000,
+  "version": 2
+}

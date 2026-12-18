@@ -820,6 +820,7 @@ impl Engine {
             .map_or("its camera computer", |c| c.name.as_str());
         let name = format!("{vehicle_name} {camera}");
         VideoSource {
+            disabled: false,
             recording_requested: false,
             reencoding: None,
             id: place_id(vehicle_id, camera),

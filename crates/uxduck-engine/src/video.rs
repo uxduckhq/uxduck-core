@@ -580,7 +580,12 @@ impl Engine {
             .state
             .video_sources
             .values()
-            .filter(|s| s.id.contains("-from-") && !s.named_by_hand && !s.assigned_by_hand)
+            .filter(|s| {
+                s.id.contains("-from-")
+                    && !s.named_by_hand
+                    && !s.assigned_by_hand
+                    && !s.added_by_hand
+            })
             .filter(|s| {
                 !self
                     .state
@@ -784,6 +789,7 @@ impl Engine {
             }
             let now = self.clock.now_us();
             let source = VideoSource {
+                disabled: false,
                 sound: None,
                 recording_requested: false,
                 reencoding: None,
@@ -889,7 +895,9 @@ impl Engine {
         let id = report.source_id();
         let before = self.state.video_sources.get(&id).cloned();
         // An aborted RTSP task may already have posted its last report.
-        if before.as_ref().is_some_and(|s| s.url.is_some()) && !self.video.needed.contains(&id) {
+        if before.as_ref().is_some_and(|s| {
+            s.is_disabled() || (s.url.is_some() && !self.video.needed.contains(&id))
+        }) {
             return;
         }
         let state = if report.unsupported.is_some() {
@@ -905,7 +913,11 @@ impl Engine {
         .flatten()
         .filter(|s| is_waiting(s))
         .cloned();
+        if waiting.as_ref().is_some_and(VideoSource::is_disabled) {
+            return;
+        }
         let mut source = before.clone().unwrap_or_else(|| VideoSource {
+            disabled: false,
             sound: None,
             recording_requested: false,
             reencoding: None,
@@ -1063,7 +1075,7 @@ impl Engine {
         let Some(mut source) = self.state.video_sources.get(source_id).cloned() else {
             return;
         };
-        if source.reencoding == encoder {
+        if source.is_disabled() || source.reencoding == encoder {
             return;
         }
         source.reencoding = encoder;
@@ -1130,7 +1142,9 @@ impl Engine {
         let Some(mut source) = self.state.video_sources.get(source_id).cloned() else {
             return;
         };
-        if source.state == VideoState::Stopped && source.state_detail == why {
+        if source.is_disabled()
+            || (source.state == VideoState::Stopped && source.state_detail == why)
+        {
             return;
         }
         if let Some(live) = self.video.live.get(source_id) {
@@ -2321,6 +2335,7 @@ impl Engine {
             // it is watched or recorded.
             // The same source shape and lifecycle as a manually added camera.
             VideoSource {
+                disabled: false,
                 sound: None,
                 recording_requested: false,
                 reencoding: None,
@@ -2441,6 +2456,7 @@ impl Engine {
         // nothing until it is watched or recorded.
         let now = self.clock.now_us();
         let mut source = previous.unwrap_or_else(|| VideoSource {
+            disabled: false,
             sound: None,
             recording_requested: false,
             reencoding: None,
@@ -2522,9 +2538,10 @@ impl Engine {
         Ok(source)
     }
 
-    fn video_capture_enable(
+    fn video_enable(
         &mut self,
         params: &VideoCaptureEnableParams,
+        capture_only: bool,
     ) -> Result<VideoSource, ApiError> {
         let mut source = self
             .state
@@ -2532,44 +2549,75 @@ impl Engine {
             .get(&params.source_id)
             .cloned()
             .ok_or_else(|| not_found(&params.source_id))?;
-        let input = source
-            .capture
-            .as_mut()
-            .ok_or_else(|| ApiError::new(ErrorKind::InvalidValue, "This is not a local camera."))?;
-        if input.enabled == params.enabled
+        if capture_only && source.capture.is_none() {
+            return Err(ApiError::new(
+                ErrorKind::InvalidValue,
+                "This is not a local camera.",
+            ));
+        }
+        if !capture_only && !source.added_by_hand {
+            return Err(ApiError::new(
+                ErrorKind::InvalidValue,
+                "Only cameras you added can be disabled.",
+            ));
+        }
+        let disabled = !params.enabled;
+        if source.is_disabled() == disabled
             && !self.video.capture_permission_issues.contains(&source.id)
         {
             return Ok(source);
         }
-        input.enabled = params.enabled;
-        let input = input.clone();
-        self.video.capture_epochs.remove(&source.id);
-        self.video.capture_permission_issues.remove(&source.id);
-        if let Some(port) = self.video.port.as_mut() {
-            port.close_capture(&source.id);
-            if input.enabled {
-                port.select_capture(&source.id, &input);
+        if let Some(input) = &mut source.capture {
+            input.enabled = params.enabled;
+            self.video.capture_epochs.remove(&source.id);
+            self.video.capture_permission_issues.remove(&source.id);
+            if let Some(port) = self.video.port.as_mut() {
+                port.close_capture(&source.id);
+                if input.enabled {
+                    port.select_capture(&source.id, input);
+                }
             }
+        } else {
+            source.disabled = disabled;
+        }
+        if disabled && !capture_only {
+            self.end_camera_watches(&source.id);
+            self.video.by_hand.remove(&source.id);
+            self.video.live.remove(&source.id);
         }
         source.state = VideoState::Stopped;
-        source.state_detail = Some(
-            if input.enabled {
-                "Starting camera capture"
-            } else {
-                "Camera capture paused"
-            }
-            .into(),
-        );
+        source.state_detail = match (params.enabled, source.capture.is_some()) {
+            (true, true) => Some("Starting camera capture".into()),
+            (false, true) => Some("Camera capture paused".into()),
+            (true, false) => None,
+            (false, false) => Some("Camera disabled".into()),
+        };
+        source.active_url = None;
+        source.active_choice = None;
+        source.picture_note = None;
+        source.reencoding = None;
+        source.recording_requested = false;
+        source.counters.stop();
         source.changed_at_us = self.clock.now_us();
         source.version += 1;
-        self.commit_as(
-            actor(),
-            Change::VideoSourceUpserted {
-                source: source.clone(),
-            },
-        );
+        self.commit_as(actor(), Change::VideoSourceUpserted { source });
+        if disabled {
+            let looks: Vec<_> = self
+                .video
+                .looks
+                .iter()
+                .filter(|(_, look)| look.source_id == params.source_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in looks {
+                if let Some(port) = self.video.port.as_mut() {
+                    port.stop_look(&id);
+                }
+                self.video_looked(&id, Err("The camera was disabled.".into()));
+            }
+        }
         self.review_recordings();
-        Ok(source)
+        Ok(self.state.video_sources[&params.source_id].clone())
     }
 
     /// Listens on a UDP port added by hand, kept in settings; the port
@@ -2757,6 +2805,7 @@ impl Engine {
     ) -> VideoSource {
         let now = self.clock.now_us();
         VideoSource {
+            disabled: false,
             sound: None,
             recording_requested: false,
             reencoding: None,
@@ -2948,6 +2997,7 @@ impl Engine {
         let now = self.clock.now_us();
         let id = waiting_id(port);
         let source = VideoSource {
+            disabled: false,
             sound: None,
             recording_requested: false,
             reencoding: None,
@@ -3036,6 +3086,23 @@ impl Engine {
         source
     }
 
+    fn end_camera_watches(&mut self, id: &str) {
+        self.video.watches.retain(|token, (_, camera)| {
+            if camera != id {
+                return true;
+            }
+            self.video.pending_watches.remove(token);
+            if let Some(port) = self.video.port.as_mut() {
+                port.revoke(token);
+            }
+            false
+        });
+        self.video
+            .metadata_watches
+            .retain(|_, (_, camera)| camera != id);
+        self.video.remote_watches.remove(id);
+    }
+
     fn video_remove(&mut self, params: &VideoRemoveParams) -> Result<(), ApiError> {
         if let Some(port) = params.port {
             let mut settings = self.state.settings.clone();
@@ -3077,19 +3144,10 @@ impl Engine {
                     "UXDuck found this camera by itself, so it can't be removed. Only cameras you added can be.",
                 ));
             }
-            let tokens: Vec<_> = self
-                .video
-                .watches
-                .iter()
-                .filter(|(_, (_, source))| source == id)
-                .map(|(token, _)| token.clone())
-                .collect();
-            for token in tokens {
-                self.video.pending_watches.remove(&token);
-                if let Some(port) = self.video.port.as_mut() {
-                    port.revoke(&token);
-                }
-            }
+            let waiting = is_waiting(source).then_some(source.port);
+            let here_only = source.from_account;
+            self.camera_removed_here(&source.clone());
+            self.end_camera_watches(id);
             if let Some(port) = self.video.port.as_mut() {
                 port.close_rtsp(id);
                 port.close_capture(id);
@@ -3108,19 +3166,8 @@ impl Engine {
             if let Some(port) = self.video.port.as_mut() {
                 port.demand(id, false);
             }
-            self.video.watches.retain(|_, (_, source)| source != id);
-            self.video
-                .metadata_watches
-                .retain(|_, (_, source)| source != id);
-            self.video.remote_watches.remove(id);
             self.video.live.remove(id);
             self.video.by_hand.remove(id);
-            // A camera still waiting was its port: nothing else is there.
-            let waiting = is_waiting(source).then_some(source.port);
-            // One another computer shares in the account leaves this
-            // computer alone (FB-229).
-            let here_only = source.from_account;
-            self.camera_removed_here(&source.clone());
             self.commit_as(
                 actor(),
                 Change::VideoSourceRemoved {
@@ -3144,14 +3191,27 @@ impl Engine {
         Ok(())
     }
 
+    pub(crate) fn enabled_video_source(&self, id: &str) -> Result<&VideoSource, ApiError> {
+        let source = self
+            .state
+            .video_sources
+            .get(id)
+            .ok_or_else(|| not_found(id))?;
+        if source.is_disabled() {
+            return Err(ApiError::new(
+                ErrorKind::InvalidValue,
+                "Enable this camera in Camera settings first.",
+            ));
+        }
+        Ok(source)
+    }
+
     fn video_watch(
         &mut self,
         connection: ConnectionId,
         params: &VideoWatchParams,
     ) -> Result<VideoWatchResult, ApiError> {
-        if !self.state.video_sources.contains_key(&params.source_id) {
-            return Err(not_found(&params.source_id));
-        }
+        self.enabled_video_source(&params.source_id)?;
         let Some(port) = self.video.port.as_mut() else {
             return Err(ApiError::new(
                 ErrorKind::InvalidRequest,
@@ -3176,7 +3236,15 @@ impl Engine {
 
     /// Remote publishers are consumers too, even with every local window closed.
     pub fn video_remote_wanted(&mut self, cameras: Vec<String>) {
-        self.video.remote_watches = cameras.into_iter().collect();
+        self.video.remote_watches = cameras
+            .into_iter()
+            .filter(|id| {
+                self.state
+                    .video_sources
+                    .get(id)
+                    .is_none_or(|s| !s.is_disabled())
+            })
+            .collect();
         self.review_recordings();
     }
 
@@ -3219,9 +3287,7 @@ impl Engine {
         let sources: Vec<_> = self.state.video_sources.values().cloned().collect();
         let mut opened = Vec::new();
         for mut source in sources {
-            let recording = self.recording_intent(&source).is_some()
-                && self.records_here(&source)
-                && source.capture.as_ref().is_none_or(|c| c.enabled);
+            let recording = self.recording_intent(&source).is_some() && self.records_here(&source);
             // Nobody watching (after a restart, say): nothing re-encodes it.
             let stale_reencoding = source.reencoding.is_some() && !watched.contains(&source.id);
             if source.recording_requested != recording || stale_reencoding {
@@ -3268,7 +3334,7 @@ impl Engine {
                 port.record_sound(&source.id, recording);
             }
             let wanted = (watched.contains(&source.id) || recording)
-                && source.capture.as_ref().is_none_or(|c| c.enabled)
+                && !source.is_disabled()
                 && (source.url.is_none() || !urls.is_empty())
                 // The camera made for downloads from the vehicle has no
                 // picture to fetch until it has an address (ADR-0066 R12).
@@ -3370,8 +3436,9 @@ impl Engine {
                 {
                     port.close_file(&source.id);
                 }
-                let detail = if (watched.contains(&source.id) || recording) && restricted.is_some()
-                {
+                let detail = if source.disabled {
+                    "Camera disabled".to_owned()
+                } else if (watched.contains(&source.id) || recording) && restricted.is_some() {
                     restricted.unwrap_or_default()
                 } else if source.capture.as_ref().is_some_and(|c| !c.enabled) {
                     "Camera capture paused".to_owned()
@@ -3413,9 +3480,7 @@ impl Engine {
         connection: ConnectionId,
         params: &VideoWatchParams,
     ) -> Result<VideoMetadataWatchResult, ApiError> {
-        if !self.state.video_sources.contains_key(&params.source_id) {
-            return Err(not_found(&params.source_id));
-        }
+        self.enabled_video_source(&params.source_id)?;
         if self.video.port.is_none() {
             return Err(ApiError::new(
                 ErrorKind::InvalidRequest,
@@ -3528,9 +3593,11 @@ pub(crate) fn handle(
         }
         ClientRequest::VideoCaptureEnable(params) => {
             require(Capability::Config)?;
-            to_value(&VideoSourceDto::from(
-                &engine.video_capture_enable(&params)?,
-            ))
+            to_value(&VideoSourceDto::from(&engine.video_enable(&params, true)?))
+        }
+        ClientRequest::VideoEnable(params) => {
+            require(Capability::Config)?;
+            to_value(&VideoSourceDto::from(&engine.video_enable(&params, false)?))
         }
         ClientRequest::VideoList(Empty {}) => {
             require(Capability::Read)?;
@@ -3673,7 +3740,7 @@ impl Engine {
         self.state
             .video_sources
             .values()
-            .filter(|s| s.vehicle_id.as_deref() == Some(vehicle_id))
+            .filter(|s| !s.is_disabled() && s.vehicle_id.as_deref() == Some(vehicle_id))
             .any(|s| {
                 self.recording_intent(s).is_some()
                     || self.video.remote_watches.contains(&s.id)

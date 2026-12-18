@@ -122,17 +122,7 @@ impl Engine {
     }
 
     fn video_photo(&mut self, params: &VideoPhotoParams) -> Result<VideoPhoto, ApiError> {
-        let source = self
-            .state
-            .video_sources
-            .get(&params.source_id)
-            .cloned()
-            .ok_or_else(|| {
-                ApiError::new(
-                    ErrorKind::NotFound,
-                    format!("no video source {}", params.source_id),
-                )
-            })?;
+        let source = self.enabled_video_source(&params.source_id)?.clone();
         if self.video.port.is_none() {
             return Err(ApiError::new(
                 ErrorKind::InvalidRequest,

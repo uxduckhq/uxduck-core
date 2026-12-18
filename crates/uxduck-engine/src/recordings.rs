@@ -274,7 +274,7 @@ impl Engine {
 
         let mut wanted = std::collections::BTreeMap::<String, bool>::default();
         for source in self.state.video_sources.values() {
-            if !source.vehicle_camera {
+            if !source.vehicle_camera || source.is_disabled() {
                 continue;
             }
             let (Some(camera), Some(&on)) = (
@@ -372,6 +372,9 @@ impl Engine {
 
     /// Why a camera should be recording now, if it should.
     pub(crate) fn recording_intent(&self, source: &VideoSource) -> Option<RecordingTrigger> {
+        if source.is_disabled() {
+            return None;
+        }
         if let Some(on) = self.video.by_hand.get(&source.id) {
             return on.then_some(RecordingTrigger::ByHand);
         }
@@ -764,10 +767,10 @@ impl Engine {
                 "video needs UXDuck Desktop",
             ));
         }
-        if params.on && source.capture.as_ref().is_some_and(|c| !c.enabled) {
+        if params.on && source.is_disabled() {
             return Err(ApiError::new(
                 ErrorKind::InvalidValue,
-                "Resume this camera before recording.",
+                "Enable this camera in Camera settings before recording.",
             ));
         }
         self.video
@@ -803,9 +806,7 @@ impl Engine {
             })
             .filter(|s| {
                 if params.on {
-                    s.state != VideoState::Unsupported
-                        && !s.record_alone
-                        && s.capture.as_ref().is_none_or(|c| c.enabled)
+                    s.state != VideoState::Unsupported && !s.record_alone && !s.is_disabled()
                 } else {
                     s.recording_requested || self.video.recording.contains_key(&s.id)
                 }
@@ -933,7 +934,7 @@ impl Engine {
             .values()
             .filter(|s| s.vehicle_id.as_deref() == Some(vehicle_id))
             .filter(|s| s.record_alone && s.state != VideoState::Unsupported)
-            .filter(|s| s.capture.as_ref().is_none_or(|c| c.enabled))
+            .filter(|s| !s.is_disabled())
             .filter(|s| self.video.by_hand.get(&s.id) != Some(&true))
             .cloned()
             .collect();
@@ -977,6 +978,7 @@ impl Engine {
         for source_id in held {
             let still = self.state.video_sources.get(&source_id).is_some_and(|s| {
                 s.record_alone
+                    && !s.is_disabled()
                     && !self.video.recording.contains_key(&s.id)
                     && self.video.by_hand.get(&s.id) != Some(&true)
                     && s.vehicle_id

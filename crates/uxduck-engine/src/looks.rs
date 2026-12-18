@@ -382,7 +382,7 @@ impl Engine {
                     .map_or_default(|why| format!(": {why}"))
             )));
         }
-        if source.capture.as_ref().is_some_and(|c| !c.enabled) {
+        if source.is_disabled() {
             return Err(invalid(format!(
                 "{} is turned off. A person turns it on in its camera settings.",
                 source.name

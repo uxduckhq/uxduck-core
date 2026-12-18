@@ -268,6 +268,8 @@ pub enum CaptureStandard {
     reason = "independent facts about a camera, each said by hand or not"
 )]
 pub struct VideoSource {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     /// Recording intent, including while reconnecting. Record can stop it then too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recording_requested: bool,

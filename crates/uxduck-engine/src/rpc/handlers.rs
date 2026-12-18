@@ -690,6 +690,7 @@ pub(crate) fn handle(
         | ClientRequest::VideoCapture(_)
         | ClientRequest::VideoCaptureSettings(_)
         | ClientRequest::VideoCaptureEnable(_)
+        | ClientRequest::VideoEnable(_)
         | ClientRequest::VideoList(_)
         | ClientRequest::VideoAssign(_)
         | ClientRequest::VideoWatch(_)

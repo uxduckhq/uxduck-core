@@ -78,6 +78,14 @@ uxduck daemon --video-port 5601
 uxduck daemon --video-port off
 ```
 
+## Disable a camera without removing it
+
+Open **Camera settings**, choose a camera you added and turn off **Enabled on this computer**. You can also edit the camera under **Cameras** on its vehicle's page.
+
+UXDuck stops showing and recording that camera here, including when you arm the vehicle or choose **Record all**. Its settings and earlier recordings stay saved. This doesn't switch off the hardware or change another computer's settings.
+
+To use it again, open the list in **Camera settings**, choose the camera marked **disabled** and turn the switch back on.
+
 ## In a window of its own
 
 In UXDuck Desktop, **Open in new window** on a camera, or **Open Front in a new window** in the command palette, shows it in a window you can move to another screen. The window has the Camera tab's choices: one camera, its vehicle's cameras in a grid, or **Every camera**, from every vehicle. Press **F** to fill the screen with it. While it is open, the Camera tab says the camera is showing in another window, with **Show window** and **Show here**. Closing the main window closes its video windows.

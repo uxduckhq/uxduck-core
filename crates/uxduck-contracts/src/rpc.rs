@@ -2029,6 +2029,11 @@ pub enum ClientRequest {
     /// Enables or pauses capture independently of UI sessions. Needs config.
     #[serde(rename = "video/capture/enable")]
     VideoCaptureEnable(VideoCaptureEnableParams),
+    #[schemars(
+        description = "Enable or disable a saved camera on this computer. Disabling stops viewing and recording without removing the camera or its settings. Needs config. Result: VideoSource."
+    )]
+    #[serde(rename = "video/enable")]
+    VideoEnable(VideoCaptureEnableParams),
     /// The camera streams arriving at UXDuck, with their codec, picture
     /// size, the vehicle each belongs to, and counters that say why a
     /// stream plays badly (lost packets, damaged pictures, malformed
@@ -2587,7 +2592,7 @@ pub enum ClientRequest {
 
 impl ClientRequest {
     /// Every method name, for probing and for tests.
-    pub const METHODS: [&'static str; 441] = [
+    pub const METHODS: [&'static str; 442] = [
         "initialize",
         "trace/subscribe",
         "pairing/list",
@@ -2903,6 +2908,7 @@ impl ClientRequest {
         "video/file",
         "video/demos",
         "video/capture/enable",
+        "video/enable",
         "video/list",
         "camera/list",
         "camera/command",

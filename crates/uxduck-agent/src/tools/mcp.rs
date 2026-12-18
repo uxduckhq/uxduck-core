@@ -258,6 +258,7 @@ pub fn output_schema(method: &str) -> Option<Value> {
         "flight/addVideo" => schema::<dto::video::VideoRecording>(),
         "video/capture"
         | "video/capture/enable"
+        | "video/enable"
         | "video/assign"
         | "video/rename"
         | "video/addresses" => schema::<dto::video::VideoSource>(),
