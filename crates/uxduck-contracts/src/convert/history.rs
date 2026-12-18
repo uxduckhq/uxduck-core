@@ -36,6 +36,7 @@ impl From<&core::HistoryEvent> for dto::HistoryEvent {
     fn from(v: &core::HistoryEvent) -> Self {
         match v.clone() {
             core::HistoryEvent::FirstSeen { vehicle_type } => Self::FirstSeen { vehicle_type },
+            core::HistoryEvent::Rebooted => Self::Rebooted,
             core::HistoryEvent::Renamed { from, to } => Self::Renamed { from, to },
             core::HistoryEvent::FirmwareChanged { from, to, commit } => {
                 Self::FirmwareChanged { from, to, commit }

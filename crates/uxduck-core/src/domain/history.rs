@@ -34,6 +34,7 @@ pub enum HistoryEvent {
         /// Such as `Quadrotor`.
         vehicle_type: String,
     },
+    Rebooted,
     Renamed {
         from: String,
         to: String,
@@ -204,6 +205,7 @@ impl HistoryEvent {
     pub fn describe(&self) -> String {
         match self {
             Self::FirstSeen { vehicle_type } => format!("First seen, as a {vehicle_type}"),
+            Self::Rebooted => "Autopilot rebooted".into(),
             Self::Renamed { from, to } => format!("Renamed from “{from}” to “{to}”"),
             Self::FirmwareChanged { from, to, .. } => match from {
                 Some(from) => format!("Firmware {from} → {to}"),

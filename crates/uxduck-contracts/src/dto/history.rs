@@ -28,6 +28,7 @@ pub enum HistoryEvent {
     FirstSeen {
         vehicle_type: String,
     },
+    Rebooted,
     Renamed {
         from: String,
         to: String,

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "009167f356397565a56b29efe18b333098fb1665",
+  "sourceCommit": "ad6a167874be56f6abeab1f80bf966de546c9a55",
   "licenseReady": true,
   "files": [
     {
@@ -6171,7 +6171,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/convert/history.rs",
-      "sha256": "c3fa941a4eddf72154ad5b7aacc6f9816f8e03503b52bfe605154554bd90b42c",
+      "sha256": "33dea4c625938002794231e218161c6b52f29aa3af1880fdcedd831e74d4d1fe",
       "executable": false
     },
     {
@@ -6376,7 +6376,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/history.rs",
-      "sha256": "0f1aaf8510a5d0bd50fd78371def7659c75bf0adf4e3629995655db7febc7aa8",
+      "sha256": "51c9a263014017e3b77311042102a8f864d0804724ff3a2abea11d3bb052114d",
       "executable": false
     },
     {
@@ -6781,7 +6781,7 @@
     },
     {
       "path": "crates/uxduck-core/src/domain/history.rs",
-      "sha256": "aef35a19ad5ec7ed415b7525eaf90a1c19ed619fbbb8075de909fed617518df1",
+      "sha256": "e18fc10f99d8d87d9e1536cf3121a3bf369fa70384e2b4afa2f310cc1e0db88d",
       "executable": false
     },
     {
@@ -7181,7 +7181,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/history.rs",
-      "sha256": "a0f1d36c8cfa18aa51ea7b9b97cf03a98df2e8ebc6e2cb2bd3a5b35908c65d33",
+      "sha256": "f70ec7ddf081b892490075be305740fa3a36edeeded9442b3478dda862551cd7",
       "executable": false
     },
     {
@@ -7246,7 +7246,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/messages.rs",
-      "sha256": "736ea801c29a9d394dada48279366dbbb496fe23abdf575461a0b1b0540e1452",
+      "sha256": "d1dc78eb435fa11bd6100c78bd65acefaf0176aa957012da21af3b4b6899281b",
       "executable": false
     },
     {
@@ -7791,7 +7791,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/transfers.rs",
-      "sha256": "aa7bf2f8ed12fbc9cea5591bee0dbd673e9902c095bddf4328a4d544abe77c0a",
+      "sha256": "bd6756eae8d5f4b7f81eda3fc709b5468e96a969a41fd87d2577b39704bc423f",
       "executable": false
     },
     {
@@ -9951,7 +9951,7 @@
     },
     {
       "path": "packages/protocol/src/generated/types.gen.ts",
-      "sha256": "b9ea730db2d54b688eef91363e710b4839286e26f9ac9d4057327b790908341c",
+      "sha256": "f3f4f344121445e32e032de981dfc7c6e537c83cc6b94fb7fd4ea29cbc6ef688",
       "executable": false
     },
     {

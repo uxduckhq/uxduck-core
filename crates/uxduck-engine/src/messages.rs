@@ -198,6 +198,47 @@ pub(crate) fn handle(
 }
 
 impl Engine {
+    pub(crate) fn split_messages_at_reboot(&mut self, vehicle_id: &str, boot_us: u64) {
+        let Some(log) = self.messages.logs.get_mut(vehicle_id) else {
+            return;
+        };
+        let Some(index) = log
+            .folded
+            .iter()
+            .rposition(|m| m.first_us < boot_us && m.last_us >= boot_us)
+        else {
+            return;
+        };
+        let next_id = log.folded.get(index + 1).map_or(u64::MAX, |m| m.id);
+        let before = &mut log.folded[index];
+        let mut run = log
+            .raw
+            .iter()
+            .rev()
+            .skip_while(|m| m.id >= next_id)
+            .take_while(|m| m.id >= before.id)
+            .peekable();
+        let mut after = before.clone();
+        after.count = 0;
+        while let Some(m) = run.next_if(|m| m.first_us >= boot_us) {
+            after.first_us = m.first_us;
+            after.id = m.id;
+            after.count += 1;
+        }
+        let Some(last) = run.next() else {
+            return;
+        };
+        before.last_us = last.last_us;
+        before.count -= after.count;
+        let before = before.clone();
+        log.folded.insert(index + 1, after.clone());
+        if log.folded.len() > KEEP {
+            log.folded.pop_front();
+        }
+        self.push_message(&before);
+        self.push_message(&after);
+    }
+
     /// A vehicle's log, filtered, oldest first.
     #[must_use]
     pub fn vehicle_messages(
@@ -282,7 +323,10 @@ impl Engine {
         // New to the person unless said within the window, whatever came
         // between; folded only into the entry right before it.
         let new = !log.folded.iter().rev().any(same);
-        let repeat = log.folded.back_mut().filter(|m| same(m));
+        let repeat = log
+            .folded
+            .back_mut()
+            .filter(|m| same(m) && boot.is_none_or(|start| m.first_us >= start));
         let shown = if let Some(first) = repeat {
             first.count = first.count.saturating_add(1);
             first.last_us = now;

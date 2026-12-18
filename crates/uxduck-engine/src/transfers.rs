@@ -857,18 +857,23 @@ impl Engine {
         let Some(vehicle) = self.vehicle(vehicle_id).cloned() else {
             return;
         };
+        let mut set = self.parameter_set(&vehicle.id);
+        let changed_boot = set
+            .boot_instant_us
+            .is_some_and(|known| !same_boot(Some(known), boot_instant_us));
+        if restarted || (changed_boot && set.boot_instant_us < Some(boot_instant_us)) {
+            self.record_reboot(&vehicle, boot_instant_us, restarted);
+        }
         if self.not_writable(&vehicle.link_id).is_some() {
             // Nothing can be read again over this link, but the parameters
             // held are from a boot that is over, so they no longer stand for
             // this one (FB-259).
-            let mut set = self.parameter_set(&vehicle.id);
             if restarted && set.boot_instant_us.take().is_some() {
                 self.commit_as(daemon(), Change::ParameterSetUpserted { set });
             }
             self.simulator_parameters_shown(&vehicle.id);
             return;
         }
-        let set = self.parameter_set(&vehicle.id);
         let mission = self.mission(&vehicle.id);
         let params_current = !restarted
             && set.status == TransferStatus::Synced
@@ -876,11 +881,7 @@ impl Engine {
         let mission_current = !restarted
             && mission.status == TransferStatus::Synced
             && same_boot(mission.boot_instant_us, boot_instant_us);
-        let restarted = restarted
-            || set
-                .boot_instant_us
-                .is_some_and(|known| !same_boot(Some(known), boot_instant_us));
-        if restarted {
+        if restarted || changed_boot {
             self.setup_restarted(&vehicle.id);
             self.preflight_restarted(&vehicle.id);
             self.raise(Raise {

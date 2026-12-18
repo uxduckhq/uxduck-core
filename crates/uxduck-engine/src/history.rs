@@ -159,12 +159,48 @@ impl Engine {
     /// Records an event someone caused, such as a parameter they set (S74).
     pub(crate) fn record_by(&mut self, vehicle_id: &str, event: HistoryEvent, author: Author) {
         let now = self.clock.now_us();
+        self.record_at(vehicle_id, event, author, now, now);
+    }
+
+    pub(crate) fn record_reboot(&mut self, vehicle: &Vehicle, boot_us: u64, observed: bool) {
+        if vehicle.replay
+            || self.state.history.values().any(|entry| {
+                matches!(
+                    entry.kind,
+                    EntryKind::Event {
+                        event: HistoryEvent::Rebooted
+                    }
+                ) && belongs(entry, vehicle)
+                    && (!observed || boot_us <= entry.written_at_us)
+                    && crate::transfers::same_boot(Some(entry.happened_at_us), boot_us)
+            })
+        {
+            return;
+        }
+        self.split_messages_at_reboot(&vehicle.id, boot_us);
+        self.record_at(
+            &vehicle.id,
+            HistoryEvent::Rebooted,
+            uxduck(),
+            boot_us,
+            self.clock.now_us(),
+        );
+    }
+
+    fn record_at(
+        &mut self,
+        vehicle_id: &str,
+        event: HistoryEvent,
+        author: Author,
+        happened_at_us: u64,
+        written_at_us: u64,
+    ) {
         let entry = HistoryEntry {
             id: format!("hi{}", &self.random.token()[..16]),
             vehicle_id: vehicle_id.to_owned(),
             kind: EntryKind::Event { event },
-            happened_at_us: now,
-            written_at_us: now,
+            happened_at_us,
+            written_at_us,
             author,
             edited_at_us: None,
             deleted: None,

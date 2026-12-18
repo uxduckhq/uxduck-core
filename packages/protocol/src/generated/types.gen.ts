@@ -10002,6 +10002,8 @@ export type HistoryEvent = {
     type: 'first-seen';
     vehicleType: string;
 } | {
+    type: 'rebooted';
+} | {
     from: string;
     to: string;
     type: 'renamed';
