@@ -701,6 +701,9 @@ impl Engine {
         self.observe_flight_usage(&after.id);
         self.hold_when_identified(before, after);
         if before.is_none_or(|b| b.armed != after.armed) {
+            if after.armed {
+                self.end_ground_ins_announcements(after);
+            }
             // ArduPilot arms itself for a motor test: no flight (S188).
             let testing = self.armed_for_motor_test(&after.id, after.armed);
             // Landed during an airspeed ratio (S190).

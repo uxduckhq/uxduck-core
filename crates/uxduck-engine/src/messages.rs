@@ -69,6 +69,20 @@ pub const PREARM_US: u64 = 75_000_000;
 /// asked (QA 2026-10-24, maintainer).
 pub const ARM_ASKED_US: u64 = 30_000_000;
 
+const INS_STARTUP: [&str; 4] = [
+    "Beginning INS calibration",
+    "Beginning INS calibration. Do not move plane",
+    "Beginning INS calibration. Do not move vehicle",
+    "Skipping INS calibration",
+];
+
+fn message_hash(text: &str) -> String {
+    format!(
+        "{:x}",
+        uxduck_core::encoding::Hex(&Sha256::digest(text.as_bytes()))
+    )
+}
+
 /// One vehicle's log and what its notifications are made of.
 #[derive(Default)]
 pub(crate) struct Log {
@@ -76,6 +90,7 @@ pub(crate) struct Log {
     raw: VecDeque<VehicleMessage>,
     /// When this daemon first heard a message from it.
     first_heard_us: Option<u64>,
+    last_id_before_arm: u64,
     /// Start-up warnings since the last boot, and that boot.
     startup: Vec<String>,
     startup_boot_us: Option<u64>,
@@ -256,10 +271,12 @@ impl Engine {
         if log.raw.len() > KEEP {
             log.raw.pop_front();
         }
+        let airborne_ins = vehicle.armed && INS_STARTUP.contains(&text);
         let same = |m: &VehicleMessage| {
             m.text == entry.text
                 && m.severity == severity
                 && m.component_id == component_id
+                && (!airborne_ins || m.id > log.last_id_before_arm)
                 && now.saturating_sub(m.last_us) < QUIET_US
         };
         // New to the person unless said within the window, whatever came
@@ -317,7 +334,7 @@ impl Engine {
         if prearm.is_some() {
             self.prearm_notice(&vehicle.id, &vehicle.name, shown.id);
         } else if new && severity <= threshold {
-            if startup {
+            if startup && !airborne_ins {
                 let log = self.messages.logs.entry(vehicle.id.clone()).or_default();
                 log.startup.push(text.to_owned());
                 let warnings = log.startup.clone();
@@ -350,6 +367,42 @@ impl Engine {
         }
     }
 
+    pub(crate) fn end_ground_ins_announcements(&mut self, vehicle: &Vehicle) {
+        if let Some(log) = self.messages.logs.get_mut(&vehicle.id) {
+            log.last_id_before_arm = self.messages.next_id;
+        }
+        let hashes = INS_STARTUP.map(message_hash);
+        let ended: Vec<_> = self
+            .state
+            .notifications
+            .values()
+            .filter(|n| {
+                matches!(&n.subject, Subject::Vehicle { id }
+                    if id == &vehicle.id || vehicle.aliases.contains(id))
+                    && match n.condition.as_deref() {
+                        Some(condition) => {
+                            condition.starts_with("vehicle-message:")
+                                && condition
+                                    .rsplit_once(':')
+                                    .is_some_and(|(_, hash)| hashes.iter().any(|h| h == hash))
+                        }
+                        None => INS_STARTUP
+                            .iter()
+                            .any(|text| n.title == format!("{}: {text}", vehicle.name)),
+                    }
+            })
+            .cloned()
+            .collect();
+        for mut notification in ended {
+            notification.state = NotificationState::Resolved;
+            notification.version += 1;
+            self.commit_as(
+                crate::plugins::daemon(),
+                Change::NotificationUpserted { notification },
+            );
+        }
+    }
+
     /// The same unresolved warning keeps its notice, its acknowledgment and
     /// a link to the latest occurrence. A higher severity alerts anew.
     fn message_notice(
@@ -361,9 +414,9 @@ impl Engine {
         message_id: u64,
     ) {
         let condition = format!(
-            "vehicle-message:{}:{component_id}:{:x}",
+            "vehicle-message:{}:{component_id}:{}",
             vehicle.id,
-            uxduck_core::encoding::Hex(&Sha256::digest(text.as_bytes()))
+            message_hash(text)
         );
         let title = format!("{}: {text}", vehicle.name);
         let subject = Subject::Vehicle {
