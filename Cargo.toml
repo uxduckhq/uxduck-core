@@ -101,7 +101,7 @@ gilrs-core = "0.6"
 extism = { version = "1.42", default-features = false }
 # Extism's engine, with only what it needs: no component model, no WASI
 # filesystem, no profiling or debugging extras.
-wasmtime = { version = "50.0.4", default-features = false, features = [
+wasmtime = { version = "50.0.5", default-features = false, features = [
   "std",
   "anyhow",
   "runtime",
