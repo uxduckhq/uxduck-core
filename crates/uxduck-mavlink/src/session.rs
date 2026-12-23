@@ -992,6 +992,10 @@ fn camera_component(command: &uxduck_core::domain::command::Command) -> Option<u
     }
 }
 
+/// What a parameter write is answered with when a newer write of the same
+/// parameter replaces it before the vehicle confirms it (UXD-383).
+const REPLACED_WRITE: &str = "Replaced by a newer write";
+
 /// A newer motor test replaces one still waiting for its answer (S188):
 /// the older is done, not sent again.
 fn replace_motor_test(
@@ -4626,14 +4630,25 @@ impl Session {
         now_us: u64,
     ) -> Vec<Effect> {
         let (write, outs) = ParamWrite::start(order_id, param, now_us);
+        let mut effects = Vec::new();
         if let Some(vehicle) = self.vehicles.get_mut(key) {
-            // A newer write of the same parameter replaces the older.
-            vehicle
-                .writes
-                .retain(|w| w.protocol.param.name != write.param.name);
+            // A newer write of the same parameter replaces the older, whose
+            // caller is answered now rather than left waiting (UXD-383).
+            vehicle.writes.retain(|w| {
+                if w.protocol.param.name != write.param.name {
+                    return true;
+                }
+                effects.push(Effect::ParamWritten {
+                    order_id: w.protocol.order_id.clone(),
+                    result: Err(Failure::NotSent(REPLACED_WRITE.into())),
+                    attempts: w.protocol.attempts(),
+                });
+                false
+            });
             vehicle.writes.push(PendingTransfer::new(write, now_us));
         }
-        self.outgoing(key, outs)
+        effects.extend(self.outgoing(key, outs));
+        effects
     }
 
     /// Sets a parameter, answered by `ParamWritten` with what the vehicle
@@ -4664,11 +4679,22 @@ impl Session {
             && by_file
             && vehicle.params_by_file
         {
-            vehicle
-                .batch
-                .retain(|(_, queued)| queued.name != param.name);
+            // A newer queued write of the same parameter replaces the
+            // older, whose caller is answered now (UXD-383).
+            let mut replaced = Vec::new();
+            vehicle.batch.retain(|(queued_order, queued)| {
+                if queued.name != param.name {
+                    return true;
+                }
+                replaced.push(Effect::ParamWritten {
+                    order_id: queued_order.clone(),
+                    result: Err(Failure::NotSent(REPLACED_WRITE.into())),
+                    attempts: 0,
+                });
+                false
+            });
             vehicle.batch.push((order_id.to_owned(), param));
-            return Vec::new();
+            return replaced;
         }
         self.write_by_message(&key, order_id.to_owned(), param, now_us)
     }
@@ -9067,6 +9093,160 @@ mod tests {
             }
         }
         assert_eq!(outcome, Some((Err(Failure::Timeout), 3)));
+    }
+
+    /// Every answer to a parameter write in `effects`, by its order.
+    fn param_answers(effects: &[Effect]) -> Vec<(String, Result<f32, Failure>)> {
+        effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::ParamWritten {
+                    order_id, result, ..
+                } => Some((order_id.clone(), result.clone().map(|p| p.value))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn real(name: &str, value: f32) -> Param {
+        Param {
+            name: name.into(),
+            value,
+            kind: crate::sim::REAL32,
+        }
+    }
+
+    /// A write replaced by a newer write of the same parameter before the
+    /// vehicle confirmed it is answered at once, and the newer one is
+    /// confirmed as before (UXD-383). Each is answered once.
+    #[test]
+    fn a_replaced_parameter_write_is_answered_and_the_newer_one_confirms() {
+        let mut fake = FakeVehicle::new(1, 0xABCD);
+        fake.ftp = false;
+        let (mut session, vid) = identified(&mut fake);
+        // The first write's PARAM_SET goes unanswered.
+        let first = session.set_parameter("o1", &vid, real("WPNAV_SPEED", 700.0), false, 1_000_000);
+        assert!(param_answers(&first).is_empty(), "{first:?}");
+        let second =
+            session.set_parameter("o2", &vid, real("WPNAV_SPEED", 750.0), false, 1_200_000);
+        assert_eq!(
+            param_answers(&second),
+            vec![(
+                "o1".to_owned(),
+                Err(Failure::NotSent("Replaced by a newer write".into()))
+            )],
+            "{second:?}"
+        );
+        assert!(
+            second.iter().any(|e| matches!(e, Effect::Send { .. })),
+            "the newer write is sent: {second:?}"
+        );
+        let sends = second
+            .into_iter()
+            .filter(|e| matches!(e, Effect::Send { .. }))
+            .collect();
+        let mut answers = param_answers(&converse(&mut session, &mut fake, sends, 1_200_000));
+        for step in 1..=5u64 {
+            answers.extend(param_answers(&session.tick(1_200_000 + step * 1_600_000)));
+        }
+        assert_eq!(answers, vec![("o2".to_owned(), Ok(750.0))]);
+    }
+
+    /// The vehicle's late answer to the replaced write changes nothing for
+    /// its caller, who was answered once already (UXD-383). `PARAM_VALUE`
+    /// names no write, so the first report after the newer write answers
+    /// that one, as before.
+    #[test]
+    fn a_late_answer_to_a_replaced_parameter_write_answers_it_no_more() {
+        let mut fake = FakeVehicle::new(1, 0xABCD);
+        fake.ftp = false;
+        let (mut session, vid) = identified(&mut fake);
+        let count = u16::try_from(crate::sim::FAKE_PARAMETERS.len()).unwrap();
+        session.set_parameter("o1", &vid, real("WPNAV_SPEED", 700.0), false, 1_000_000);
+        let second =
+            session.set_parameter("o2", &vid, real("WPNAV_SPEED", 750.0), false, 1_200_000);
+        let mut answers = param_answers(&second);
+        let old = crate::sim::param_value_frame(
+            1,
+            1,
+            0,
+            "WPNAV_SPEED",
+            700.0,
+            crate::sim::REAL32,
+            count,
+            0,
+        );
+        answers.extend(param_answers(&session.ingest("l1", PEER, &old, 1_300_000)));
+        let new = crate::sim::param_value_frame(
+            1,
+            1,
+            1,
+            "WPNAV_SPEED",
+            750.0,
+            crate::sim::REAL32,
+            count,
+            0,
+        );
+        let reported = session.ingest("l1", PEER, &new, 1_400_000);
+        assert!(
+            reported
+                .iter()
+                .any(|e| matches!(e, Effect::ParamValue { param, .. } if param.value == 750.0)),
+            "{reported:?}"
+        );
+        answers.extend(param_answers(&reported));
+        for step in 1..=5u64 {
+            answers.extend(param_answers(&session.tick(1_400_000 + step * 1_600_000)));
+        }
+        assert_eq!(
+            answers,
+            vec![
+                (
+                    "o1".to_owned(),
+                    Err(Failure::NotSent("Replaced by a newer write".into()))
+                ),
+                ("o2".to_owned(), Ok(700.0)),
+            ]
+        );
+    }
+
+    /// A write waiting for the tick to go with others, replaced by a newer
+    /// one of the same parameter, is answered at once, and only the newer
+    /// one is sent and confirmed (UXD-383).
+    #[test]
+    fn a_replaced_queued_parameter_write_is_answered_and_the_newer_one_confirms() {
+        let mut fake = FakeVehicle::new(1, 0xABCD);
+        let (mut session, vid) = identified(&mut fake);
+        let started = session.download_parameters(&vid, 10);
+        converse(&mut session, &mut fake, started, 10);
+        let first = session.set_parameter("o1", &vid, real("WPNAV_SPEED", 700.0), true, 1_000_000);
+        assert!(first.is_empty(), "it waits for the tick: {first:?}");
+        let second = session.set_parameter("o2", &vid, real("WPNAV_SPEED", 750.0), true, 1_010_000);
+        assert_eq!(
+            param_answers(&second),
+            vec![(
+                "o1".to_owned(),
+                Err(Failure::NotSent("Replaced by a newer write".into()))
+            )],
+            "{second:?}"
+        );
+        let tick = session.tick(1_100_000);
+        let sent: Vec<Effect> = tick
+            .iter()
+            .filter(|e| matches!(e, Effect::Send { .. }))
+            .cloned()
+            .collect();
+        let mut answers = param_answers(&tick);
+        answers.extend(param_answers(&converse(
+            &mut session,
+            &mut fake,
+            sent,
+            1_100_000,
+        )));
+        for step in 1..=5u64 {
+            answers.extend(param_answers(&session.tick(1_100_000 + step * 1_600_000)));
+        }
+        assert_eq!(answers, vec![("o2".to_owned(), Ok(750.0))]);
     }
 
     /// Parameters written together: they wait for the tick, and eight or
