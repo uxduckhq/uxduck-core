@@ -41,6 +41,15 @@ pub struct Account {
     /// Server-offered models from the page's account read; inference still authorizes every request.
     #[serde(default)]
     pub hosted_models: Option<Vec<String>>,
+    /// The API's signed copy of the account's layers, kept with the account
+    /// for offline use (ADR-0068 M11, M12). The browser checks it with the
+    /// key built in before it holds anything.
+    #[serde(default)]
+    pub features: Option<uxduck_contracts::dto::features::SignedFeatures>,
+    /// Why the server's newest copy did not replace the kept one, which
+    /// stays in force (ADR-0068 M11).
+    #[serde(default)]
+    pub features_refused: Option<String>,
 }
 impl Account {
     /// Models offered by the server, none until it has said; the API
@@ -64,6 +73,14 @@ impl Account {
                         .iter()
                         .all(|model| !model.is_empty() && model.len() <= 128)
             })
+            && self
+                .features
+                .as_ref()
+                .is_none_or(|copy| copy.payload.len() <= 64 * 1024 && copy.signature.len() <= 1024)
+            && self
+                .features_refused
+                .as_ref()
+                .is_none_or(|refused| !refused.is_empty() && refused.len() <= 512)
     }
 }
 
@@ -122,6 +139,8 @@ struct Scope {
     share: bool,
     now: Arc<AtomicU64>,
     began: u64,
+    /// What the window that sent the turn may use (ADR-0068 M11, M16).
+    features: uxduck_contracts::dto::features::Features,
 }
 type Reply<T> = oneshot::Sender<T>;
 enum Action {
@@ -245,6 +264,9 @@ impl Host for BrowserHost {
             .now
             .load(Ordering::SeqCst)
             .saturating_sub(self.scope.began)
+    }
+    fn features(&self) -> uxduck_contracts::dto::features::Features {
+        self.scope.features.clone()
     }
 }
 struct BrowserProvider {
@@ -407,6 +429,8 @@ impl Runtime {
         }
         let (outbox, inbox) = mpsc::unbounded();
         let connection = engine.connect(Transport::Internal, Trust::LocalUser, outbox);
+        // As the window that sent it previews (ADR-0068 M16).
+        engine.set_preview(connection, request.preview.clone());
         self.connections.insert(
             connection,
             Connection {
@@ -425,6 +449,7 @@ impl Runtime {
             share: request.share,
             now: self.now.clone(),
             began: now / 1000,
+            features: request.features.clone(),
         });
         let items: Vec<_> = engine
             .state()
@@ -441,11 +466,14 @@ impl Runtime {
             .filter(|i| i.in_history())
             .map(|i| i.id.clone())
             .collect();
-        let context = Some(uxduck_agent::describe(&chat_context(
-            engine,
-            request.vehicle.clone(),
-            request.view.as_ref(),
-        )));
+        let context = uxduck_agent::tools::with_features(
+            Some(uxduck_agent::describe(&chat_context(
+                engine,
+                request.vehicle.clone(),
+                request.view.as_ref(),
+            ))),
+            &request.features,
+        );
         let wire = Wire::for_model(&request.model);
         // Replayed only while the hosted model likely still caches it (an
         // hour for Claude, half an hour for GPT-6), else rebuilt with the
@@ -957,6 +985,7 @@ impl Runtime {
             share: false,
             now: self.now.clone(),
             began: self.now.load(Ordering::SeqCst),
+            features: parent.features.clone(),
         });
         let provider = BrowserProvider {
             wire: Wire::for_model(&model),
@@ -1204,6 +1233,7 @@ mod mission_read_tests {
                 share: false,
                 now: Arc::new(AtomicU64::new(0)),
                 began: 0,
+                features: uxduck_contracts::dto::features::Features::default(),
             }),
         }
     }

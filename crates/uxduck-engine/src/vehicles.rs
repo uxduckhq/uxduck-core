@@ -253,6 +253,8 @@ impl Engine {
             self.display_awake = flying;
             self.system.display_awake(flying);
         }
+        // A removal waiting for the last real vehicle to disarm (M12).
+        self.apply_features();
     }
 
     /// Says while a vehicle is connected that the operating system's

@@ -69,6 +69,40 @@ fn development_key() -> Option<String> {
     })
 }
 
+/// The keys the API's copy of the account's features is checked with
+/// (ADR-0068 M11): those built in from `UXDUCK_FEATURES_PUBLIC_KEY`, one per
+/// line (a release has production's, `packaging/features.pub`). A debug
+/// build also takes `UXDUCK_FEATURES_PUBLIC_KEY` from its environment, for
+/// tests, and the local API's, which `apps/api/scripts/dev.ts` keeps in
+/// `.cache/features-public-key`.
+#[must_use]
+pub fn features_keys() -> Vec<String> {
+    let built_in = option_env!("UXDUCK_FEATURES_PUBLIC_KEY").map(str::to_owned);
+    let development = if cfg!(debug_assertions) {
+        vec![
+            std::env::var("UXDUCK_FEATURES_PUBLIC_KEY").ok(),
+            std::fs::read_to_string(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../.cache/features-public-key"
+            ))
+            .ok(),
+        ]
+    } else {
+        Vec::new()
+    };
+    built_in
+        .into_iter()
+        .chain(development.into_iter().flatten())
+        .flat_map(|keys| {
+            keys.lines()
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// A `UXDUCK_*_URL` override of where signed data comes from: `none` turns
 /// it off in any build; another address only a development build takes, so
 /// a release downloads its simulators, terrain, definitions and interface

@@ -711,6 +711,7 @@ pub fn send(
     replaced: Option<&Item>,
 ) -> Result<Value, ApiError> {
     let found = continuable(engine, connection, &params.thread_id)?;
+    engine.check_turn_model(connection, &model_for_turn(engine, &found.model))?;
     if params.spoken.is_some()
         && params.behavior == FollowUpBehavior::Steer
         && engine.turns.contains_key(&found.id)
@@ -850,6 +851,12 @@ pub(super) fn start_item(
     text: String,
     view: Option<ChatView>,
 ) -> Result<(), ApiError> {
+    // A queued message waits for a model this computer may since have
+    // turned off (ADR-0068 M11).
+    engine.check_turn_model(
+        connection,
+        &model_for_turn(engine, &thread(engine, thread_id)?.model),
+    )?;
     engine.next_turn += 1;
     let turn = engine.next_turn;
     engine.turns.insert(thread_id.to_owned(), turn);
@@ -922,6 +929,9 @@ pub(super) fn start_item(
         title,
         effort,
         previous_response_id: current.last_response_id,
+        // The window that sent it, and what it previews (ADR-0068 M16).
+        features: engine.features_for(connection).into_owned(),
+        preview: engine.preview_of(connection).cloned(),
         view,
     });
     Ok(())

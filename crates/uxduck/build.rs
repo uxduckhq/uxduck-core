@@ -30,6 +30,19 @@ fn main() {
     }
     stamp();
     println!("cargo:rerun-if-env-changed=UXDUCK_RELEASE_PUBLIC_KEY");
+    println!("cargo:rerun-if-env-changed=UXDUCK_FEATURES_PUBLIC_KEY");
+    // A release that checks signed data checks its organisation's features too
+    // (ADR-0068 M11): without the API's keys it would refuse every copy.
+    if std::env::var("PROFILE").as_deref() == Ok("release")
+        && std::env::var_os("UXDUCK_RELEASE_PUBLIC_KEY").is_some()
+        && !std::env::var("UXDUCK_FEATURES_PUBLIC_KEY").is_ok_and(|key| !key.trim().is_empty())
+    {
+        panic!(
+            "a release build needs UXDUCK_FEATURES_PUBLIC_KEY beside UXDUCK_RELEASE_PUBLIC_KEY: \
+             the API's public keys for the account's features, one per line. Production's is \
+             packaging/features.pub"
+        );
+    }
     println!("cargo:rerun-if-env-changed=UXDUCK_UPDATE_TEST_URL");
     println!("cargo:rerun-if-env-changed=UXDUCK_UPDATE_TEST_KEY");
     match (

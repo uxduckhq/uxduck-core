@@ -7,6 +7,8 @@ pub mod mcp;
 
 use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
+use uxduck_contracts::dto::feature_methods::placements;
+use uxduck_contracts::dto::features::{Access, Feature, FeatureState, Features, Placement};
 use uxduck_contracts::rpc::ClientRequest;
 
 /// The API methods the agent may call as tools. Adding one here is the
@@ -660,6 +662,13 @@ pub const KEPT_FROM_AGENTS: &[&str] = &[
     "find/stop",
     "location/start",
     "location/stop",
+    // What this computer turned off is in the agent's context and MCP's
+    // instructions, and the tools it allows are the ones offered (S448).
+    "features/get",
+    // Preview as is a window's (S452): a chat started there takes its
+    // preview, and the organisation's states are for its Owners and Admins.
+    "client/preview",
+    "account/preview",
 ];
 
 /// Methods the model is not sent each turn (maintainer, 2026-10-16: the
@@ -1054,7 +1063,67 @@ fn describe_without_references(schema: &mut Value) {
     }
 }
 
-pub(crate) fn chat_tools(can_file_feedback: bool) -> (Vec<Tool>, Vec<Tool>) {
+/// Whether this computer's features offer a method to an agent that also
+/// needs `agent` (ADR-0068 M11): one of its placements allowed, a View
+/// only feature's reads and none of its writes.
+#[must_use]
+pub fn offered(method: &str, features: &Features, agent: Feature) -> bool {
+    placements(method).iter().any(|&(placement, access)| {
+        features.allows(placement, access).is_ok()
+            && features.allows(Placement::Feature(agent), access).is_ok()
+    })
+}
+
+/// What this computer turned off, told to an agent so it says so rather
+/// than guessing or trying another way (M11). None while everything is On.
+#[must_use]
+pub fn held_back(features: &Features) -> Option<String> {
+    let lines: Vec<String> = features
+        .features
+        .iter()
+        .filter_map(|status| match status.state {
+            FeatureState::On => None,
+            FeatureState::View if status.id.writes().is_none() => Some(format!(
+                "{} is View only on this computer.",
+                status.id.title()
+            )),
+            FeatureState::View | FeatureState::Off => Some(status.refusal(Access::Write)),
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    // A chat started in a window that previews someone else has only what
+    // they would have (ADR-0068 M16).
+    let who = features.preview.as_ref().map_or_else(
+        || "This computer's administrators turned parts of UXDuck off.".to_owned(),
+        |preview| {
+            format!(
+                "This chat was started in a window that previews {}, so parts of UXDuck are off here.",
+                preview.label()
+            )
+        },
+    );
+    Some(format!(
+        "{who} Their tools are not offered and UXDuck refuses them. When asked for one, say it is turned off and who to ask, in these words, and do not try another way: {}",
+        lines.join(" ")
+    ))
+}
+
+/// The chat's context with what this computer turned off, so a change to
+/// either is told to the model again.
+#[must_use]
+pub fn with_features(context: Option<String>, features: &Features) -> Option<String> {
+    let Some(held) = held_back(features) else {
+        return context;
+    };
+    Some(format!(
+        "{}\n\n{held}",
+        context.as_deref().unwrap_or(crate::context::NO_VEHICLE)
+    ))
+}
+
+pub(crate) fn chat_tools(can_file_feedback: bool, features: &Features) -> (Vec<Tool>, Vec<Tool>) {
     let mut all = tools();
     let mut sent = model_tools();
     if !can_file_feedback {
@@ -1069,6 +1138,13 @@ pub(crate) fn chat_tools(can_file_feedback: bool) -> (Vec<Tool>, Vec<Tool>) {
                 .map(as_sent),
         );
     }
+    // Only what this computer allows is sent. `tool_search` also finds
+    // UXDuck's own deferred tools, and `tool_call` runs them.
+    sent.retain(|tool| {
+        tool.name == TOOL_CALL
+            || tool.method == "tool/search"
+            || offered(&tool.method, features, Feature::AiChat)
+    });
     (all, sent)
 }
 
@@ -1328,6 +1404,128 @@ mod tests {
             assert!(!AGENT_METHODS.contains(&method), "{method}");
             assert!(KEPT_FROM_AGENTS.contains(&method), "{method}");
         }
+    }
+
+    /// An agent is offered only what this computer allows (ADR-0068 M11): a
+    /// View only feature's reads and none of its writes, nothing but the
+    /// search with AI chat Off, and instructions that name what is held and
+    /// who to ask.
+    #[test]
+    fn agents_are_offered_only_what_this_computer_allows() {
+        use uxduck_contracts::dto::features::{FeatureLayer, FeatureReason};
+
+        fn held(state: FeatureState, feature: Feature) -> Features {
+            let mut features = Features::default();
+            for status in &mut features.features {
+                if status.id == feature {
+                    status.state = state;
+                    status.reasons = vec![FeatureReason {
+                        layer: FeatureLayer::Computer,
+                        state,
+                        by: Some("Acme Aerial".into()),
+                        profile: None,
+                        contact: Some("ops@acme.example".into()),
+                        file: None,
+                        needs: None,
+                    }];
+                }
+            }
+            features
+        }
+        let methods = |features: &Features| -> Vec<String> {
+            chat_tools(true, features)
+                .1
+                .into_iter()
+                .map(|tool| tool.method)
+                .collect()
+        };
+
+        let everything = Features::default();
+        assert!(offered("param/set", &everything, Feature::AiChat));
+        assert_eq!(held_back(&everything), None);
+        assert_eq!(with_features(None, &everything), None);
+
+        let view = held(FeatureState::View, Feature::Parameters);
+        assert!(offered("param/get", &view, Feature::AiChat));
+        assert!(!offered("param/set", &view, Feature::AiChat));
+        let all = methods(&everything);
+        let sent = methods(&view);
+        assert!(all.iter().any(|method| method == "param/set"), "{all:?}");
+        assert!(!sent.iter().any(|method| method == "param/set"), "{sent:?}");
+        assert!(sent.iter().all(|method| all.contains(method)), "{sent:?}");
+        let told = held_back(&view).expect("names what is held");
+        assert!(
+            told.contains(
+                "Acme Aerial turned off changing parameters on this computer. Ask ops@acme.example."
+            ),
+            "{told}"
+        );
+        let context = with_features(Some("Alpha is flying.".into()), &view).expect("context");
+        assert!(context.starts_with("Alpha is flying.\n\n"), "{context}");
+
+        let off = held(FeatureState::Off, Feature::AiChat);
+        assert!(!offered("param/get", &off, Feature::AiChat));
+        let left = methods(&off);
+        assert!(
+            left.iter()
+                .all(|method| method.is_empty() || method == "tool/search"),
+            "{left:?}"
+        );
+    }
+
+    /// A chat started in a window that previews Trainee (ADR-0068 M16) is
+    /// offered what Trainee has, and told why the rest is off.
+    #[test]
+    fn a_chat_from_a_previewing_window_is_offered_what_the_preview_has() {
+        use uxduck_contracts::dto::features::{
+            FeatureLayer, FeaturePreview, FeatureReason, PreviewKind, PreviewOrganization,
+        };
+
+        let mut features = Features::default();
+        for status in &mut features.features {
+            if status.id == Feature::Parameters {
+                status.state = FeatureState::View;
+                status.reasons = vec![FeatureReason {
+                    layer: FeatureLayer::Preview,
+                    state: FeatureState::View,
+                    by: Some("Acme Aerial".into()),
+                    profile: Some("Trainee".into()),
+                    contact: None,
+                    file: None,
+                    needs: None,
+                }];
+            }
+        }
+        features.preview = Some(FeaturePreview {
+            kind: PreviewKind::Profile,
+            name: "Trainee".into(),
+            organization: Some(PreviewOrganization {
+                id: "organization-acme".into(),
+                name: "Acme Aerial".into(),
+            }),
+            profile_id: Some("profile-trainee".into()),
+            states: std::iter::once(("parameters".to_owned(), FeatureState::View)).collect(),
+        });
+        let methods: Vec<String> = chat_tools(true, &features)
+            .1
+            .into_iter()
+            .map(|tool| tool.method)
+            .collect();
+        assert!(methods.iter().any(|m| m == "param/get"), "{methods:?}");
+        assert!(!methods.iter().any(|m| m == "param/set"), "{methods:?}");
+        let told = held_back(&features).expect("names what is held");
+        assert!(
+            told.starts_with(
+                "This chat was started in a window that previews Trainee in Acme Aerial, so parts of UXDuck are off here."
+            ),
+            "{told}"
+        );
+        assert!(
+            told.contains(
+                "This window previews Trainee in Acme Aerial, where changing parameters is off. Exit the preview to use it."
+            ),
+            "{told}"
+        );
     }
 
     /// An agent lists and downloads what a camera computer recorded on the

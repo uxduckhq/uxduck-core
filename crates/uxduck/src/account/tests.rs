@@ -198,6 +198,7 @@ async fn setup_scenarios(
         last: Mutex::new(AccountState::default()),
         analytics_internal: Mutex::new(None),
         hosted_models: Mutex::new(None),
+        refused: Mutex::new(None),
         shared_dir: dir.path().join("shared"),
         data_dir: dir.path().to_owned(),
         shares: shares::Replays::default(),

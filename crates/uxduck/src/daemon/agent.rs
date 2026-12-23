@@ -268,6 +268,8 @@ struct LocalHost {
     clock: std::time::Instant,
     inputs: uxduck_agent::input::Inputs,
     turn: u64,
+    /// What this computer lets the agent use (ADR-0068 M11).
+    features: uxduck_contracts::dto::features::Features,
 }
 
 impl LocalHost {
@@ -384,6 +386,10 @@ impl Host for LocalHost {
     fn now_ms(&self) -> u64 {
         u64::try_from(self.clock.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
+
+    fn features(&self) -> uxduck_contracts::dto::features::Features {
+        self.features.clone()
+    }
 }
 
 /// Starts the host. Turns run concurrently, one per thread; a cancel aborts
@@ -429,7 +435,17 @@ pub fn start(
         transcripts.prune(|thread| live.contains(thread));
         connections.publish(&engine).await;
         let mut connection_jobs: HashMap<String, AbortHandle> = HashMap::new();
-        for provider in ["claude-code", "codex"] {
+        // A person's own plan Off starts no local runtime, not even to ask
+        // it whether it is signed in (ADR-0068 M11).
+        let own_plan = engine
+            .run(|e| {
+                e.features()
+                    .state(uxduck_contracts::dto::features::Feature::AiOwnPlan)
+                    == uxduck_contracts::dto::features::FeatureState::On
+            })
+            .await
+            .unwrap_or(false);
+        for provider in ["claude-code", "codex"].into_iter().filter(|_| own_plan) {
             start_connection_job(
                 &mut connection_jobs,
                 connections.clone(),
@@ -576,14 +592,16 @@ fn sleep() -> Sleep {
     Arc::new(|every: Duration| tokio::time::sleep(every).boxed())
 }
 
-/// What the chat is about and what the operator has open, told to the
-/// model once per change. None once the engine has stopped.
+/// What the chat is about and what the operator has open, with what this
+/// computer turned off, told to the model once per change. None once the
+/// engine has stopped.
 async fn context_of(engine: &EngineHandle, request: &TurnRequest) -> Option<String> {
     let (vehicle, view) = (request.vehicle.clone(), request.view.clone());
-    engine
+    let context = engine
         .run(move |e| uxduck_agent::describe(&chat_context(e, vehicle, view.as_ref())))
         .await
-        .ok()
+        .ok()?;
+    uxduck_agent::tools::with_features(Some(context), &request.features)
 }
 
 /// The facts the context is written from, as the engine has them now:
@@ -710,14 +728,32 @@ impl Drop for Disconnect {
 /// A connection to the engine for one turn, closed when the turn ends or is
 /// stopped. Turns of several chats run at once, and what a turn finds, such
 /// as an outline a person confirmed (FB-177), belongs to its chat, so no two
-/// turns share one. When it cannot connect, the chat says why.
+/// turns share one. A turn sent from a window that previews someone else
+/// previews as that window does, so UXDuck refuses the agent what it refuses
+/// the window (ADR-0068 M16). When it cannot connect, the chat says why.
 async fn turn_connection(
     engine: &EngineHandle,
     thread_id: &str,
     turn_id: u64,
+    preview: Option<uxduck_contracts::dto::features::FeaturePreview>,
     why: &'static str,
 ) -> Option<(Arc<Rpc>, Disconnect)> {
-    let Some(rpc) = Rpc::open(engine.clone()).await.map(Arc::new) else {
+    let connected = match Rpc::open(engine.clone()).await.map(Arc::new) {
+        Some(rpc) => {
+            let disconnect = Disconnect {
+                engine: engine.clone(),
+                connection: rpc.connection,
+            };
+            let connection = rpc.connection;
+            let previewed = engine
+                .run(move |e| e.set_preview(connection, preview))
+                .await
+                .is_ok();
+            previewed.then_some((rpc, disconnect))
+        }
+        None => None,
+    };
+    if connected.is_none() {
         let thread = thread_id.to_owned();
         let _ = engine
             .run(move |e| {
@@ -725,13 +761,8 @@ async fn turn_connection(
                 e.agent_turn_finish(&thread, turn_id, None);
             })
             .await;
-        return None;
-    };
-    let disconnect = Disconnect {
-        engine: engine.clone(),
-        connection: rpc.connection,
-    };
-    Some((rpc, disconnect))
+    }
+    connected
 }
 
 #[allow(
@@ -797,6 +828,7 @@ async fn run(
         &engine,
         &thread_id,
         turn_id,
+        request.preview.clone(),
         "Could not connect the agent to UXDuck.",
     )
     .await
@@ -809,6 +841,7 @@ async fn run(
         clock: std::time::Instant::now(),
         inputs,
         turn: turn_id,
+        features: request.features.clone(),
     };
     let cache_key = Some(crate::account::chat_id(&services.credentials, &thread_id));
     let turn = Turn {
@@ -966,6 +999,7 @@ async fn run_local(
         &engine,
         &thread_id,
         turn_id,
+        request.preview.clone(),
         "Could not connect the local agent runtime.",
     )
     .await
@@ -978,6 +1012,7 @@ async fn run_local(
         clock: std::time::Instant::now(),
         inputs,
         turn: turn_id,
+        features: request.features.clone(),
     });
     let result = if connections.enabled(provider, &request.model).await {
         let items = items_now(&rpc, &thread_id).await;
@@ -1406,10 +1441,10 @@ mod tests {
             async move { engine.run(|e| e.connection_count()).await.unwrap() }
         };
         let before = count(&engine).await;
-        let (a, a_open) = turn_connection(&engine, "chat-a", 1, "unused")
+        let (a, a_open) = turn_connection(&engine, "chat-a", 1, None, "unused")
             .await
             .unwrap();
-        let (b, b_open) = turn_connection(&engine, "chat-b", 1, "unused")
+        let (b, b_open) = turn_connection(&engine, "chat-b", 1, None, "unused")
             .await
             .unwrap();
         assert_ne!(a.connection, b.connection);

@@ -7,6 +7,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::dto::analytics::Surface;
+use crate::dto::features::{
+    AccountFeatures, FeaturePreview, FeatureState, FeatureStatus, Features,
+};
 use crate::dto::trace::TraceFrame;
 
 /// The bundle's schema version.
@@ -554,6 +557,11 @@ pub struct FeedbackBundle {
     /// Absent when sent from a page with nothing installed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daemon: Option<BundleDaemon>,
+    /// Why a feature was not On in the window it was sent from (S453,
+    /// ADR-0068 M17). Absent with nothing installed and from an older
+    /// UXDuck.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<BundleFeatures>,
     /// This client's recent RPC frames, safe side only (ADR-0001 D9).
     #[serde(default)]
     pub trace: Vec<TraceFrame>,
@@ -570,6 +578,60 @@ pub struct FeedbackBundle {
     /// went.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<FeedbackLeftOut>,
+}
+
+/// What the window a report was sent from could use (S453, ADR-0068 M17):
+/// each feature below On with every layer's reasons, and the account's
+/// organisation, profile and the versions in force, so a report of "I can't find
+/// Parameters" carries its answer. A policy file's path stays on the
+/// computer: a reason names the computer's layer without it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BundleFeatures {
+    /// Each feature below On, in the order `uxduck features` lists them.
+    /// One not listed was On.
+    #[serde(default)]
+    pub held: Vec<FeatureStatus>,
+    /// The account's layers in force, while signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<AccountFeatures>,
+    /// Removals waiting for the last armed real vehicle to land (M12), each
+    /// as it will be.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<FeatureStatus>,
+    /// What the window previewed (M16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<FeaturePreview>,
+}
+
+impl BundleFeatures {
+    /// What a window is held to, without the policy files or their paths.
+    #[must_use]
+    pub fn of(features: &Features) -> Self {
+        let pathless = |status: &FeatureStatus| FeatureStatus {
+            reasons: status
+                .reasons
+                .iter()
+                .cloned()
+                .map(|mut reason| {
+                    reason.file = None;
+                    reason
+                })
+                .collect(),
+            ..status.clone()
+        };
+        Self {
+            held: features
+                .features
+                .iter()
+                .filter(|status| status.state != FeatureState::On)
+                .map(pathless)
+                .collect(),
+            account: features.account.clone(),
+            waiting: features.waiting.iter().map(pathless).collect(),
+            preview: features.preview.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

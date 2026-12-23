@@ -915,6 +915,17 @@ impl Engine {
             let Some(vehicle_id) = self.vehicle(&message.vehicle_id).map(|v| v.id.clone()) else {
                 continue;
             };
+            // With Real vehicles not On, only to a simulated vehicle (ADR-0068 M11).
+            if !self.real_vehicles_allow(&vehicle_id) {
+                tracing_line(
+                    &plugin.id,
+                    &format!(
+                        "{} is not sent: this computer's policy keeps it to simulated vehicles",
+                        message.name
+                    ),
+                );
+                continue;
+            }
             // A launch by a raw command passes the preflight gate too
             // (S192, ADR-0038 K23): refused while a check holds it.
             if self.raw_message_launches(&vehicle_id, &message.name, &message.fields) {

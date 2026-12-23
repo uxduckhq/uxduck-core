@@ -95,7 +95,11 @@ async fn mcp(
     let result = match msg["method"].as_str().unwrap_or_default() {
         "initialize" => json!({"protocolVersion": "2025-03-26", "capabilities":{"tools":{}},"serverInfo":{"name":"uxduck","version":env!("CARGO_PKG_VERSION")}}),
         "ping" => json!({}),
-        "tools/list" => json!({"tools":uxduck_agent::tools().into_iter().map(|t| json!({"name":t.name,"description":t.description,"inputSchema":t.parameters})).collect::<Vec<_>>()}),
+        "tools/list" => {
+            // What this computer allows (ADR-0068 M11).
+            let features = server.host.features();
+            json!({"tools":uxduck_agent::tools().into_iter().filter(|t| uxduck_agent::tools::offered(&t.method, &features, uxduck_contracts::dto::features::Feature::AiChat)).map(|t| json!({"name":t.name,"description":t.description,"inputSchema":t.parameters})).collect::<Vec<_>>()})
+        }
         "tools/call" => {
             let Ok(_permit) = server.gate.try_acquire() else { return Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Another tool is running."}})).into_response(); };
             let name = msg["params"]["name"].as_str().unwrap_or_default();

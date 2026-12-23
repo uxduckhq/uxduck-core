@@ -1,0 +1,20 @@
+{
+  "code": -32010,
+  "message": "Acme Aerial turned off changing parameters on this computer. Ask ops@acme.example.",
+  "data": {
+    "kind": "feature-off",
+    "feature": {
+      "id": "parameters",
+      "state": "view",
+      "reasons": [
+        {
+          "layer": "computer",
+          "state": "view",
+          "by": "Acme Aerial",
+          "contact": "ops@acme.example",
+          "file": "/etc/uxduck/policy.json"
+        }
+      ]
+    }
+  }
+}

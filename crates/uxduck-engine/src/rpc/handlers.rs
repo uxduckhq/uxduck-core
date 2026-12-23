@@ -9,6 +9,7 @@ use uxduck_contracts::dto::operator::{
     OperatorCreateParams, OperatorListResult, OperatorRemoveParams, OperatorUpdateParams,
 };
 use uxduck_contracts::dto::pairing::{BootstrapToken, PairingAnswerParams, PairingListResult};
+use uxduck_contracts::dto::settings::LockableSetting;
 use uxduck_contracts::dto::state::{
     EntityType, Snapshot, StateSubscribeParams, StateSubscribeResult,
 };
@@ -94,6 +95,10 @@ pub(crate) fn handle(
         ClientRequest::GimbalCommand(params) => crate::gimbals::as_command(engine, &params)?,
         other => other,
     };
+    // What this computer's features do not allow, for every client: no
+    // approval grants it (ADR-0068 M11). A camera's or a gimbal's command
+    // as the command/send it became, so Real vehicles sees its vehicle.
+    engine.check_features(connection, &request)?;
     engine.check_mission_read_request(connection, &request)?;
     // A person flies AutoTune (S332): no approval lets an agent start it.
     if admitted.kind == uxduck_core::domain::client::ClientKind::Agent
@@ -203,6 +208,16 @@ pub(crate) fn handle(
             ErrorKind::MethodNotFound,
             "removed with the account's computers (ADR-0048)",
         )),
+        ClientRequest::FeaturesGet(_) => {
+            require(Read)?;
+            to_value(&engine.read_features(connection))
+        }
+        // Preview as (ADR-0068 M16): only this window's, and only removing.
+        ClientRequest::ClientPreview(params) => {
+            require(Read)?;
+            engine.set_preview(connection, params.preview);
+            to_value(&engine.read_features(connection))
+        }
         ClientRequest::ClientActivity(_) => {
             require_operator()?;
             to_value(&engine.activity_snapshot())
@@ -549,7 +564,8 @@ pub(crate) fn handle(
         | ClientRequest::AccountShared(_)
         | ClientRequest::AccountFeedback(_)
         | ClientRequest::AccountClaimFeedback(_)
-        | ClientRequest::AccountDeleteShared(_)) => {
+        | ClientRequest::AccountDeleteShared(_)
+        | ClientRequest::AccountPreview(_)) => {
             crate::account::handle(engine, connection, request, &granted)
         }
         request @ (ClientRequest::FilesList(_)
@@ -1331,15 +1347,21 @@ fn operator_create(
     connection: ConnectionId,
     params: &OperatorCreateParams,
 ) -> Result<Value, ApiError> {
+    // An organisation's default, applied to a new operator only (ADR-0068 M8).
+    let units = params.units.or(engine.organization_defaults().units);
+    let place_search = engine
+        .features()
+        .lock(LockableSetting::PlaceSearch)
+        .is_none_or(|lock| lock.value);
     let mut operator = Operator {
         id: format!("op{}", &engine.random.token()[..16]),
         name: clean_name(&params.name)?,
-        units: params.units.map_or_default(Into::into),
+        units: units.map_or_default(Into::into),
         quantity_units: None,
         coordinate_format: params.coordinate_format.map_or_default(Into::into),
         altitude_frame: params.altitude_frame.map_or_default(Into::into),
         layout: operator::Layout::default(),
-        place_search: true,
+        place_search,
         basemap: operator::Basemap::default(),
         shortcuts: std::collections::BTreeMap::new(),
         skipped_confirmations: Vec::new(),
@@ -1359,7 +1381,7 @@ fn operator_create(
     };
     if let Some(units) = params.quantity_units {
         operator.set_quantity_units(units.into());
-    } else if let Some(units) = params.units {
+    } else if let Some(units) = units {
         operator.set_quantity_units(operator::UnitSystem::from(units).quantity_units());
     }
     let result = OperatorDto::from(&operator);
@@ -1475,6 +1497,7 @@ fn operator_update(
     params: &OperatorUpdateParams,
 ) -> Result<Value, ApiError> {
     let mut operator = current(engine, &params.id, params.expected_version)?;
+    engine.check_locks(&[(LockableSetting::PlaceSearch, params.place_search)])?;
     if let Some(name) = &params.name {
         operator.name = clean_name(name)?;
     }
@@ -1933,6 +1956,7 @@ fn initialize(
             "plugins are run by the daemon. A connection cannot be one",
         ));
     }
+    engine.admit_agent(connection, kind.into())?;
     let default = admission::granted(kind.into(), &state.trust);
     let operator = default.len() == uxduck_core::domain::client::Capability::ALL.len();
     // The agent host inside the daemon is the only internal one.

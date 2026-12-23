@@ -419,7 +419,7 @@ impl Engine {
         }
     }
 
-    fn computer_of(&self, computer_id: &str) -> Option<(&Vehicle, &CompanionComputer)> {
+    pub(crate) fn computer_of(&self, computer_id: &str) -> Option<(&Vehicle, &CompanionComputer)> {
         self.state.vehicles.values().find_map(|vehicle| {
             vehicle
                 .companions

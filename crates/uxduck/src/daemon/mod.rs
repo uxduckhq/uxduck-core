@@ -476,7 +476,7 @@ async fn take_lock(lock: &std::fs::File) -> bool {
 /// The engine with its ports, in its task, and the agent host beside it.
 #[allow(
     clippy::too_many_lines,
-    reason = "one port after another, in the order they start, and the workers that answer the host"
+    reason = "one port after another, in the order they start, its policy files before anyone connects, and the workers that answer the host"
 )]
 fn start_engine(
     options: &DaemonOptions,
@@ -514,7 +514,7 @@ fn start_engine(
     let (camera_definition, camera_definitions) = tokio::sync::mpsc::unbounded_channel();
     let (offload, offloads) = tokio::sync::mpsc::unbounded_channel();
     let (picture, pictures) = tokio::sync::mpsc::unbounded_channel();
-    let engine = Engine::new(
+    let mut engine = Engine::new(
         EngineConfig {
             daemon_version: env!("CARGO_PKG_VERSION").into(),
             capabilities: DaemonCapabilities {
@@ -561,8 +561,14 @@ fn start_engine(
         },
         loaded,
     );
+    // This computer's policy files, before any client, plugin or agent
+    // connects (ADR-0068 M9, M10), and watched from now on (M12).
+    let policy_paths = crate::policy::paths();
+    let policies = crate::policy::read_all(&policy_paths);
+    engine.set_computer_policies(&policies);
     crate::logs::leave_out(engine.link_endpoints());
     let engine = EngineHandle::spawn(engine);
+    crate::policy::watch(engine.clone(), policy_paths, policies);
     tokio::spawn(crate::replay::work(replay_works, engine.clone()));
     tokio::spawn(crate::pictures::work(pictures, engine.clone()));
     tokio::spawn(crate::camera_definitions::work(

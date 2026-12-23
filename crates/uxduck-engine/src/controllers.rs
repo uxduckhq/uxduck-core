@@ -1774,6 +1774,12 @@ impl Engine {
             .filter(|c| self.routes_pilot_input(c))
             .and_then(|c| {
                 let vehicle_id = c.target.clone()?;
+                // What this computer's features let a controller drive
+                // (ADR-0068 M11).
+                let claimed_by = c.claim.as_ref().map(|claim| claim.client_id.as_str());
+                if !self.controller_may_drive(claimed_by, &vehicle_id) {
+                    return None;
+                }
                 let pilot_input_method = self.pilot_input_method(&vehicle_id);
                 Some(ControlRoute {
                     gripper: self.gripper_route(&vehicle_id, pilot_input_method),
@@ -2705,13 +2711,10 @@ impl Engine {
             force: false,
             override_preflight: Vec::new(),
         };
-        let error = match crate::commands::send_checked(
-            self,
-            connection,
-            params,
-            &[Capability::Control],
-            true,
-        ) {
+        let allowed = self.check_controller_command(connection, &params);
+        let error = match allowed.and_then(|()| {
+            crate::commands::send_checked(self, connection, params, &[Capability::Control], true)
+        }) {
             Ok((_, Some(receipt_id))) => {
                 self.controller_photo_asked(&controller.id, &receipt_id);
                 self.controller_command_sent(&controller.id, &receipt_id);

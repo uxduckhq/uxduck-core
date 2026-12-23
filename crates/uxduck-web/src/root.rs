@@ -23,6 +23,7 @@ use uxduck_core::domain::param_definitions::DefinitionSet;
 use uxduck_core::events::{Change, Event};
 use uxduck_core::policy::admission::Trust;
 use uxduck_engine::controller_input::{Controls, InputEvent, Report};
+use uxduck_engine::features::AccountLayer;
 use uxduck_engine::mavlink_inspect::{self, Inspector};
 use uxduck_engine::param_definitions::files;
 use uxduck_engine::param_definitions::{DefinitionsArrived, DefinitionsOrder, DefinitionsPort};
@@ -252,7 +253,7 @@ enum Call {
     /// Whether someone looks at where a vehicle's gimbals point (S406).
     WatchGimbals(String, bool),
     Journal(Write),
-    Turn(TurnRequest),
+    Turn(Box<TurnRequest>),
     CancelTurn(String),
     SteerTurn(String, u64, String, String, bool),
     StopSharing,
@@ -404,7 +405,7 @@ impl AgentPort for Agent {
         );
     }
     fn start_turn(&mut self, turn: TurnRequest) {
-        push(&self.0, Call::Turn(turn));
+        push(&self.0, Call::Turn(Box::new(turn)));
     }
     fn cancel_turn(&mut self, thread_id: &str) {
         push(&self.0, Call::CancelTurn(thread_id.to_owned()));
@@ -1271,6 +1272,16 @@ impl Browser {
                 .values()
                 .find_map(|account| account.hosted_models.clone()),
         );
+        // UXDuck Web has the account's layers only (ADR-0068 M9, M11).
+        self.engine
+            .set_account_policy(self.accounts.values().find_map(|account| {
+                Some(AccountLayer::of(
+                    account.features.as_ref()?,
+                    &features_keys(),
+                    account.account_id.as_deref()?,
+                    account.features_refused.clone(),
+                ))
+            }));
         let mut outputs: Vec<_> = agent_outputs.into_iter().map(Output::Agent).collect();
         outputs.extend(self.drain());
         outputs
@@ -1828,7 +1839,7 @@ impl Browser {
                     .get(&turn.connection)
                     .cloned()
                     .unwrap_or_default();
-                self.agents.start(&mut self.engine, turn, account, now);
+                self.agents.start(&mut self.engine, *turn, account, now);
             }
             Call::SteerTurn(thread, turn, item, text, share) => {
                 self.agents.steer(&thread, turn, item, text, share);
@@ -1937,6 +1948,18 @@ fn gamepad_frame(text: &str) -> Option<gamepads::Frame> {
         .ok()
         .filter(|n| n.method == gamepads::METHOD)
         .map(|n| n.params)
+}
+
+/// The API's keys for the account's features this build trusts, one per
+/// line of `UXDUCK_FEATURES_PUBLIC_KEY` (`cargo xtask web`).
+fn features_keys() -> Vec<String> {
+    option_env!("UXDUCK_FEATURES_PUBLIC_KEY")
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The release key this build trusts, if it was built with one.

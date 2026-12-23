@@ -116,6 +116,32 @@
     ],
     "settings": { "usageAnalytics": true }
   },
+  "features": {
+    "held": [
+      {
+        "id": "parameters",
+        "state": "view",
+        "reasons": [
+          {
+            "layer": "profile",
+            "state": "view",
+            "by": "Acme Aerial",
+            "profile": "Observer",
+            "contact": "@ana"
+          }
+        ]
+      }
+    ],
+    "account": {
+      "organization": "Acme Aerial",
+      "profile": "Observer",
+      "contact": "@ana",
+      "baselineVersion": 2,
+      "profileVersion": 3,
+      "changedBy": "ana",
+      "changedAt": "2026-11-15T11:59:00.000Z"
+    }
+  },
   "trace": [
     {
       "tsUs": 1789999999000000,

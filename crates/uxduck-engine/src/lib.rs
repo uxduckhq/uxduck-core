@@ -41,6 +41,7 @@ mod dialects;
 mod display;
 pub mod edge;
 mod engaged_sim_usage;
+pub mod features;
 pub mod feedback;
 pub mod finds;
 mod firmware_profiles;
@@ -330,6 +331,9 @@ struct Connection {
     /// The order it was admitted in or last said whether it is seen:
     /// `app/focus` brings forward the page seen last.
     seen: u64,
+    /// What this window previews (ADR-0068 M16), on top of what this
+    /// computer allows. Never journaled.
+    preview: Option<uxduck_contracts::dto::features::FeaturePreview>,
     /// Set when it is admitted as an agent outside UXDuck.
     outside: Option<OutsideAgent>,
     tool_session: Option<tool_tracing::ToolSession>,
@@ -530,6 +534,8 @@ pub struct Engine {
     plugin_layers: BTreeMap<String, BTreeMap<String, uxduck_contracts::dto::plugin::MapFeature>>,
     /// Connections that asked for plugin features, which get their changes.
     feature_watchers: std::collections::BTreeSet<ConnectionId>,
+    /// What this computer lets every client use (ADR-0068 M4).
+    features: features::FeatureSet,
     /// Each plugin's own items, those with no vehicle, by plugin and key
     /// (S101), as sent, with their rates (S104). Not journaled: a plugin
     /// produces them again when it runs.
@@ -770,6 +776,7 @@ impl Engine {
             plugin_connections: BTreeMap::new(),
             plugin_layers: BTreeMap::new(),
             feature_watchers: std::collections::BTreeSet::new(),
+            features: features::FeatureSet::default(),
             plugin_own_items: BTreeMap::new(),
             item_watchers: std::collections::BTreeSet::new(),
             plugin_usage: BTreeMap::new(),
@@ -902,6 +909,7 @@ impl Engine {
                 visible: false,
                 focused: false,
                 seen: 0,
+                preview: None,
                 outside: None,
                 tool_session: None,
             },
@@ -975,6 +983,7 @@ impl Engine {
         self.gimbals_unwatched_by(id);
         self.stop_finding_for(id);
         self.feature_watchers.remove(&id);
+        self.features.disconnected(id);
         self.item_watchers.remove(&id);
         self.location_disconnected(id);
         self.traffic_disconnected(id);
@@ -1018,6 +1027,9 @@ impl Engine {
                 .get(&id)
                 .is_some_and(|c| c.outside.is_some())
             && let (Some(request), Some(method)) = (parsed.id.clone(), parsed.method.as_deref())
+            // `uxduck mcp` reads what this computer allows as it
+            // connects (S448), which is not a tool call.
+            && method != "features/get"
         {
             self.tool_started(id, request, method);
         }

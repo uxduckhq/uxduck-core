@@ -1,0 +1,310 @@
+{
+  "method": "features/changed",
+  "params": {
+    "features": [
+      {
+        "id": "ai-chat",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "ai-hosted",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "ai-own-plan",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "ai-mcp",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "voice",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "sync",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "cloud-logbook",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "watch-links",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "sharing",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "feedback",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "online-search",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "parameters",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "tuning",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "vehicle-setup",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "vehicle-files",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "firmware",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "companion-computers",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "inspector",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "cockpit",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "controllers",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "missions",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "real-vehicles",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "simulation",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "plugins",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "links",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "operators",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      },
+      {
+        "id": "logbook",
+        "state": "off",
+        "reasons": [
+          {
+            "layer": "computer",
+            "state": "off",
+            "file": "/etc/uxduck/policy.json"
+          }
+        ]
+      }
+    ],
+    "files": [
+      {
+        "path": "/etc/uxduck/policy.json",
+        "error": "line 3, column 5: expected `,` or `}`"
+      }
+    ]
+  }
+}

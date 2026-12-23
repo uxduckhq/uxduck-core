@@ -1,0 +1,150 @@
+{
+  "features": [
+    {
+      "id": "ai-chat",
+      "state": "on"
+    },
+    {
+      "id": "ai-hosted",
+      "state": "on"
+    },
+    {
+      "id": "ai-own-plan",
+      "state": "on"
+    },
+    {
+      "id": "ai-mcp",
+      "state": "on"
+    },
+    {
+      "id": "voice",
+      "state": "on"
+    },
+    {
+      "id": "sync",
+      "state": "on"
+    },
+    {
+      "id": "cloud-logbook",
+      "state": "on"
+    },
+    {
+      "id": "watch-links",
+      "state": "on"
+    },
+    {
+      "id": "sharing",
+      "state": "on"
+    },
+    {
+      "id": "feedback",
+      "state": "on"
+    },
+    {
+      "id": "online-search",
+      "state": "on"
+    },
+    {
+      "id": "parameters",
+      "state": "view",
+      "reasons": [
+        {
+          "layer": "preview",
+          "state": "view",
+          "by": "Acme Aerial",
+          "profile": "Trainee"
+        }
+      ]
+    },
+    {
+      "id": "tuning",
+      "state": "view",
+      "reasons": [
+        {
+          "layer": "preview",
+          "state": "view",
+          "by": "Acme Aerial",
+          "profile": "Trainee",
+          "needs": "parameters"
+        }
+      ]
+    },
+    {
+      "id": "vehicle-setup",
+      "state": "on"
+    },
+    {
+      "id": "vehicle-files",
+      "state": "on"
+    },
+    {
+      "id": "firmware",
+      "state": "on"
+    },
+    {
+      "id": "companion-computers",
+      "state": "on"
+    },
+    {
+      "id": "inspector",
+      "state": "on"
+    },
+    {
+      "id": "cockpit",
+      "state": "on"
+    },
+    {
+      "id": "controllers",
+      "state": "on"
+    },
+    {
+      "id": "missions",
+      "state": "on"
+    },
+    {
+      "id": "real-vehicles",
+      "state": "off",
+      "reasons": [
+        {
+          "layer": "preview",
+          "state": "off",
+          "by": "Acme Aerial",
+          "profile": "Trainee"
+        }
+      ]
+    },
+    {
+      "id": "simulation",
+      "state": "on"
+    },
+    {
+      "id": "plugins",
+      "state": "on"
+    },
+    {
+      "id": "links",
+      "state": "on"
+    },
+    {
+      "id": "operators",
+      "state": "on"
+    },
+    {
+      "id": "logbook",
+      "state": "on"
+    }
+  ],
+  "preview": {
+    "kind": "profile",
+    "name": "Trainee",
+    "organization": {
+      "id": "organization-acme",
+      "name": "Acme Aerial"
+    },
+    "profileId": "profile-trainee",
+    "states": {
+      "parameters": "view",
+      "real-vehicles": "off"
+    }
+  }
+}

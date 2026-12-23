@@ -154,6 +154,12 @@ pub enum AccountAction {
     SharedPlugin {
         token: String,
     },
+    /// Who there is to preview in an organisation, and one target's states (ADR-0068
+    /// M16): a `OrganizationPreview`.
+    Preview {
+        organization: String,
+        target: Option<uxduck_contracts::dto::features::PreviewTarget>,
+    },
     /// A watch link for this computer (S95): a `WatchLinkCreateResult`.
     CreateWatchLink {
         device: String,
@@ -194,6 +200,11 @@ pub trait AccountPort: Send {
     /// The native host's cached association; this is not a new identity claim.
     fn initial_state(&self) -> AccountState {
         AccountState::default()
+    }
+    /// The account's layers the host kept, applied before anything else
+    /// so a start offline never adds a feature (ADR-0068 M12).
+    fn initial_features(&self) -> Option<crate::features::AccountLayer> {
+        None
     }
     fn request(&mut self, order: AccountOrder);
     /// Discards a shared flight's temporary file once replay has read it.
@@ -291,6 +302,10 @@ fn action_of(engine: &Engine, request: ClientRequest) -> Result<AccountAction, A
             }
         }
         ClientRequest::AccountDeleteShared(_) => AccountAction::DeleteShared,
+        ClientRequest::AccountPreview(p) => AccountAction::Preview {
+            organization: p.organization,
+            target: p.target,
+        },
         _ => return Err(ApiError::new(ErrorKind::Internal, "not an account method")),
     })
 }
@@ -316,6 +331,7 @@ pub(crate) fn handle(
             | AccountAction::Shared
             | AccountAction::SentFeedback
             | AccountAction::Sessions
+            | AccountAction::Preview { .. }
     ) {
         Capability::Read
     } else {
@@ -480,6 +496,7 @@ impl Engine {
     /// Where account calls go; accounts are unavailable until the root sets it.
     pub fn set_account(&mut self, port: Box<dyn AccountPort>) {
         self.set_account_identity(port.initial_state());
+        self.set_account_policy(port.initial_features());
         self.account = Some(port);
     }
 

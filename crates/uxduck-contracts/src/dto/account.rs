@@ -77,6 +77,26 @@ pub struct AccountState {
     /// none if it never has; unknown from an older API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terms_version: Option<String>,
+    /// The organisation the account is in, at most one (S449, ADR-0068 M5); none
+    /// when it is in none or from an older API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<AccountOrganization>,
+    /// UXDuck staff (S453, ADR-0068 M17), as `/v1/me` says: Settings ›
+    /// Account offers Dashboard › Staff. Never an organisation's role. The API checks
+    /// it again on every staff request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub staff: bool,
+}
+
+/// The account's organisation and its role there, as `/v1/me` gives it (S449).
+/// Settings › Account names it, and offers its Owners and Admins Organisation admin.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountOrganization {
+    pub id: String,
+    pub name: String,
+    /// `owner`, `admin` or `member`.
+    pub role: String,
 }
 
 /// Recorded telemetry logs stored in this account, without session credentials.

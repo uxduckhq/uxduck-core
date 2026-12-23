@@ -287,6 +287,140 @@ pub struct Settings {
     pub trash_imported_logs: bool,
 }
 
+/// A setting with a stricter side (ADR-0068 M8, ADR-0013 P2, P3), which a
+/// organisation's baseline or profile, or a computer's policy file, locks to that
+/// side. Each is a switch whose stricter side is off: while it is locked
+/// UXDuck holds it off and `settings/update` (`operator/update` for place
+/// search) refuses turning it on. Every other setting can only have a
+/// organisation's default.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum LockableSetting {
+    /// [`Settings::usage_analytics`].
+    UsageAnalytics,
+    /// [`Settings::share_conversations`].
+    ShareConversations,
+    /// [`Settings::share_flight_data`].
+    ShareFlightData,
+    /// [`Settings::live_sharing`] (ADR-0048).
+    LiveSharing,
+    /// [`Settings::include_beta`].
+    BetaReleases,
+    /// Each operator's `placeSearch`.
+    PlaceSearch,
+}
+
+/// A lockable setting as the protocol's `LOCKABLE_SETTINGS` and the
+/// dashboard list it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LockableSettingInfo {
+    pub id: LockableSetting,
+    pub title: String,
+    /// The field it locks: in [`Settings`], or in each operator.
+    pub field: String,
+    pub per_operator: bool,
+    /// The side a lock holds it at.
+    pub locked: bool,
+}
+
+impl LockableSetting {
+    pub const ALL: [Self; 6] = [
+        Self::UsageAnalytics,
+        Self::ShareConversations,
+        Self::ShareFlightData,
+        Self::LiveSharing,
+        Self::BetaReleases,
+        Self::PlaceSearch,
+    ];
+
+    /// Its id in a policy file, the API's copy and `uxduck features`.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::UsageAnalytics => "usage-analytics",
+            Self::ShareConversations => "share-conversations",
+            Self::ShareFlightData => "share-flight-data",
+            Self::LiveSharing => "live-sharing",
+            Self::BetaReleases => "beta-releases",
+            Self::PlaceSearch => "place-search",
+        }
+    }
+
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::UsageAnalytics => "Usage analytics",
+            Self::ShareConversations => "Sharing chats with UXDuck",
+            Self::ShareFlightData => "Sharing flight data",
+            Self::LiveSharing => "Live sharing from this computer",
+            Self::BetaReleases => "Beta releases",
+            Self::PlaceSearch => "Online place search",
+        }
+    }
+
+    /// The field it locks, as the wire names it.
+    #[must_use]
+    pub const fn field(self) -> &'static str {
+        match self {
+            Self::UsageAnalytics => "usageAnalytics",
+            Self::ShareConversations => "shareConversations",
+            Self::ShareFlightData => "shareFlightData",
+            Self::LiveSharing => "liveSharing",
+            Self::BetaReleases => "includeBeta",
+            Self::PlaceSearch => "placeSearch",
+        }
+    }
+
+    /// Whether each operator has it, rather than the daemon's settings.
+    #[must_use]
+    pub const fn per_operator(self) -> bool {
+        matches!(self, Self::PlaceSearch)
+    }
+
+    /// Its stricter side, which a lock holds it at.
+    #[must_use]
+    pub const fn stricter(self) -> bool {
+        match self {
+            Self::UsageAnalytics
+            | Self::ShareConversations
+            | Self::ShareFlightData
+            | Self::LiveSharing
+            | Self::BetaReleases
+            | Self::PlaceSearch => false,
+        }
+    }
+
+    #[must_use]
+    pub fn info(self) -> LockableSettingInfo {
+        LockableSettingInfo {
+            id: self,
+            title: self.title().to_owned(),
+            field: self.field().to_owned(),
+            per_operator: self.per_operator(),
+            locked: self.stricter(),
+        }
+    }
+
+    /// The setting with this id.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|setting| setting.id() == id)
+    }
+}
+
+/// Every lockable setting: what `uxduck features` and the protocol's
+/// `LOCKABLE_SETTINGS` list.
+#[must_use]
+pub fn lockable_settings() -> Vec<LockableSettingInfo> {
+    LockableSetting::ALL
+        .into_iter()
+        .map(LockableSetting::info)
+        .collect()
+}
+
 const fn on() -> bool {
     true
 }
@@ -820,4 +954,44 @@ pub struct TrafficSite {
     pub longitude_e7: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub altitude_m: Option<i32>,
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a test")]
+    use super::*;
+
+    /// Each lockable setting is a switch on the wire, in the daemon's
+    /// settings or each operator's, and declares its stricter side (M8).
+    #[test]
+    fn every_lockable_setting_names_a_switch_with_a_stricter_side() {
+        let settings = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+        let operator =
+            serde_json::to_value(schemars::schema_for!(crate::dto::operator::Operator)).unwrap();
+        for setting in LockableSetting::ALL {
+            let schema = if setting.per_operator() {
+                &operator
+            } else {
+                &settings
+            };
+            let kind = &schema["properties"][setting.field()]["type"];
+            let switch = kind == "boolean"
+                || kind
+                    .as_array()
+                    .is_some_and(|kinds| kinds.iter().any(|k| k == "boolean"));
+            assert!(
+                switch,
+                "{} names {}, not a switch",
+                setting.id(),
+                setting.field()
+            );
+            assert_eq!(LockableSetting::from_id(setting.id()), Some(setting));
+            assert_eq!(serde_json::to_value(setting).unwrap(), setting.id());
+            assert!(
+                !setting.stricter(),
+                "a lock never turns {} on",
+                setting.id()
+            );
+        }
+    }
 }

@@ -27,6 +27,47 @@ export type AccountEnvironmentState = {
     selected?: AccountEnvironment | null;
 };
 
+/**
+ * The account's layers in force (M4, M11, M15): the home organisation's baseline
+ * and the person's profile there, from the API's signed copy.
+ */
+export type AccountFeatures = {
+    /**
+     * The baseline's version in force (M17).
+     */
+    baselineVersion?: number | null;
+    /**
+     * When, as an RFC 3339 instant.
+     */
+    changedAt?: string | null;
+    /**
+     * Who made the latest change that reached the person, by username (M15).
+     */
+    changedBy?: string | null;
+    /**
+     * Who to ask: the organisation's Owners and Admins by username (P18).
+     */
+    contact?: string | null;
+    /**
+     * Why the API's copy could not be used. Until a copy that checks out
+     * comes, every feature but the floor is Off, as for a policy file that
+     * cannot be read (M10).
+     */
+    error?: string | null;
+    /**
+     * The home organisation, as people see it. Absent for an account in no organisation.
+     */
+    organization?: string | null;
+    /**
+     * The person's profile there.
+     */
+    profile?: string | null;
+    /**
+     * The profile's version in force (M17).
+     */
+    profileVersion?: number | null;
+};
+
 export type AccountFeedbackAddition = {
     at: number;
     files: Array<string>;
@@ -93,6 +134,54 @@ export type AccountFlights = {
  */
 export type AccountNameParams = {
     name: string;
+};
+
+/**
+ * The account's organisation and its role there, as `/v1/me` gives it (S449).
+ * Settings › Account names it, and offers its Owners and Admins Organisation admin.
+ */
+export type AccountOrganization = {
+    id: string;
+    name: string;
+    /**
+     * `owner`, `admin` or `member`.
+     */
+    role: string;
+};
+
+/**
+ * What `/v1/me` signs (M11): the account's layers as the API resolved
+ * them, kept with the account and used offline.
+ */
+export type AccountPolicy = {
+    /**
+     * The account it is for.
+     */
+    account: string;
+    /**
+     * When the API resolved it, as an RFC 3339 instant.
+     */
+    issuedAt: string;
+    /**
+     * The home organisation, or none.
+     */
+    organization?: OrganizationPolicy | null;
+    /**
+     * `uxduck.features/1`.
+     */
+    schema: string;
+};
+
+/**
+ * `account/preview`: who there is to preview in an organisation, and the states of
+ * one of its profiles, members or a visitor, from the API (M16).
+ */
+export type AccountPreviewParams = {
+    organization: string;
+    /**
+     * What to preview. Without it, only who there is to preview.
+     */
+    target?: PreviewTarget | null;
 };
 
 /**
@@ -220,6 +309,11 @@ export type AccountState = {
      */
     operatorId?: string | null;
     /**
+     * The organisation the account is in, at most one (S449, ADR-0068 M5); none
+     * when it is in none or from an older API.
+     */
+    organization?: AccountOrganization | null;
+    /**
      * This account owns the computer's shared cloud dataset. A different
      * person's sign-in must never transfer the existing dataset.
      */
@@ -234,6 +328,12 @@ export type AccountState = {
      * once. Unknown from an older API, which asks nothing.
      */
     sourceAnswered?: boolean | null;
+    /**
+     * UXDuck staff (S453, ADR-0068 M17), as `/v1/me` says: Settings ›
+     * Account offers Dashboard › Staff. Never an organisation's role. The API checks
+     * it again on every staff request.
+     */
+    staff?: boolean;
     /**
      * The Terms of Service version the account last agreed to (ADR-0047),
      * none if it never has; unknown from an older API.
@@ -1546,6 +1646,34 @@ export type BundleDaemon = {
     settings: unknown;
     uptimeS: number;
     vehicles: Array<BundleVehicle>;
+};
+
+/**
+ * What the window a report was sent from could use (S453, ADR-0068 M17):
+ * each feature below On with every layer's reasons, and the account's
+ * organisation, profile and the versions in force, so a report of "I can't find
+ * Parameters" carries its answer. A policy file's path stays on the
+ * computer: a reason names the computer's layer without it.
+ */
+export type BundleFeatures = {
+    /**
+     * The account's layers in force, while signed in.
+     */
+    account?: AccountFeatures | null;
+    /**
+     * Each feature below On, in the order `uxduck features` lists them.
+     * One not listed was On.
+     */
+    held?: Array<FeatureStatus>;
+    /**
+     * What the window previewed (M16).
+     */
+    preview?: FeaturePreview | null;
+    /**
+     * Removals waiting for the last armed real vehicle to land (M12), each
+     * as it will be.
+     */
+    waiting?: Array<FeatureStatus>;
 };
 
 /**
@@ -3332,6 +3460,14 @@ export type ClientNotification = {
 };
 
 /**
+ * `client/preview`: what this window previews from now on, or none to end
+ * the preview (M16).
+ */
+export type ClientPreviewParams = {
+    preview?: FeaturePreview | null;
+};
+
+/**
  * A client identity and what it may do, remembered across connections.
  */
 export type ClientRecord = {
@@ -4704,6 +4840,15 @@ export type ClientRequest = {
 } | {
     method: 'feedback/add';
     params: FeedbackAddParams;
+} | {
+    method: 'features/get';
+    params: Empty;
+} | {
+    method: 'client/preview';
+    params: ClientPreviewParams;
+} | {
+    method: 'account/preview';
+    params: AccountPreviewParams;
 } | {
     method: 'telemetry/calculate';
     params: TelemetryCalculateParams;
@@ -7378,11 +7523,20 @@ export type ErrorData = {
      * For `version-conflict`: the entity's current version.
      */
     currentVersion?: number | null;
+    /**
+     * For `feature-off`: the feature, its state and who holds it.
+     */
+    feature?: FeatureStatus | null;
     kind: ErrorKind;
     /**
      * For `update-required`: the oldest client version the daemon accepts.
      */
     minClientVersion?: string | null;
+    /**
+     * For `feature-off` on a locked setting (ADR-0068 M8): the lock and
+     * who holds it.
+     */
+    setting?: SettingLock | null;
     /**
      * For a listener given another device's address: the address to listen
      * on instead, `0.0.0.0`.
@@ -7411,7 +7565,7 @@ export type ErrorFrame = {
 /**
  * Every error the daemon returns, with its stable code.
  */
-export type ErrorKind = 'parse-error' | 'invalid-request' | 'method-not-found' | 'invalid-params' | 'internal' | 'not-initialized' | 'already-initialized' | 'update-required' | 'capability-denied' | 'not-found' | 'version-conflict' | 'invalid-value' | 'busy' | 'port-in-use' | 'confirmation-required';
+export type ErrorKind = 'parse-error' | 'invalid-request' | 'method-not-found' | 'invalid-params' | 'internal' | 'not-initialized' | 'already-initialized' | 'update-required' | 'capability-denied' | 'not-found' | 'version-conflict' | 'invalid-value' | 'busy' | 'port-in-use' | 'confirmation-required' | 'feature-off';
 
 /**
  * A log that could not be imported, and why (S457).
@@ -7429,6 +7583,178 @@ export type FailedLog = {
  * A part of the app, counted when it is opened.
  */
 export type Feature = 'map' | 'vehicle_panel' | 'vehicles' | 'parameters' | 'mission' | 'controllers' | 'search' | 'plugins' | 'chat_manager' | 'flights' | 'missions' | 'map_3d' | 'globe' | 'history' | 'camera' | 'instruments' | 'flight_display' | 'get_started' | 'mavlink_inspector' | 'settings' | 'practice' | 'places' | 'ducky' | 'airspace';
+
+/**
+ * How people choose features: turning a group off turns off each of its
+ * features, and a policy stores the features (M2).
+ */
+export type FeatureGroup = 'ai' | 'cloud-and-sharing' | 'vehicle-configuration' | 'flight' | 'extending-and-wiring' | 'this-computer';
+
+/**
+ * A group with its features, in the order people read them.
+ */
+export type FeatureGroupInfo = {
+    features: Array<FeatureInfo>;
+    id: FeatureGroup;
+    title: string;
+};
+
+/**
+ * A named part of UXDuck that a policy can turn off (M2). `FeatureId` on
+ * the wire, beside analytics' own `Feature`.
+ */
+export type FeatureId = 'ai-chat' | 'ai-hosted' | 'ai-own-plan' | 'ai-mcp' | 'voice' | 'sync' | 'cloud-logbook' | 'watch-links' | 'sharing' | 'feedback' | 'online-search' | 'parameters' | 'tuning' | 'vehicle-setup' | 'vehicle-files' | 'firmware' | 'companion-computers' | 'inspector' | 'cockpit' | 'controllers' | 'missions' | 'real-vehicles' | 'simulation' | 'plugins' | 'links' | 'operators' | 'logbook';
+
+/**
+ * One feature as `uxduck features --json` and the protocol list it.
+ */
+export type FeatureInfo = {
+    /**
+     * What it covers, in a line.
+     */
+    covers: string;
+    group: FeatureGroup;
+    id: FeatureId;
+    /**
+     * The features it needs: one that is off turns this one off too.
+     */
+    needs?: Array<FeatureId>;
+    title: string;
+    /**
+     * What View only offers. Absent where the feature is only On or Off.
+     */
+    viewOnly?: string | null;
+};
+
+/**
+ * A layer that holds features below On (M4), in the order they are told:
+ * the home organisation's baseline, its profile for the person, this computer's
+ * policy file, and Preview as in one window (M16).
+ */
+export type FeatureLayer = 'baseline' | 'profile' | 'computer' | 'preview';
+
+/**
+ * Preview as (M16): UXDuck in one window as a profile, a member, a
+ * visitor or a signed-out person would see it. It is applied on top of the
+ * previewer's own set, so it only removes, it ends with Exit or the
+ * window, and it is never stored. It uses nobody else's session, operators,
+ * chats or data: UXDuck still acts as the previewer.
+ */
+export type FeaturePreview = {
+    kind: PreviewKind;
+    /**
+     * Who, as people see them: "Trainee", "@bob", "Visitors" or "Signed
+     * out".
+     */
+    name: string;
+    /**
+     * The organisation, for all but Signed out.
+     */
+    organization?: PreviewOrganization | null;
+    /**
+     * The profile it shows, a member's own for a member, for Edit this
+     * profile.
+     */
+    profileId?: string | null;
+    /**
+     * What it holds below On, by feature id. A feature it does not name,
+     * or names On, keeps the previewer's own state. Signed out's are
+     * UXDuck's own, whatever is sent.
+     */
+    states?: {
+        [key: string]: FeatureState;
+    };
+};
+
+/**
+ * One layer that holds a feature below On, and who to ask (M4).
+ */
+export type FeatureReason = {
+    /**
+     * Who holds it, as people see it, such as "Acme Aerial". Absent where
+     * the layer does not say, as in a policy file that could not be read
+     * or an organisation's copy that could not be checked.
+     */
+    by?: string | null;
+    /**
+     * Who to ask, as the layer names them.
+     */
+    contact?: string | null;
+    /**
+     * The policy file, for the computer's layer.
+     */
+    file?: string | null;
+    layer: FeatureLayer;
+    /**
+     * Held because a feature it needs is held: that feature, whose layer
+     * this names (M1).
+     */
+    needs?: FeatureId | null;
+    /**
+     * The profile's name, for a profile's layer, such as "Observer".
+     */
+    profile?: string | null;
+    /**
+     * What that layer holds it at.
+     */
+    state: FeatureState;
+};
+
+/**
+ * A feature's state (M3): On as today, View only with its reads and none
+ * of its writes, or Off. Off is stricter than View only, and View only than
+ * On, so the strictest of several layers is the greatest.
+ */
+export type FeatureState = 'on' | 'view' | 'off';
+
+/**
+ * A feature's state on this computer, with every layer that holds it below
+ * On.
+ */
+export type FeatureStatus = {
+    id: FeatureId;
+    /**
+     * Empty when it is On.
+     */
+    reasons?: Array<FeatureReason>;
+    state: FeatureState;
+};
+
+/**
+ * What this computer lets every client use (M4, M11): `features/get` and
+ * `features/changed`.
+ */
+export type Features = {
+    /**
+     * The account's layers in force, while signed in with a copy from the
+     * API (M11).
+     */
+    account?: AccountFeatures | null;
+    /**
+     * Every feature, in the order `uxduck features` lists them.
+     */
+    features: Array<FeatureStatus>;
+    /**
+     * The policy files in force, the system's first.
+     */
+    files?: Array<PolicyFile>;
+    /**
+     * The settings locked to their stricter side (M8), each with every
+     * layer that locks it. A new lock waits while a real vehicle is armed,
+     * as a removal does (M12), and a lifted one applies at once.
+     */
+    locks?: Array<SettingLock>;
+    /**
+     * What this connection previews (M16). What it holds is in `features`,
+     * as reasons of the `preview` layer.
+     */
+    preview?: FeaturePreview | null;
+    /**
+     * Features a change removes, held while a real vehicle is armed and
+     * applied when the last one disarms (M12), each as it will be.
+     */
+    waiting?: Array<FeatureStatus>;
+};
 
 export type Feedback = {
     comment?: string | null;
@@ -7491,6 +7817,12 @@ export type FeedbackBundle = {
      */
     daemon?: BundleDaemon | null;
     errors?: Array<PageError>;
+    /**
+     * Why a feature was not On in the window it was sent from (S453,
+     * ADR-0068 M17). Absent with nothing installed and from an older
+     * UXDuck.
+     */
+    features?: BundleFeatures | null;
     /**
      * What UXDuck left out of this report to fit what its servers take:
      * how much of each part, and from when to when. Absent when all of it
@@ -11406,6 +11738,34 @@ export type LocationStatus = {
     state: LocationState;
 };
 
+/**
+ * A setting with a stricter side (ADR-0068 M8, ADR-0013 P2, P3), which a
+ * organisation's baseline or profile, or a computer's policy file, locks to that
+ * side. Each is a switch whose stricter side is off: while it is locked
+ * UXDuck holds it off and `settings/update` (`operator/update` for place
+ * search) refuses turning it on. Every other setting can only have a
+ * organisation's default.
+ */
+export type LockableSetting = 'usage-analytics' | 'share-conversations' | 'share-flight-data' | 'live-sharing' | 'beta-releases' | 'place-search';
+
+/**
+ * A lockable setting as the protocol's `LOCKABLE_SETTINGS` and the
+ * dashboard list it.
+ */
+export type LockableSettingInfo = {
+    /**
+     * The field it locks: in [`Settings`], or in each operator.
+     */
+    field: string;
+    id: LockableSetting;
+    /**
+     * The side a lock holds it at.
+     */
+    locked: boolean;
+    perOperator: boolean;
+    title: string;
+};
+
 export type LogArmings = {
     total: number;
     withAirTime: number;
@@ -13104,6 +13464,87 @@ export type OperatorUpdateParams = {
      * Every vehicle's chosen layout; replaces the ones saved.
      */
     vehicleTelemetry?: Array<VehicleTelemetryChoice> | null;
+};
+
+/**
+ * An organisation's defaults for settings with no stricter side (M8), applied once
+ * to a new operator, who changes them after that.
+ */
+export type OrganizationDefaults = {
+    /**
+     * Metric or imperial, for every quantity.
+     */
+    units?: UnitSystem | null;
+};
+
+/**
+ * One of an organisation's layers in the API's copy: its version, the states it
+ * sets by feature id, the settings it locks (M8) and, for the baseline,
+ * its defaults. An id this build does not know is not in it.
+ */
+export type OrganizationLayer = {
+    /**
+     * What a new operator starts with (M8).
+     */
+    defaults?: OrganizationDefaults;
+    /**
+     * The settings it locks to their stricter side, by id.
+     */
+    locks?: Array<string>;
+    states?: {
+        [key: string]: FeatureState;
+    };
+    version: number;
+};
+
+/**
+ * The home organisation in the API's copy (M5, M7).
+ */
+export type OrganizationPolicy = {
+    baseline: OrganizationLayer;
+    /**
+     * When, as an RFC 3339 instant.
+     */
+    changedAt?: string | null;
+    /**
+     * Who made the latest change that reached the person, by username.
+     */
+    changedBy?: string | null;
+    /**
+     * Who to ask: the organisation's Owners and Admins by username (P18).
+     */
+    contact?: string | null;
+    id: string;
+    name: string;
+    profile: OrganizationProfileLayer;
+};
+
+/**
+ * What `/v1/organizations/:organization/preview` answers (M16): who there is to preview,
+ * and the preview asked for. Read only, for the organisation's Owners and Admins
+ * and for staff.
+ */
+export type OrganizationPreview = {
+    members: Array<PreviewChoice>;
+    organization: PreviewOrganization;
+    preview?: FeaturePreview | null;
+    profiles: Array<PreviewChoice>;
+};
+
+/**
+ * The person's profile in the API's copy.
+ */
+export type OrganizationProfileLayer = {
+    id: string;
+    /**
+     * The settings it locks to their stricter side, by id (M8).
+     */
+    locks?: Array<string>;
+    name: string;
+    states?: {
+        [key: string]: FeatureState;
+    };
+    version: number;
 };
 
 /**
@@ -15261,6 +15702,26 @@ export type PluginUsageResult = {
 };
 
 /**
+ * A policy file this computer reads (M9, M10).
+ */
+export type PolicyFile = {
+    /**
+     * Who to ask, as it names them.
+     */
+    contact?: string | null;
+    /**
+     * Why it could not be read or used. Until it can, every feature but
+     * the floor is Off (M10).
+     */
+    error?: string | null;
+    /**
+     * The organisation it names, as people see it.
+     */
+    organization?: string | null;
+    path: string;
+};
+
+/**
  * A position of an axis, such as a switch's, that sends a command when the
  * axis moves into it (within 0.1 of `at`).
  */
@@ -15636,6 +16097,50 @@ export type Presence = 'online' | 'stale' | 'offline';
 export type PresetSettings = {
     preset: PicturePreset;
     settings: PictureSettings;
+};
+
+/**
+ * One of an organisation's profiles or members to preview.
+ */
+export type PreviewChoice = {
+    id: string;
+    /**
+     * A profile's name, or a member's username as `@bob`.
+     */
+    name: string;
+    /**
+     * A member's profile.
+     */
+    profile?: string | null;
+};
+
+/**
+ * Who a window previews (M16): an organisation's baseline, one of its profiles, one
+ * of its members, a visitor to it, or anyone signed out.
+ */
+export type PreviewKind = 'baseline' | 'profile' | 'member' | 'visitor' | 'signed-out';
+
+/**
+ * The organisation a preview is of.
+ */
+export type PreviewOrganization = {
+    id: string;
+    name: string;
+};
+
+/**
+ * What `account/preview` asks the API to preview of an organisation.
+ */
+export type PreviewTarget = {
+    kind: 'baseline';
+} | {
+    id: string;
+    kind: 'profile';
+} | {
+    id: string;
+    kind: 'member';
+} | {
+    kind: 'visitor';
 };
 
 /**
@@ -17074,6 +17579,9 @@ export type ServerNotification = {
 } | {
     method: 'replay';
     params: ReplayState;
+} | {
+    method: 'features/changed';
+    params: Features;
 };
 
 /**
@@ -17091,6 +17599,19 @@ export type SetChoice = {
     type: 'set';
 } | {
     type: 'none';
+};
+
+/**
+ * A setting locked to its stricter side (M8), and every layer that locks
+ * it, each reason's state Off.
+ */
+export type SettingLock = {
+    id: LockableSetting;
+    reasons: Array<FeatureReason>;
+    /**
+     * The value it is held at.
+     */
+    value: boolean;
 };
 
 /**
@@ -17928,6 +18449,19 @@ export type SignInFrom = 'settings' | 'composer';
  * How checking a sign-in code ended.
  */
 export type SignInOutcome = 'signed_in' | 'refused' | 'failed';
+
+/**
+ * The API's copy of the account's layers as it was signed: the payload's
+ * exact text and its minisign signature (Ed25519), which the daemon and
+ * UXDuck Web check with the key built into them before using it.
+ */
+export type SignedFeatures = {
+    /**
+     * An [`AccountPolicy`] as JSON.
+     */
+    payload: string;
+    signature: string;
+};
 
 /**
  * What a link's vehicles' frames say of signing.

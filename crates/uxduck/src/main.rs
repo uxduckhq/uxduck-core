@@ -39,6 +39,7 @@ mod paths;
 mod pictures;
 mod places;
 mod plugin_bundle;
+mod policy;
 mod ports;
 mod receiver_stick;
 mod replay;

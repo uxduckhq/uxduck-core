@@ -1,0 +1,32 @@
+{
+  "organization": {
+    "id": "organization-acme",
+    "name": "Acme Aerial"
+  },
+  "profiles": [
+    {
+      "id": "profile-pilot",
+      "name": "Pilot"
+    },
+    {
+      "id": "profile-observer",
+      "name": "Observer"
+    },
+    {
+      "id": "profile-trainee",
+      "name": "Trainee"
+    }
+  ],
+  "members": [
+    {
+      "id": "member-ana",
+      "name": "@ana",
+      "profile": "Pilot"
+    },
+    {
+      "id": "member-bob",
+      "name": "@bob",
+      "profile": "Observer"
+    }
+  ]
+}

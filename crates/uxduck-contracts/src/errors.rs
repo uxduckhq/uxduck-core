@@ -5,6 +5,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::dto::features::{Access, FeatureStatus, SettingLock};
+
 /// Every error the daemon returns, with its stable code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -43,6 +45,10 @@ pub enum ErrorKind {
     /// (its offline behaviour is `warn`), or before it takes a gimbal from
     /// whoever has it (S406). `-32009`.
     ConfirmationRequired,
+    /// A feature this computer turned off, or a View only feature's write
+    /// (ADR-0068 M11). No approval grants it. The data names the feature
+    /// and who holds it. `-32010`.
+    FeatureOff,
 }
 
 impl ErrorKind {
@@ -64,10 +70,11 @@ impl ErrorKind {
             Self::Busy => -32007,
             Self::PortInUse => -32008,
             Self::ConfirmationRequired => -32009,
+            Self::FeatureOff => -32010,
         }
     }
 
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::ParseError,
         Self::InvalidRequest,
         Self::MethodNotFound,
@@ -83,6 +90,7 @@ impl ErrorKind {
         Self::Busy,
         Self::PortInUse,
         Self::ConfirmationRequired,
+        Self::FeatureOff,
     ];
 }
 
@@ -93,7 +101,7 @@ pub struct ErrorData {
     pub kind: ErrorKind,
     /// For `update-required`: the oldest client version the daemon accepts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_client_version: Option<String>,
+    pub min_client_version: Option<Box<str>>,
     /// For `version-conflict`: the entity's current version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "crate::safe::optional_integer")]
@@ -101,11 +109,18 @@ pub struct ErrorData {
     /// For a listener given another device's address: the address to listen
     /// on instead, `0.0.0.0`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub suggested_host: Option<String>,
+    pub suggested_host: Option<Box<str>>,
     /// A saved connection whose active endpoint conflicts with this request.
     /// Clients can offer to show it without interpreting the error message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflicting_link_id: Option<Box<str>>,
+    /// For `feature-off`: the feature, its state and who holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<Box<FeatureStatus>>,
+    /// For `feature-off` on a locked setting (ADR-0068 M8): the lock and
+    /// who holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<Box<SettingLock>>,
 }
 
 /// The JSON-RPC error object.
@@ -129,8 +144,27 @@ impl ApiError {
                 current_version: None,
                 suggested_host: None,
                 conflicting_link_id: None,
+                feature: None,
+                setting: None,
             },
         }
+    }
+
+    /// The refusal of a request a feature does not allow (M11), in the
+    /// words the app uses for it.
+    #[must_use]
+    pub fn feature_off(status: FeatureStatus, access: Access) -> Self {
+        let mut error = Self::new(ErrorKind::FeatureOff, status.refusal(access));
+        error.data.feature = Some(Box::new(status));
+        error
+    }
+
+    /// The refusal of a change to a locked setting (M8), with `feature-off`.
+    #[must_use]
+    pub fn setting_locked(lock: SettingLock) -> Self {
+        let mut error = Self::new(ErrorKind::FeatureOff, lock.refusal());
+        error.data.setting = Some(Box::new(lock));
+        error
     }
 
     #[must_use]

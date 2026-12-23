@@ -1,0 +1,18 @@
+{
+  "method": "client/preview",
+  "params": {
+    "preview": {
+      "kind": "profile",
+      "name": "Trainee",
+      "organization": {
+        "id": "organization-acme",
+        "name": "Acme Aerial"
+      },
+      "profileId": "profile-trainee",
+      "states": {
+        "parameters": "view",
+        "real-vehicles": "off"
+      }
+    }
+  }
+}

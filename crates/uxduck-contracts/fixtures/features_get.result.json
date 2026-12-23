@@ -1,0 +1,183 @@
+{
+  "features": [
+    {
+      "id": "ai-chat",
+      "state": "off",
+      "reasons": [
+        {
+          "layer": "computer",
+          "state": "off",
+          "by": "Acme Aerial",
+          "contact": "ops@acme.example",
+          "file": "/etc/uxduck/policy.json"
+        }
+      ]
+    },
+    {
+      "id": "ai-hosted",
+      "state": "off",
+      "reasons": [
+        {
+          "layer": "computer",
+          "state": "off",
+          "by": "Acme Aerial",
+          "contact": "ops@acme.example",
+          "file": "/etc/uxduck/policy.json"
+        }
+      ]
+    },
+    {
+      "id": "ai-own-plan",
+      "state": "off",
+      "reasons": [
+        {
+          "layer": "computer",
+          "state": "off",
+          "by": "Acme Aerial",
+          "contact": "ops@acme.example",
+          "file": "/etc/uxduck/policy.json"
+        }
+      ]
+    },
+    {
+      "id": "ai-mcp",
+      "state": "off",
+      "reasons": [
+        {
+          "layer": "computer",
+          "state": "off",
+          "by": "Acme Aerial",
+          "contact": "ops@acme.example",
+          "file": "/etc/uxduck/policy.json"
+        }
+      ]
+    },
+    {
+      "id": "voice",
+      "state": "off",
+      "reasons": [
+        {
+          "layer": "computer",
+          "state": "off",
+          "by": "Acme Aerial",
+          "contact": "ops@acme.example",
+          "file": "/etc/uxduck/policy.json"
+        }
+      ]
+    },
+    {
+      "id": "sync",
+      "state": "on"
+    },
+    {
+      "id": "cloud-logbook",
+      "state": "on"
+    },
+    {
+      "id": "watch-links",
+      "state": "on"
+    },
+    {
+      "id": "sharing",
+      "state": "on"
+    },
+    {
+      "id": "feedback",
+      "state": "on"
+    },
+    {
+      "id": "online-search",
+      "state": "on"
+    },
+    {
+      "id": "parameters",
+      "state": "view",
+      "reasons": [
+        {
+          "layer": "computer",
+          "state": "view",
+          "by": "Acme Aerial",
+          "contact": "ops@acme.example",
+          "file": "/etc/uxduck/policy.json"
+        }
+      ]
+    },
+    {
+      "id": "tuning",
+      "state": "view",
+      "reasons": [
+        {
+          "layer": "computer",
+          "state": "view",
+          "by": "Acme Aerial",
+          "contact": "ops@acme.example",
+          "file": "/etc/uxduck/policy.json",
+          "needs": "parameters"
+        }
+      ]
+    },
+    {
+      "id": "vehicle-setup",
+      "state": "on"
+    },
+    {
+      "id": "vehicle-files",
+      "state": "on"
+    },
+    {
+      "id": "firmware",
+      "state": "on"
+    },
+    {
+      "id": "companion-computers",
+      "state": "on"
+    },
+    {
+      "id": "inspector",
+      "state": "on"
+    },
+    {
+      "id": "cockpit",
+      "state": "on"
+    },
+    {
+      "id": "controllers",
+      "state": "on"
+    },
+    {
+      "id": "missions",
+      "state": "on"
+    },
+    {
+      "id": "real-vehicles",
+      "state": "on"
+    },
+    {
+      "id": "simulation",
+      "state": "on"
+    },
+    {
+      "id": "plugins",
+      "state": "on"
+    },
+    {
+      "id": "links",
+      "state": "on"
+    },
+    {
+      "id": "operators",
+      "state": "on"
+    },
+    {
+      "id": "logbook",
+      "state": "on"
+    }
+  ],
+  "files": [
+    {
+      "path": "/etc/uxduck/policy.json",
+      "organization": "Acme Aerial",
+      "contact": "ops@acme.example"
+    }
+  ]
+}

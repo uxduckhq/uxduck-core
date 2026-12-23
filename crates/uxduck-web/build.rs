@@ -6,4 +6,5 @@ include!("../uxduck/stamp.rs");
 fn main() {
     stamp();
     println!("cargo:rerun-if-env-changed=UXDUCK_RELEASE_PUBLIC_KEY");
+    println!("cargo:rerun-if-env-changed=UXDUCK_FEATURES_PUBLIC_KEY");
 }

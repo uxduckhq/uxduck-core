@@ -4,6 +4,7 @@ pub mod checklist;
 pub mod client;
 mod companion;
 mod fake_board;
+mod features;
 pub mod find;
 pub mod firmware;
 pub mod link_spec;
@@ -313,6 +314,18 @@ pub enum Command {
         /// How long to count for.
         #[arg(long, default_value_t = 5)]
         seconds: u64,
+    },
+    /// Every feature by group: what it covers, what it needs, what View
+    /// only means, and what this computer's policy file holds.
+    Features {
+        /// The list as JSON, for scripts.
+        #[arg(long)]
+        json: bool,
+    },
+    /// A computer's policy file: check one before it is deployed.
+    Policy {
+        #[command(subcommand)]
+        command: PolicyCommand,
     },
     /// Where the data directory is, and whether a daemon is running there.
     Status {
@@ -1280,6 +1293,13 @@ pub enum DevCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum PolicyCommand {
+    /// Checks a policy file before it is deployed: whether it can be used,
+    /// what it turns off, or the line and the problem.
+    Check { file: PathBuf },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ConfigCommand {
     /// `uxduck config set openai.key` or `anthropic.key`: reads the value
     /// from standard input when it is not given, so it stays out of shell history.
@@ -1532,6 +1552,24 @@ async fn run_command(cli: Cli) -> ExitCode {
         }) => config_set(&data_dir, &name, value).await,
         Some(Command::Open(args)) => open(&data_dir, cli.dev, args.print, args.target()).await,
         Some(Command::Service { command }) => service(&command),
+        Some(Command::Features { json }) => {
+            features::print(json);
+            Ok(())
+        }
+        Some(Command::Policy {
+            command: PolicyCommand::Check { file },
+        }) => {
+            return match crate::policy::check(&file) {
+                Ok(said) => {
+                    println!("{said}");
+                    ExitCode::SUCCESS
+                }
+                Err(problem) => {
+                    eprintln!("{problem}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some(Command::Status { json }) => {
             status(&data_dir, json);
             Ok(())

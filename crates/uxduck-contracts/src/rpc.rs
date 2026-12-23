@@ -2,6 +2,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use uxduck_core::domain::command::{MAV_CMD_DO_SET_MISSION_CURRENT, MAV_CMD_SCRIPTING};
 
 use crate::dto::Empty;
 use crate::dto::account::{
@@ -23,7 +24,7 @@ use crate::dto::client::{
     ClientSetCapabilitiesParams, DisplayPullParams, DisplayRegisterParams, DisplayReplyParams,
     DisplayRequested, RequestHeld,
 };
-use crate::dto::command::{CommandSendParams, ModeListParams};
+use crate::dto::command::{Command, CommandSendParams, ModeListParams};
 use crate::dto::controller::{
     ClientSelectParams, ControllerChooseMappingParams, ControllerClaimParams,
     ControllerSetTargetParams, MappingCreateParams, MappingRemoveParams, MappingUpdateParams,
@@ -31,6 +32,7 @@ use crate::dto::controller::{
 use crate::dto::diagnostics::{
     DaemonLogsParams, LinkDiagnoseParams, RouterEventsParams, SocketInspectParams,
 };
+use crate::dto::features::{Access, Feature, Placement};
 use crate::dto::feedback::{
     FeedbackAddParams, FeedbackFileParams, FeedbackSendParams, FeedbackSuggestParams,
 };
@@ -43,13 +45,13 @@ use crate::dto::initialize::InitializeParams;
 use crate::dto::inspect::{MavlinkHistoryParams, MavlinkInspectParams};
 use crate::dto::journal::JournalImportParams;
 use crate::dto::link::{
-    IdParams, LinkAddParams, LinkClearSigningParams, LinkSetSigningParams, LinkUpdateParams,
-    SerialDetectParams,
+    IdParams, LinkAddParams, LinkClearSigningParams, LinkKind, LinkSetSigningParams,
+    LinkUpdateParams, SerialDetectParams,
 };
 use crate::dto::location::TrayLocationParams;
 use crate::dto::marker::{MarkerAddParams, MarkerShareParams, MarkerUpdateParams};
 use crate::dto::messages::{VehicleMessage, VehicleMessagesParams};
-use crate::dto::mission::MissionUploadParams;
+use crate::dto::mission::{MissionUploadParams, TransferWhat};
 use crate::dto::operator::{
     ClientSetOperatorParams, LayoutOpenParams, OperatorCreateParams, OperatorProfileParams,
     OperatorRemoveParams, OperatorUpdateParams,
@@ -2595,6 +2597,28 @@ pub enum ClientRequest {
     /// `FeedbackSendResult`.
     #[serde(rename = "feedback/add")]
     FeedbackAdd(FeedbackAddParams),
+    /// What this computer lets every client use (ADR-0068 M4, M11): each
+    /// feature's state with its reasons, the policy files in force, and a
+    /// change waiting while a real vehicle is armed (M12). Changes nothing.
+    /// Needs `read`. Result: `Features`. The connection then gets each
+    /// change as `features/changed`.
+    #[serde(rename = "features/get")]
+    FeaturesGet(Empty),
+    /// Previews this window as an organisation's baseline, one of its profiles or
+    /// members, a visitor to it or anyone signed out (ADR-0068 M16), or ends
+    /// the preview with none. It is applied on top of what this computer lets
+    /// the connection use, so it only removes, and at once. The chats this
+    /// window starts have it too. It is never stored and ends with the
+    /// connection. Needs `read`. Result: `Features`, this connection's from
+    /// now on, which then gets each change as `features/changed`.
+    #[serde(rename = "client/preview")]
+    ClientPreview(crate::dto::features::ClientPreviewParams),
+    /// Who there is to preview in an organisation, and one profile's, member's or a
+    /// visitor's states, from the API (M16). For the organisation's Owners and
+    /// Admins and for staff, and read only. Operators only. Result:
+    /// `OrganizationPreview`.
+    #[serde(rename = "account/preview")]
+    AccountPreview(crate::dto::features::AccountPreviewParams),
     /// Reads a formula for a calculated value (ADR-0056) and, given a
     /// vehicle, works it out from its telemetry and parameters now, saying
     /// which items it reads and which have no value yet. Changes nothing:
@@ -2607,7 +2631,7 @@ pub enum ClientRequest {
 
 impl ClientRequest {
     /// Every method name, for probing and for tests.
-    pub const METHODS: [&'static str; 447] = [
+    pub const METHODS: [&'static str; 450] = [
         "initialize",
         "trace/subscribe",
         "pairing/list",
@@ -3052,10 +3076,1199 @@ impl ClientRequest {
         "firmware/rename",
         "feedback/file",
         "feedback/add",
+        "features/get",
+        "client/preview",
+        "account/preview",
         "telemetry/calculate",
         "sim/inspect",
         "sim/inspectModel",
     ];
+}
+
+impl ClientRequest {
+    /// The feature a request belongs to, or the core that no policy reaches,
+    /// and whether it only looks or changes something (ADR-0068 M1, M3). One
+    /// arm per placement and no wildcard, so a new method does not compile
+    /// without one. Where a method serves several features, its params
+    /// decide: a command to a vehicle is the Cockpit's, going to a mission's
+    /// step is Missions', restarting a vehicle's scripts is its files', and a
+    /// simulator link is Simulation's. The floor's stop commands (Land, RTL,
+    /// Brake or Loiter, Disarm) are the Cockpit's, so whoever's Cockpit is On
+    /// keeps them whatever else is off. The engine refuses by these before
+    /// any approval is asked for (S448).
+    #[must_use]
+    #[allow(clippy::too_many_lines, reason = "every method, by placement")]
+    pub fn feature(&self) -> (Placement, Access) {
+        use Access::{Read, Write};
+        use Feature as F;
+        let core = Placement::Core;
+        let feature = Placement::Feature;
+        match self {
+            Self::CommandSend(params) => (
+                feature(match params.command {
+                    Command::Long {
+                        command: MAV_CMD_DO_SET_MISSION_CURRENT,
+                        ..
+                    }
+                    | Command::MissionStep { .. } => F::Missions,
+                    Command::Long {
+                        command: MAV_CMD_SCRIPTING,
+                        ..
+                    } => F::VehicleFiles,
+                    Command::Arm
+                    | Command::Disarm
+                    | Command::ArmToggle
+                    | Command::SetMode { .. }
+                    | Command::Rtl
+                    | Command::Land
+                    | Command::Reboot
+                    | Command::GoTo { .. }
+                    | Command::SetHome { .. }
+                    | Command::SetEkfOrigin { .. }
+                    | Command::Long { .. }
+                    // Pausing is a hold like Brake or Loiter, and continuing
+                    // carries on what was already flying. A camera's and a
+                    // gimbal's commands go to the vehicle too (S405, S406).
+                    | Command::PauseOrContinue
+                    | Command::SpeedStep { .. }
+                    | Command::ModeCycle { .. }
+                    | Command::Camera { .. }
+                    | Command::Gimbal { .. } => F::Cockpit,
+                }),
+                Write,
+            ),
+            // Renaming is the operator's; the rest is their own preferences.
+            Self::OperatorUpdate(params) if params.name.is_some() => (feature(F::Operators), Write),
+            Self::LinkAdd(params) if matches!(params.kind, LinkKind::Simulator { .. }) => {
+                (feature(F::Simulation), Write)
+            }
+            Self::TransferCancel(params) => match params.what {
+                TransferWhat::Parameters => (feature(F::Parameters), Read),
+                TransferWhat::Mission => (feature(F::Missions), Write),
+            },
+            Self::SimFrames(params) if params.refresh => (feature(F::Simulation), Write),
+            Self::AccountToolCredits(params)
+                if params.action == crate::dto::account::ToolCreditAction::Status =>
+            {
+                (core, Read)
+            }
+            Self::AccountChatCredits(params)
+                if params.action == crate::dto::account::ChatCreditAction::Status =>
+            {
+                (core, Read)
+            }
+            // Reading a companion computer's cameras or network changes nothing.
+            Self::ComputerCameras(params)
+                if params.apply.is_none() && !params.linger && params.watchdog.is_none() =>
+            {
+                (feature(F::CompanionComputers), Read)
+            }
+            Self::ComputerNetwork(params)
+                if params.wifi.is_none()
+                    && params.connectivity.is_none()
+                    && params.preference.is_none() =>
+            {
+                (feature(F::CompanionComputers), Read)
+            }
+
+            // The floor (M3) and everything else no feature covers: the
+            // connection, vehicles on the map and in Telemetry, their
+            // messages and history, notifications and approvals, airspace,
+            // markers, places, terrain, cameras, replays, Settings, the
+            // account, Help and About.
+            Self::Initialize(_)
+            | Self::TraceSubscribe(_)
+            | Self::PairingList(_)
+            | Self::StateSubscribe(_)
+            // How a connection says who it acts as; switching is operator/switch.
+            | Self::ClientSetOperator(_)
+            | Self::VehicleList(_)
+            | Self::VehicleGet(_)
+            | Self::VehicleModelRead(_)
+            | Self::TelemetrySubscribe(_)
+            | Self::TelemetryGet(_)
+            | Self::TelemetryWindow(_)
+            | Self::NotificationAcknowledge(_)
+            | Self::NotificationDismiss(_)
+            | Self::ClientList(_)
+            | Self::ClientActivity(_)
+            | Self::ClientDisplayRegister(_)
+            | Self::ClientDisplayList(_)
+            | Self::ClientDisplayPull(_)
+            | Self::ClientDisplayReply(_)
+            | Self::ApprovalList(_)
+            | Self::VehicleHistory(_)
+            | Self::VehicleMessages(_)
+            | Self::ClientSelect(_)
+            | Self::UpdateStatus(_)
+            | Self::DaemonStopPreview(_)
+            | Self::ClientVisibility(_)
+            | Self::AppFocus(_)
+            | Self::AppOpen(_)
+            | Self::DesktopAppStatus(_)
+            | Self::NetworkStatus(_)
+            | Self::SearchQuery(_)
+            | Self::MarkerList(_)
+            | Self::SettingsGet(_)
+            | Self::StorageUsage(_)
+            | Self::StorageReveal(_)
+            | Self::DaemonWakeups(_)
+            | Self::DaemonAbout(_)
+            // Why something is gone, and who to ask (M3), and Preview as,
+            // which only removes (M16).
+            | Self::FeaturesGet(_)
+            | Self::ClientPreview(_)
+            | Self::AccountPreview(_)
+            | Self::InterfaceStatus(_)
+            | Self::InterfaceCheck(_)
+            | Self::SocketInspect(_)
+            | Self::DaemonLogs(_)
+            | Self::TrayMenu(_)
+            | Self::LocationStatus(_)
+            | Self::TrafficStatus(_)
+            | Self::LayoutOpen(_)
+            | Self::AccountGet(_)
+            | Self::AccountEnvironment(_)
+            | Self::AccountSessions(_)
+            | Self::AccountShared(_)
+            | Self::TerrainAt(_)
+            | Self::TerrainCheck(_)
+            | Self::TerrainStatus(_)
+            | Self::TerrainVehicle(_)
+            | Self::TerrainAreas(_)
+            | Self::TerrainAreaSize(_)
+            | Self::VideoList(_)
+            | Self::VideoWatch(_)
+            | Self::VideoMetadataWatch(_)
+            | Self::VideoUnwatch(_)
+            | Self::VideoPlayback(_)
+            | Self::VideoReveal(_)
+            | Self::VideoPhotoShow(_)
+            | Self::VideoPhotoThumbnails(_)
+            | Self::ReplayOpen(_)
+            | Self::ReplayAdd(_)
+            | Self::ReplayPlay(_)
+            | Self::ReplayPause(_)
+            | Self::ReplayRestart(_)
+            | Self::ReplaySpeed(_)
+            | Self::ReplaySeek(_)
+            | Self::ReplayNudge(_)
+            | Self::ReplayClose(_)
+            | Self::ReplayState(_)
+            | Self::ReplayStartTogether(_)
+            | Self::ReplayLogFields(_)
+            | Self::ReplayMotion(_)
+            // Cameras and gimbals as they are, and a formula tried on telemetry.
+            | Self::CameraList(_)
+            | Self::CameraImages(_)
+            | Self::CameraSettings(_)
+            | Self::GimbalList(_)
+            | Self::GimbalWatch(_)
+            | Self::TelemetryCalculate(_)
+            // What you shared: `share/revoke` ends it, whatever is off.
+            | Self::ShareList(_)
+            // Retired with the account's computers (ADR-0048): method-not-found.
+            | Self::AccountComputers(_)
+            | Self::LeaseTake(_)
+            | Self::LeaseRelease(_)
+            | Self::RemoteWatch(_)
+            | Self::PlaceAreas(_) => (core, Read),
+            Self::PairingApprove(_)
+            | Self::PairingDeny(_)
+            | Self::SessionCreateBootstrap(_)
+            | Self::OperatorUpdate(_)
+            | Self::CredentialsSet(_)
+            | Self::VehicleSave(_)
+            | Self::VehicleLabel(_)
+            | Self::VehicleSize(_)
+            | Self::VehicleTraffic(_)
+            | Self::VehicleLook(_)
+            | Self::VehicleColour(_)
+            | Self::ShareRevoke(_)
+            | Self::VehicleBookmarks(_)
+            | Self::VehicleDismiss(_)
+            | Self::VehicleHide(_)
+            | Self::VehicleDelete(_)
+            | Self::VehicleAddNote(_)
+            | Self::VehicleEditNote(_)
+            | Self::VehicleDeleteNote(_)
+            | Self::ClientSetCapabilities(_)
+            | Self::ClientForget(_)
+            | Self::ApprovalResolve(_)
+            | Self::DaemonRestart(_)
+            | Self::DaemonStop(_)
+            | Self::UpdateCheck(_)
+            | Self::UpdateInstall(_)
+            | Self::UpdateLater(_)
+            | Self::DesktopAppDownload(_)
+            | Self::DesktopAppChoose(_)
+            | Self::DesktopAppRemove(_)
+            | Self::PlaceAreaAnswer(_)
+            | Self::PlaceSave(_)
+            | Self::PlaceUpdate(_)
+            | Self::PlaceRemove(_)
+            // An open terminal can always be sized and closed.
+            | Self::TerminalResize(_)
+            | Self::TerminalClose(_)
+            | Self::MarkerAdd(_)
+            | Self::MarkerUpdate(_)
+            | Self::MarkerRemove(_)
+            | Self::MarkerShare(_)
+            | Self::MarkerUnshare(_)
+            | Self::SettingsUpdate(_)
+            | Self::TrayActivate(_)
+            | Self::TrayLocation(_)
+            | Self::LocationStart(_)
+            | Self::LocationStop(_)
+            | Self::AnalyticsTrack(_)
+            | Self::AnalyticsFeedback(_)
+            | Self::AnalyticsActiveTime(_)
+            | Self::AnalyticsEngagedSimTime(_)
+            | Self::AnalyticsTakeFlightTime(_)
+            | Self::AnalyticsTakeEngagement(_)
+            | Self::AnalyticsPerformance(_)
+            | Self::AnalyticsAlias(_)
+            | Self::DebugPanic(_)
+            | Self::JournalImport(_)
+            | Self::AccountSetEnvironment(_)
+            | Self::AccountSignIn(_)
+            | Self::AccountVerify(_)
+            | Self::TermsAccept(_)
+            | Self::AccountSignOut(_)
+            | Self::AccountSetUpdates(_)
+            | Self::AccountSetUsername(_)
+            | Self::AccountSetName(_)
+            | Self::AccountSetSource(_)
+            | Self::AccountToolCredits(_)
+            | Self::AccountChatCredits(_)
+            | Self::AccountSignOutSession(_)
+            | Self::AccountSignOutOthers(_)
+            | Self::AccountRequestDeletion(_)
+            | Self::AccountDeleteShared(_)
+            | Self::TerrainKeepArea(_)
+            | Self::TerrainRemoveArea(_)
+            | Self::VideoDevices(_)
+            | Self::VideoCapture(_)
+            | Self::VideoCaptureSettings(_)
+            | Self::VideoFile(_)
+            | Self::VideoDemos(_)
+            | Self::VideoCaptureEnable(_)
+            | Self::VideoEnable(_)
+            | Self::VideoAssign(_)
+            | Self::VideoAdd(_)
+            | Self::VideoRemove(_)
+            | Self::VideoRecord(_)
+            | Self::VideoRecordAll(_)
+            | Self::VideoRecordWithOthers(_)
+            | Self::VideoRename(_)
+            | Self::VideoTrack(_)
+            | Self::VideoPhoto(_)
+            | Self::VideoVehicleCamera(_)
+            | Self::VideoRecordWhere(_)
+            | Self::ReplayRename(_)
+            | Self::CameraDefinitionFetch(_)
+            | Self::VideoAddresses(_)
+            | Self::VideoInternet(_)
+            | Self::VideoServedBy(_)
+            // An upload in pieces, for a chat's attachment or an autopilot log
+            // (S457). What it goes to, a message or an import, is checked.
+            | Self::AttachmentBegin(_)
+            | Self::AttachmentAppend(_)
+            | Self::AttachmentFinish(_) => (core, Write),
+
+            // A camera's picture and an attached one, shown to the chat's model.
+            Self::AgentConfig(_)
+            | Self::AttachmentRead(_)
+            | Self::AttachmentImage(_)
+            | Self::VideoFrame(_) => (feature(F::AiChat), Read),
+            Self::ThreadCreate(_)
+            | Self::ThreadSend(_)
+            | Self::ThreadEdit(_)
+            | Self::ThreadQueue(_)
+            | Self::ThreadUpdate(_)
+            | Self::ThreadCancel(_)
+            | Self::ThreadRetry(_)
+            | Self::ThreadDelete(_)
+            | Self::ThreadBulk(_)
+            | Self::ThreadFeedback(_)
+            | Self::FolderCreate(_)
+            | Self::FolderUpdate(_)
+            | Self::FolderDelete(_) => (feature(F::AiChat), Write),
+            Self::AgentConnection(_) => (feature(F::AiOwnPlan), Write),
+
+            Self::SyncGet(_) | Self::AccountVersions(_) => (feature(F::Sync), Read),
+            Self::SyncSet(_) | Self::SyncActivate(_) | Self::SyncRestore(_) => {
+                (feature(F::Sync), Write)
+            }
+            Self::AccountFlights(_) | Self::AccountRecordings(_) => (feature(F::CloudLogbook), Read),
+            Self::FlightKeep(_)
+            | Self::FlightUploadLog(_)
+            | Self::ReplaySave(_)
+            | Self::AccountDeleteRecording(_) => (feature(F::CloudLogbook), Write),
+            Self::ShareOpen(_) | Self::ShareCheck(_) => (feature(F::Sharing), Read),
+            Self::ShareCreate(_) => (feature(F::Sharing), Write),
+            Self::WatchLinkList(_) | Self::WatchLinkViewers(_) => (feature(F::WatchLinks), Read),
+            Self::WatchLinkCreate(_) | Self::WatchLinkRevoke(_) => {
+                (feature(F::WatchLinks), Write)
+            }
+            Self::FeedbackSuggest(_) | Self::FeedbackScreenshot(_) | Self::AccountFeedback(_) => {
+                (feature(F::Feedback), Read)
+            }
+            Self::FeedbackSend(_)
+            | Self::FeedbackFile(_)
+            | Self::FeedbackAdd(_)
+            | Self::AccountClaimFeedback(_) => (feature(F::Feedback), Write),
+            Self::PlaceSearch(_) | Self::PlaceLocate(_) | Self::PlaceArea(_) => {
+                (feature(F::OnlineSearch), Read)
+            }
+
+            Self::ParamRefresh(_)
+            | Self::ParamDefinitions(_)
+            | Self::ParamDefinitionsList(_)
+            | Self::ParamSearch(_)
+            | Self::ParamGet(_)
+            | Self::ParamList(_)
+            | Self::ParamDiff(_)
+            | Self::ParamChanges(_)
+            | Self::ParamSets(_)
+            | Self::ParamSetExport(_)
+            | Self::ParamHistory(_)
+            | Self::FirmwareList(_) => (feature(F::Parameters), Read),
+            Self::ParamSet(_)
+            | Self::ParamSetSave(_)
+            | Self::ParamSetApply(_)
+            | Self::ParamSetRename(_)
+            | Self::ParamSetRemove(_)
+            | Self::ParamDefinitionsAdd(_)
+            | Self::ParamDefinitionsRemove(_)
+            | Self::ParamDefinitionsUse(_)
+            // Firmware profiles bring parameter descriptions (ADR-0044 F12).
+            | Self::FirmwareAdd(_)
+            | Self::FirmwareRemove(_)
+            | Self::FirmwareRename(_) => (feature(F::Parameters), Write),
+            // Gains change only through param/set (ADR-0054 T13).
+            Self::TuningState(_)
+            | Self::TuningResponse(_)
+            | Self::TuningLive(_)
+            | Self::TuningPrepare(_) => (feature(F::Tuning), Read),
+            Self::SetupState(_) => (feature(F::VehicleSetup), Read),
+            Self::SetupStart(_)
+            | Self::SetupCancel(_)
+            | Self::SetupConfirm(_)
+            | Self::SetupSpin(_)
+            | Self::VehicleGripper(_) => (feature(F::VehicleSetup), Write),
+            Self::FilesList(_)
+            | Self::FilesRead(_)
+            | Self::FilesDownload(_)
+            | Self::FilesPause(_)
+            | Self::FilesResume(_)
+            | Self::FilesCancel(_)
+            | Self::FilesSave(_) => (feature(F::VehicleFiles), Read),
+            Self::FilesUpload(_)
+            | Self::FilesRemove(_)
+            | Self::FilesMkdir(_)
+            | Self::FilesRename(_)
+            // ArduPilot's own terrain files, written to the card over FTP.
+            | Self::TerrainPutArea(_) => (feature(F::VehicleFiles), Write),
+            Self::SetupFirmwareReleases(_) => (feature(F::Firmware), Read),
+            Self::SetupFirmware(_) => (feature(F::Firmware), Write),
+            // Signing in to read a computer's system is how its health is seen,
+            // and what its UXDuck is and what installing it would do are reads.
+            Self::ComputerCheck(_)
+            | Self::ComputerRuns(_)
+            | Self::ComputerSoftware(_)
+            | Self::ComputerInstallPlan(_)
+            // Listing and downloading what a camera computer recorded reads it.
+            | Self::ComputerRecordings(_)
+            | Self::ComputerDownload(_) => (feature(F::CompanionComputers), Read),
+            // A shell on a vehicle's computer, or one command run there.
+            Self::TerminalOpen(_)
+            | Self::ComputerRun(_)
+            | Self::ComputerInstall(_)
+            | Self::ComputerAdd(_)
+            | Self::ComputerRemove(_)
+            | Self::ComputerRename(_)
+            | Self::ComputerRoute(_)
+            | Self::ComputerCameras(_)
+            | Self::ComputerNetwork(_)
+            | Self::ComputerConnectivity(_) => (feature(F::CompanionComputers), Write),
+            Self::MavlinkInspect(_) | Self::MavlinkHistory(_) | Self::MavlinkDialectsList(_) => {
+                (feature(F::Inspector), Read)
+            }
+            Self::MavlinkDialectsAdd(_)
+            | Self::MavlinkDialectsRemove(_)
+            | Self::MavlinkDialectsBind(_)
+            | Self::MavlinkDialectsUse(_) => (feature(F::Inspector), Write),
+
+            Self::CommandList(_)
+            | Self::GripperStatus(_)
+            | Self::PreflightState(_)
+            | Self::ChecklistExport(_)
+            | Self::ChecklistRuns(_) => (feature(F::Cockpit), Read),
+            Self::PreflightConfigure(_)
+            | Self::ChecklistUpdate(_)
+            | Self::ChecklistCopy(_)
+            | Self::ChecklistTick(_)
+            | Self::ChecklistReset(_)
+            | Self::ChecklistFinish(_)
+            | Self::ChecklistReopen(_)
+            // The command/send each becomes is checked again (S405, S406).
+            | Self::CameraCommand(_)
+            | Self::GimbalCommand(_) => (feature(F::Cockpit), Write),
+            Self::CommandModes(_) | Self::ControllerInputs(_) => (feature(F::Controllers), Read),
+            Self::ControllerClaim(_)
+            | Self::KeyboardStart(_)
+            | Self::KeyboardInput(_)
+            | Self::KeyboardStop(_)
+            // Joins the pilot input a keyboard or a controller sends (S263).
+            | Self::GripperHold(_)
+            | Self::ControllerRelease(_)
+            | Self::ControllerTakeOver(_)
+            | Self::ControllerForget(_)
+            | Self::ControllerSetTarget(_)
+            | Self::MappingUpdate(_)
+            | Self::MappingCreate(_)
+            | Self::MappingRemove(_)
+            | Self::ControllerChooseMapping(_)
+            // Moves focus in the window and sends nothing to the vehicle.
+            | Self::ControllerNavigate(_) => (feature(F::Controllers), Write),
+            Self::MissionRefresh(_)
+            | Self::MissionHistory(_)
+            | Self::PlanList(_)
+            | Self::PlanGet(_)
+            | Self::PlanExport(_)
+            | Self::PlanCheck(_)
+            | Self::PlanExamples(_)
+            | Self::MissionGet(_) => (feature(F::Missions), Read),
+            Self::MissionRestore(_)
+            | Self::MissionUpload(_)
+            | Self::PlanCreate(_)
+            | Self::PlanUpdate(_)
+            | Self::PlanAcknowledge(_)
+            | Self::PlanUndo(_)
+            | Self::PlanRedo(_)
+            | Self::PlanPlace(_)
+            | Self::PlanDelete(_)
+            | Self::PlanRestore(_)
+            | Self::PlanImport(_)
+            | Self::PlanUpload(_) => (feature(F::Missions), Write),
+            // What a vehicle says it is decides whether it is a real one.
+            Self::VehicleSimulated(_) => (feature(F::RealVehicles), Write),
+            Self::SnapshotList(_)
+            | Self::SimBinaries(_)
+            | Self::SimCatalogue(_)
+            | Self::SimFrames(_)
+            | Self::PracticeList(_)
+            | Self::PracticeStatus(_)
+            | Self::PlanSimulateCheck(_)
+            | Self::SimOwnBuild(_)
+            | Self::SimInspect(_)
+            | Self::SimInspectModel(_)
+            | Self::SimPictures(_)
+            | Self::SimFaults(_) => (feature(F::Simulation), Read),
+            Self::SimStart(_)
+            | Self::SimStop(_)
+            | Self::SimRestart(_)
+            | Self::SimUpdate(_)
+            | Self::SimPause(_)
+            | Self::SimCrash(_)
+            | Self::SimSnapshot(_)
+            | Self::SnapshotStart(_)
+            | Self::SnapshotRename(_)
+            | Self::SnapshotDelete(_)
+            | Self::SimDownload(_)
+            | Self::SimDelete(_)
+            | Self::StorageClearSimulatorLogs(_)
+            | Self::PracticeStart(_)
+            | Self::PracticeAnswer(_)
+            | Self::PracticeStop(_)
+            | Self::PracticeGuide(_)
+            | Self::PlanSimulate(_)
+            | Self::SimFault(_) => (feature(F::Simulation), Write),
+
+            Self::ToolSearch(_)
+            | Self::PluginFeatures(_)
+            | Self::PluginItems(_)
+            | Self::PluginUsage(_)
+            | Self::PluginTest(_)
+            | Self::PluginDrafts(_)
+            | Self::PluginShares(_)
+            | Self::PluginShared(_) => (feature(F::Plugins), Read),
+            Self::PluginInstall(_)
+            | Self::PluginRemove(_)
+            | Self::PluginCommand(_)
+            | Self::PluginDraft(_)
+            | Self::PluginAllow(_)
+            | Self::PluginShare(_)
+            | Self::PluginUnshare(_)
+            | Self::PluginInstallShared(_)
+            | Self::PluginSetEnabled(_)
+            | Self::PluginSetChecksBlock(_) => (feature(F::Plugins), Write),
+            Self::SerialList(_)
+            // Listening for a serial device's rate, as finding vehicles does.
+            | Self::SerialDetectBaud(_)
+            | Self::SerialDetectCancel(_)
+            | Self::FindStart(_)
+            | Self::FindStop(_)
+            | Self::FindVehicles(_)
+            | Self::LinkList(_)
+            | Self::LinkDiagnose(_)
+            | Self::RouterEvents(_)
+            | Self::VehicleConnectionHistory(_) => (feature(F::Links), Read),
+            Self::LinkAdd(_)
+            | Self::LinkRemove(_)
+            | Self::LinkEnable(_)
+            | Self::LinkDisable(_)
+            | Self::LinkUpdate(_)
+            | Self::LinkSetSigning(_)
+            | Self::LinkClearSigning(_)
+            // Whoever holds the key can command the link's vehicles from
+            // another computer, so View only does not read it.
+            | Self::LinkSigningKey(_)
+            // Which of a vehicle's connections carries it (S261).
+            | Self::VehicleForgetConnection(_)
+            | Self::VehicleUseConnection(_) => (feature(F::Links), Write),
+
+            Self::OperatorList(_) | Self::OperatorProfile(_) | Self::OperatorSwitch(_) => {
+                (feature(F::Operators), Read)
+            }
+            Self::OperatorCreate(_) | Self::OperatorRemove(_) => (feature(F::Operators), Write),
+            Self::FlightList(_)
+            | Self::FlightRemoval(_)
+            | Self::FlightLog(_)
+            | Self::FlightSeries(_)
+            | Self::FlightsFound(_)
+            | Self::LogsCards(_)
+            | Self::LogsInspect(_)
+            | Self::OperationList(_) => (feature(F::Logbook), Read),
+            Self::FlightRemove(_)
+            | Self::FlightEnd(_)
+            | Self::FlightRename(_)
+            | Self::FlightAddVideo(_)
+            | Self::VideoAlign(_)
+            | Self::FlightsFolder(_)
+            | Self::LogsCopyCard(_)
+            | Self::OperationCreate(_)
+            | Self::OperationRename(_)
+            | Self::OperationAddFlights(_)
+            | Self::OperationRemoveFlights(_)
+            | Self::FlightOffload(_)
+            | Self::LogsImport(_) => (feature(F::Logbook), Write),
+        }
+    }
+
+    /// What a request reads or changes on a vehicle or a link, so Real
+    /// vehicles can keep it to simulated ones (ADR-0068 M3, M11). One arm
+    /// per method and no wildcard, as in `feature`, so a new method does
+    /// not compile until it says what it reaches. A vehicle a request names
+    /// only as context, such as a chat's, is not reached.
+    #[must_use]
+    #[allow(clippy::too_many_lines, reason = "every method")]
+    pub fn target(&self) -> Target<'_> {
+        match self {
+            Self::VehicleGet(p)
+            | Self::GripperStatus(p)
+            | Self::VehicleDismiss(p)
+            | Self::TelemetryGet(p)
+            | Self::CommandList(p)
+            | Self::ParamRefresh(p)
+            | Self::MissionRefresh(p)
+            | Self::MissionHistory(p)
+            | Self::VehicleDelete(p)
+            | Self::MissionGet(p) => Target::Vehicle(&p.id),
+            Self::VehicleSave(p) => Target::Vehicle(&p.id),
+            Self::VehicleLabel(p) => Target::Vehicles(&p.ids),
+            Self::VehicleSize(p) => Target::Vehicle(&p.id),
+            Self::VehicleTraffic(p) => Target::Vehicle(&p.id),
+            Self::VehicleLook(p) => Target::Vehicle(&p.id),
+            Self::VehicleModelRead(p) => Target::Vehicle(&p.id),
+            Self::VehicleColour(p) => Target::Vehicle(&p.id),
+            Self::VehicleGripper(p) => Target::Vehicle(&p.id),
+            Self::ComputerAdd(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ComputerRemove(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ComputerCheck(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ComputerRecordings(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ComputerDownload(p) => Target::Vehicle(&p.vehicle_id),
+            Self::TerminalOpen(p) => Target::Computer(&p.computer_id),
+            Self::ComputerRun(p) => Target::Computer(&p.computer_id),
+            Self::ComputerSoftware(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ComputerInstallPlan(p) | Self::ComputerInstall(p) => Target::Computer(&p.computer_id),
+            Self::VehicleBookmarks(p) => Target::Vehicle(&p.id),
+            Self::VehicleHide(p) => Target::Vehicle(&p.id),
+            Self::LinkAdd(p) => Target::Link {
+                id: None,
+                kind: Some(&p.kind),
+            },
+            // A simulation's faults are its link's (sim/faults).
+            Self::LinkRemove(p)
+            | Self::LinkEnable(p)
+            | Self::LinkDisable(p)
+            | Self::LinkSigningKey(p)
+            | Self::SimFaults(p) => Target::Link {
+                id: Some(&p.id),
+                kind: None,
+            },
+            // The vehicle told the key is one on the link.
+            Self::LinkSetSigning(p) => Target::Link {
+                id: Some(&p.id),
+                kind: None,
+            },
+            Self::LinkClearSigning(p) => Target::Link {
+                id: Some(&p.id),
+                kind: None,
+            },
+            // A simulation's link or a simulator's vehicle. A link that is
+            // no simulator's has no simulation to change.
+            Self::SimUpdate(p) => Target::Vehicle(&p.id),
+            Self::LinkUpdate(p) => Target::Link {
+                id: Some(&p.id),
+                kind: p.kind.as_ref(),
+            },
+            Self::CommandSend(p) => Target::Vehicle(&p.vehicle_id),
+            Self::CommandModes(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ParamSet(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ParamDefinitions(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ParamDefinitionsAdd(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ParamSearch(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ParamGet(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ParamList(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ParamDiff(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ParamChanges(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ParamSets(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ParamSetSave(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ParamSetApply(p) => Target::Vehicle(&p.vehicle_id),
+            Self::TuningState(p) => Target::Vehicle(&p.vehicle_id),
+            Self::TuningResponse(p) => Target::Vehicle(&p.vehicle_id),
+            Self::TuningLive(p) => Target::Vehicle(&p.vehicle_id),
+            Self::TuningPrepare(p) => Target::Vehicle(&p.vehicle_id),
+            Self::FlightList(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::VehicleHistory(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ParamHistory(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::VehicleAddNote(p) => Target::Vehicle(&p.vehicle_id),
+            Self::MissionRestore(p) => Target::MissionRecord {
+                record: &p.record_id,
+                vehicle: p.vehicle_id.as_deref(),
+            },
+            Self::MissionUpload(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ControllerClaim(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::KeyboardStart(p) => Target::Vehicle(&p.vehicle_id),
+            Self::GripperHold(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ControllerSetTarget(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ClientSelect(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::PlanUpload(p) => Target::Vehicle(&p.vehicle_id),
+            Self::PlanCheck(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::TransferCancel(p) => Target::Vehicle(&p.vehicle_id),
+            Self::MavlinkInspect(p) => Target::Vehicle(&p.vehicle_id),
+            Self::MavlinkHistory(p) => Target::Vehicle(&p.vehicle_id),
+            Self::RouterEvents(p) => Target::Link {
+                id: p.link_id.as_deref(),
+                kind: None,
+            },
+            Self::PluginCommand(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::PluginTest(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::VehicleMessages(p) => Target::Vehicle(&p.vehicle_id),
+            Self::LayoutOpen(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::SimSnapshot(p) => Target::Vehicle(&p.vehicle_id),
+            Self::PracticeList(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::PracticeStart(p) => Target::Vehicle(&p.vehicle_id),
+            Self::PracticeAnswer(p) => Target::Vehicle(&p.vehicle_id),
+            Self::FilesList(p) | Self::FilesRead(p) | Self::FilesMkdir(p) => {
+                Target::Vehicle(&p.vehicle_id)
+            }
+            Self::FilesDownload(p) => Target::Vehicle(&p.vehicle_id),
+            Self::FilesUpload(p) => Target::Vehicle(&p.vehicle_id),
+            Self::FilesRemove(p) => Target::Vehicle(&p.vehicle_id),
+            Self::FilesRename(p) => Target::Vehicle(&p.vehicle_id),
+            Self::PreflightState(p) | Self::ChecklistReset(p) | Self::ChecklistExport(p) => {
+                Target::Vehicle(&p.vehicle_id)
+            }
+            Self::PreflightConfigure(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ChecklistUpdate(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ChecklistCopy(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ChecklistTick(p) => Target::Vehicle(&p.vehicle_id),
+            Self::SetupState(p) | Self::SetupCancel(p) => Target::Vehicle(&p.vehicle_id),
+            Self::SetupStart(p) => Target::Vehicle(&p.vehicle_id),
+            Self::SetupConfirm(p) => Target::Vehicle(&p.vehicle_id),
+            Self::SetupSpin(p) => Target::Vehicle(&p.vehicle_id),
+            Self::SetupFirmware(p) => match (&p.device, &p.vehicle_id) {
+                (Some(device), _) => Target::Device(device),
+                (None, Some(vehicle)) => Target::Vehicle(vehicle),
+                (None, None) => Target::Nothing,
+            },
+            Self::SetupFirmwareReleases(p) => match (&p.device, &p.vehicle_id) {
+                (Some(device), _) => Target::Device(device),
+                (None, Some(vehicle)) => Target::Vehicle(vehicle),
+                (None, None) => Target::Nothing,
+            },
+            Self::PracticeStop(p) | Self::PracticeStatus(p) | Self::PracticeGuide(p) => {
+                Target::Vehicle(&p.vehicle_id)
+            }
+            Self::TerrainCheck(p) => Target::Vehicle(&p.vehicle_id),
+            Self::TerrainStatus(p) => Target::Vehicle(&p.vehicle_id),
+            Self::TerrainVehicle(p) => Target::Vehicle(&p.vehicle_id),
+            Self::TerrainPutArea(p) => Target::Vehicle(&p.vehicle_id),
+            Self::VideoAssign(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::VideoAdd(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::VideoRecordAll(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::TelemetryWindow(p) => Target::Vehicle(&p.vehicle_id),
+            Self::VehicleSimulated(p) => Target::Vehicle(&p.id),
+            Self::FlightSeries(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ReplayLogFields(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::MavlinkDialectsList(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::MavlinkDialectsAdd(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::ParamDefinitionsUse(p) => Target::Vehicle(&p.vehicle_id),
+            Self::MavlinkDialectsUse(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ComputerRename(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ComputerRoute(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ComputerCameras(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ComputerNetwork(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ComputerConnectivity(p) => Target::Vehicle(&p.vehicle_id),
+            Self::VehicleForgetConnection(p) => Target::Vehicle(&p.id),
+            Self::VehicleUseConnection(p) => Target::Vehicle(&p.id),
+            Self::VehicleConnectionHistory(p) => Target::Vehicle(&p.id),
+            Self::ControllerChooseMapping(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::SimFault(p) => Target::Link {
+                id: Some(&p.id),
+                kind: None,
+            },
+            Self::ChecklistFinish(p) | Self::ChecklistReopen(p) => Target::Vehicle(&p.vehicle_id),
+            Self::ChecklistRuns(p) => Target::Vehicle(&p.vehicle_id),
+            Self::GimbalWatch(p) => Target::Vehicle(&p.vehicle_id),
+            Self::VideoFrame(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            Self::TelemetryCalculate(p) => p
+                .vehicle_id
+                .as_deref()
+                .map_or(Target::Nothing, Target::Vehicle),
+            // A vehicle named only as context, first: a chat's, a watch link's, a
+            // measure's and a report's. Then nothing on a vehicle or a link.
+            Self::ThreadCreate(_)
+            | Self::ThreadUpdate(_)
+            | Self::WatchLinkCreate(_)
+            | Self::AnalyticsEngagedSimTime(_)
+            | Self::FeedbackSend(_)
+            | Self::Initialize(_)
+            | Self::TraceSubscribe(_)
+            | Self::PairingList(_)
+            | Self::PairingApprove(_)
+            | Self::PairingDeny(_)
+            | Self::SessionCreateBootstrap(_)
+            | Self::StateSubscribe(_)
+            | Self::OperatorList(_)
+            | Self::OperatorProfile(_)
+            | Self::OperatorCreate(_)
+            | Self::OperatorUpdate(_)
+            | Self::OperatorRemove(_)
+            | Self::ClientSetOperator(_)
+            | Self::OperatorSwitch(_)
+            | Self::VehicleList(_)
+            | Self::ThreadSend(_)
+            | Self::ThreadEdit(_)
+            | Self::ThreadQueue(_)
+            | Self::ThreadCancel(_)
+            | Self::ThreadRetry(_)
+            | Self::AgentConfig(_)
+            | Self::AgentConnection(_)
+            | Self::CredentialsSet(_)
+            | Self::ThreadDelete(_)
+            | Self::ThreadBulk(_)
+            | Self::FolderCreate(_)
+            | Self::FolderUpdate(_)
+            | Self::FolderDelete(_)
+            | Self::TelemetrySubscribe(_)
+            | Self::SerialList(_)
+            | Self::SerialDetectBaud(_)
+            | Self::SerialDetectCancel(_)
+            | Self::NotificationAcknowledge(_)
+            | Self::NotificationDismiss(_)
+            | Self::ClientList(_)
+            | Self::ClientActivity(_)
+            | Self::ClientDisplayRegister(_)
+            | Self::ClientDisplayList(_)
+            | Self::ClientDisplayPull(_)
+            | Self::ClientDisplayReply(_)
+            | Self::ClientSetCapabilities(_)
+            | Self::ClientForget(_)
+            | Self::ApprovalList(_)
+            | Self::ApprovalResolve(_)
+            | Self::ParamDefinitionsList(_)
+            | Self::ParamDefinitionsRemove(_)
+            | Self::ParamSetRename(_)
+            | Self::ParamSetRemove(_)
+            | Self::ParamSetExport(_)
+            | Self::FlightKeep(_)
+            | Self::FlightRemove(_)
+            | Self::FlightRemoval(_)
+            | Self::FlightEnd(_)
+            | Self::FlightRename(_)
+            | Self::FlightUploadLog(_)
+            | Self::FlightLog(_)
+            | Self::VehicleEditNote(_)
+            | Self::VehicleDeleteNote(_)
+            | Self::KeyboardInput(_)
+            | Self::KeyboardStop(_)
+            | Self::ControllerRelease(_)
+            | Self::ControllerTakeOver(_)
+            | Self::ControllerForget(_)
+            | Self::ControllerInputs(_)
+            | Self::MappingUpdate(_)
+            | Self::MappingCreate(_)
+            | Self::DaemonRestart(_)
+            | Self::DaemonStop(_)
+            | Self::UpdateStatus(_)
+            | Self::UpdateCheck(_)
+            | Self::UpdateInstall(_)
+            | Self::UpdateLater(_)
+            | Self::DaemonStopPreview(_)
+            | Self::ClientVisibility(_)
+            | Self::AppFocus(_)
+            | Self::AppOpen(_)
+            | Self::DesktopAppStatus(_)
+            | Self::NetworkStatus(_)
+            | Self::DesktopAppDownload(_)
+            | Self::DesktopAppChoose(_)
+            | Self::DesktopAppRemove(_)
+            | Self::SearchQuery(_)
+            | Self::PlaceSearch(_)
+            | Self::PlaceLocate(_)
+            | Self::PlaceArea(_)
+            | Self::PlaceAreas(_)
+            | Self::PlaceAreaAnswer(_)
+            | Self::PlaceSave(_)
+            | Self::PlaceUpdate(_)
+            | Self::PlaceRemove(_)
+            | Self::ComputerRuns(_)
+            | Self::TerminalResize(_)
+            | Self::TerminalClose(_)
+            | Self::MarkerList(_)
+            | Self::MarkerAdd(_)
+            | Self::MarkerUpdate(_)
+            | Self::MarkerRemove(_)
+            | Self::MarkerShare(_)
+            | Self::MarkerUnshare(_)
+            | Self::PlanList(_)
+            | Self::PlanGet(_)
+            | Self::PlanCreate(_)
+            | Self::PlanUpdate(_)
+            | Self::PlanAcknowledge(_)
+            | Self::PlanUndo(_)
+            | Self::PlanRedo(_)
+            | Self::PlanPlace(_)
+            | Self::PlanDelete(_)
+            | Self::PlanRestore(_)
+            | Self::PlanImport(_)
+            | Self::PlanExport(_)
+            | Self::PlanExamples(_)
+            | Self::PlanSimulate(_)
+            | Self::PlanSimulateCheck(_)
+            | Self::SettingsUpdate(_)
+            | Self::SettingsGet(_)
+            | Self::StorageUsage(_)
+            | Self::StorageClearSimulatorLogs(_)
+            | Self::StorageReveal(_)
+            | Self::DaemonWakeups(_)
+            | Self::DaemonAbout(_)
+            | Self::InterfaceStatus(_)
+            | Self::InterfaceCheck(_)
+            | Self::LinkDiagnose(_)
+            | Self::SocketInspect(_)
+            | Self::DaemonLogs(_)
+            | Self::PluginInstall(_)
+            | Self::PluginRemove(_)
+            | Self::PluginDraft(_)
+            | Self::PluginDrafts(_)
+            | Self::PluginAllow(_)
+            | Self::PluginShare(_)
+            | Self::PluginShares(_)
+            | Self::PluginUnshare(_)
+            | Self::PluginShared(_)
+            | Self::PluginInstallShared(_)
+            | Self::TrayMenu(_)
+            | Self::TrayActivate(_)
+            | Self::FeedbackScreenshot(_)
+            | Self::TrayLocation(_)
+            | Self::LocationStatus(_)
+            | Self::LocationStart(_)
+            | Self::LocationStop(_)
+            | Self::TrafficStatus(_)
+            | Self::ToolSearch(_)
+            | Self::PluginFeatures(_)
+            | Self::PluginItems(_)
+            | Self::PluginSetEnabled(_)
+            | Self::PluginSetChecksBlock(_)
+            | Self::PluginUsage(_)
+            | Self::AnalyticsTrack(_)
+            | Self::AnalyticsFeedback(_)
+            | Self::AnalyticsActiveTime(_)
+            | Self::AnalyticsTakeFlightTime(_)
+            | Self::AnalyticsTakeEngagement(_)
+            | Self::AnalyticsPerformance(_)
+            | Self::AnalyticsAlias(_)
+            | Self::FeedbackSuggest(_)
+            | Self::DebugPanic(_)
+            | Self::JournalImport(_)
+            | Self::SimStart(_)
+            | Self::SimStop(_)
+            | Self::SimRestart(_)
+            | Self::SimPause(_)
+            | Self::SimCrash(_)
+            | Self::SnapshotStart(_)
+            | Self::SnapshotList(_)
+            | Self::SnapshotRename(_)
+            | Self::SnapshotDelete(_)
+            | Self::SimBinaries(_)
+            | Self::SimFrames(_)
+            | Self::SimCatalogue(_)
+            | Self::SimDownload(_)
+            | Self::SimDelete(_)
+            | Self::AccountGet(_)
+            | Self::AccountFlights(_)
+            | Self::AccountRecordings(_)
+            | Self::AccountDeleteRecording(_)
+            | Self::ShareList(_)
+            | Self::ShareCreate(_)
+            | Self::ShareRevoke(_)
+            | Self::ShareOpen(_)
+            | Self::ShareCheck(_)
+            | Self::AccountVersions(_)
+            | Self::AccountEnvironment(_)
+            | Self::AccountSetEnvironment(_)
+            | Self::AccountSignIn(_)
+            | Self::AccountVerify(_)
+            | Self::TermsAccept(_)
+            | Self::AccountSignOut(_)
+            | Self::AccountSetUpdates(_)
+            | Self::AccountSetUsername(_)
+            | Self::AccountSetName(_)
+            | Self::AccountSetSource(_)
+            | Self::AccountSessions(_)
+            | Self::AccountToolCredits(_)
+            | Self::AccountChatCredits(_)
+            | Self::AccountSignOutSession(_)
+            | Self::AccountSignOutOthers(_)
+            | Self::AccountRequestDeletion(_)
+            | Self::AccountFeedback(_)
+            | Self::AccountClaimFeedback(_)
+            | Self::SyncGet(_)
+            | Self::SyncSet(_)
+            | Self::SyncActivate(_)
+            | Self::SyncRestore(_)
+            | Self::ThreadFeedback(_)
+            | Self::AccountShared(_)
+            | Self::FilesPause(_)
+            | Self::FilesResume(_)
+            | Self::FilesCancel(_)
+            | Self::FilesSave(_)
+            | Self::TerrainAt(_)
+            | Self::TerrainAreas(_)
+            | Self::TerrainAreaSize(_)
+            | Self::TerrainKeepArea(_)
+            | Self::TerrainRemoveArea(_)
+            | Self::WatchLinkList(_)
+            | Self::WatchLinkViewers(_)
+            | Self::WatchLinkRevoke(_)
+            | Self::AccountComputers(_)
+            | Self::LeaseTake(_)
+            | Self::LeaseRelease(_)
+            | Self::RemoteWatch(_)
+            | Self::AccountDeleteShared(_)
+            | Self::VideoDevices(_)
+            | Self::VideoCapture(_)
+            | Self::VideoCaptureSettings(_)
+            | Self::VideoFile(_)
+            | Self::VideoDemos(_)
+            | Self::VideoCaptureEnable(_)
+            | Self::VideoEnable(_)
+            | Self::VideoList(_)
+            | Self::VideoWatch(_)
+            | Self::VideoMetadataWatch(_)
+            | Self::VideoUnwatch(_)
+            | Self::VideoRemove(_)
+            | Self::VideoRecord(_)
+            | Self::VideoRecordWithOthers(_)
+            | Self::VideoPlayback(_)
+            | Self::VideoRename(_)
+            | Self::VideoTrack(_)
+            | Self::VideoReveal(_)
+            | Self::VideoPhoto(_)
+            | Self::VideoPhotoShow(_)
+            | Self::VideoPhotoThumbnails(_)
+            | Self::VideoVehicleCamera(_)
+            | Self::VideoRecordWhere(_)
+            | Self::FindStart(_)
+            | Self::FindStop(_)
+            | Self::FindVehicles(_)
+            | Self::LinkList(_)
+            | Self::ReplayOpen(_)
+            | Self::ReplayPlay(_)
+            | Self::ReplayPause(_)
+            | Self::ReplayRestart(_)
+            | Self::ReplaySpeed(_)
+            | Self::ReplaySeek(_)
+            | Self::ReplayClose(_)
+            | Self::ReplayState(_)
+            | Self::ReplayRename(_)
+            | Self::ReplayStartTogether(_)
+            | Self::OperationList(_)
+            | Self::OperationCreate(_)
+            | Self::OperationRename(_)
+            | Self::OperationAddFlights(_)
+            | Self::OperationRemoveFlights(_)
+            | Self::LogsCards(_)
+            | Self::LogsInspect(_)
+            | Self::LogsImport(_)
+            | Self::LogsCopyCard(_)
+            | Self::ReplayMotion(_)
+            | Self::ReplaySave(_)
+            | Self::FlightsFound(_)
+            | Self::FlightsFolder(_)
+            | Self::ReplayAdd(_)
+            | Self::ReplayNudge(_)
+            | Self::FlightAddVideo(_)
+            | Self::VideoAlign(_)
+            | Self::AttachmentBegin(_)
+            | Self::AttachmentAppend(_)
+            | Self::AttachmentFinish(_)
+            | Self::AttachmentRead(_)
+            | Self::MavlinkDialectsRemove(_)
+            | Self::MavlinkDialectsBind(_)
+            | Self::FirmwareList(_)
+            | Self::FirmwareAdd(_)
+            | Self::FirmwareRemove(_)
+            | Self::FirmwareRename(_)
+            | Self::FeedbackFile(_)
+            | Self::FeedbackAdd(_)
+            | Self::FeaturesGet(_)
+            | Self::ClientPreview(_)
+            | Self::AccountPreview(_)
+            // A camera's and a gimbal's commands reach their vehicle as the
+            // command/send each becomes, which is checked again (S405, S406).
+            | Self::CameraCommand(_)
+            | Self::GimbalCommand(_)
+            | Self::CameraList(_)
+            | Self::CameraImages(_)
+            | Self::CameraSettings(_)
+            | Self::CameraDefinitionFetch(_)
+            | Self::GimbalList(_)
+            | Self::FlightOffload(_)
+            | Self::ControllerNavigate(_)
+            | Self::MappingRemove(_)
+            | Self::SimOwnBuild(_)
+            | Self::SimInspect(_)
+            | Self::SimInspectModel(_)
+            | Self::SimPictures(_)
+            | Self::VideoAddresses(_)
+            | Self::VideoInternet(_)
+            | Self::VideoServedBy(_)
+            | Self::AttachmentImage(_) => Target::Nothing,
+        }
+    }
+}
+
+/// What a request reaches (`ClientRequest::target`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Target<'a> {
+    /// No vehicle and no link.
+    Nothing,
+    /// A vehicle, by id or name.
+    Vehicle(&'a str),
+    /// A vehicle's companion computer, by id: its vehicle is reached.
+    Computer(&'a str),
+    /// Several vehicles.
+    Vehicles(&'a [String]),
+    /// A board on a serial device, which is no vehicle yet: real hardware.
+    Device(&'a str),
+    /// A link: one that exists, by id, and the kind it is added as or
+    /// changed to.
+    Link {
+        id: Option<&'a str>,
+        kind: Option<&'a LinkKind>,
+    },
+    /// A stored mission put back on the vehicle named, else on its own.
+    MissionRecord {
+        record: &'a str,
+        vehicle: Option<&'a str>,
+    },
 }
 
 /// A request from the daemon that one specific client must answer. None yet.
@@ -3215,4 +4428,9 @@ pub enum ServerNotification {
     /// paths. Not journaled.
     #[serde(rename = "replay")]
     Replay(crate::dto::replay::ReplayState),
+    /// What this computer lets every client use changed (ADR-0068 M12): to
+    /// the connections that called `features/get`, as it answers. Not
+    /// journaled.
+    #[serde(rename = "features/changed")]
+    FeaturesChanged(crate::dto::features::Features),
 }

@@ -103,6 +103,13 @@ pub struct TurnRequest {
     /// Whether the hosted model may keep this chat's turns: the
     /// conversations switch (ADR-0013 P12, S29).
     pub share: bool,
+    /// What this computer lets the agent use: its tools and what its
+    /// instructions say is off (ADR-0068 M11), as the window that sent it
+    /// may use them (M16).
+    pub features: uxduck_contracts::dto::features::Features,
+    /// What that window previews (M16). The agent's own connection for the
+    /// turn previews it too, so UXDuck refuses what it refuses there.
+    pub preview: Option<uxduck_contracts::dto::features::FeaturePreview>,
     /// The message carries attachments, so nothing of this turn may be kept
     /// (FB-289).
     pub attached: bool,

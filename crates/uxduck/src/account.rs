@@ -15,10 +15,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uxduck_contracts::dto::account::{
-    AccountFlights, AccountRecordingDeleted, AccountRecordings, AccountState,
+    AccountFlights, AccountOrganization, AccountRecordingDeleted, AccountRecordings, AccountState,
 };
+use uxduck_contracts::dto::features::SignedFeatures;
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_engine::account::{AccountAction, AccountOrder, AccountPort};
+use uxduck_engine::features::{AccountLayer, Received};
 use uxduck_engine::runtime::Credentials as _;
 
 use crate::adapters::credentials::FileCredentials;
@@ -27,10 +29,13 @@ use crate::daemon::engine_task::EngineHandle;
 /// Where the bearer token is kept.
 pub const TOKEN: &str = uxduck_engine::ACCOUNT_TOKEN;
 
-/// How often a signed-in UXDuck reads its account, which keeps the 30-day
-/// session alive (the server extends a session used after a day) and
-/// forgets a token the server no longer takes.
+/// How often a signed-out UXDuck looks again, which reads nothing.
 const REFRESH_EVERY: Duration = Duration::from_hours(24);
+/// How often a signed-in UXDuck reads its account: a change to its organisation's
+/// features reaches it within a minute (ADR-0068 M11, M12). Reading also
+/// keeps the 30-day session alive and forgets a token the server no longer
+/// takes.
+const FEATURES_EVERY: Duration = Duration::from_mins(1);
 /// How soon a signed-in UXDuck reads its account again while it does not
 /// know which models the hosted model offers: until then the selector has
 /// none (an offline start, or a server that did not answer).
@@ -41,12 +46,16 @@ const MODELS_RETRY: Duration = Duration::from_secs(30);
 pub struct AccountChannel {
     tx: mpsc::UnboundedSender<AccountOrder>,
     initial: AccountState,
+    features: Option<AccountLayer>,
     shares: shares::Replays,
 }
 
 impl AccountPort for AccountChannel {
     fn initial_state(&self) -> AccountState {
         self.initial.clone()
+    }
+    fn initial_features(&self) -> Option<AccountLayer> {
+        self.features.clone()
     }
     fn request(&mut self, order: AccountOrder) {
         let _ = self.tx.send(order);
@@ -73,6 +82,9 @@ struct Account {
     analytics_internal: Mutex<Option<bool>>,
     /// What `/v1/me` said the hosted model offers, last time it said.
     hosted_models: Mutex<Option<Vec<String>>>,
+    /// Why the server's newest copy of the account's features did not
+    /// replace the kept one, and the sign-in it came for (ADR-0068 M11).
+    refused: Mutex<Option<(String, String)>>,
     /// Where plugins installed from links are unpacked (S59).
     shared_dir: std::path::PathBuf,
     /// Where account logs are joined for a replay (`cache/replay`).
@@ -104,6 +116,18 @@ struct Me {
     /// older API, which leaves the configured list.
     #[serde(default)]
     hosted_models: Option<Vec<String>>,
+    /// The account's organisation (S449); absent from an older API.
+    #[serde(default)]
+    organization: Option<AccountOrganization>,
+    /// The account's features with a signed copy of its organisation's layers
+    /// (S450); absent from an older API, which has no organisations' features.
+    #[serde(default)]
+    features: Option<MeFeatures>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MeFeatures {
+    signed: SignedFeatures,
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,6 +144,9 @@ struct MeUser {
     /// The terms version the account last agreed to (ADR-0047).
     #[serde(default)]
     terms_version: Option<String>,
+    /// `admin` for UXDuck staff (S453).
+    #[serde(default)]
+    role: Option<String>,
 }
 
 /// Starts the account task.
@@ -135,6 +162,7 @@ pub fn start(
         offline: credentials.account_session().is_some(),
         ..AccountState::default()
     };
+    let features = layer_of(&credentials, None);
     let account = Arc::new(Account {
         api: crate::feedback::api_url(),
         client: crate::online::client(Duration::from_secs(20)),
@@ -145,6 +173,7 @@ pub fn start(
         last: Mutex::new(initial.clone()),
         analytics_internal: Mutex::new(None),
         hosted_models: Mutex::new(None),
+        refused: Mutex::new(None),
         shared_dir: data_dir.join("plugins").join("shared"),
         data_dir: data_dir.to_owned(),
         shares: shares::Replays::default(),
@@ -157,10 +186,22 @@ pub fn start(
         AccountChannel {
             tx,
             initial,
+            features,
             shares,
         },
         media,
     )
+}
+
+/// The account's layers from the copy kept with this sign-in, checked with
+/// the keys built in: none while signed out or before the first copy, the
+/// kept copy while `refused` says why a newer one was not used, and every
+/// feature but the floor Off when the kept copy does not check out
+/// (ADR-0068 M10, M11).
+fn layer_of(credentials: &FileCredentials, refused: Option<String>) -> Option<AccountLayer> {
+    credentials.account_features().map(|(account, copy)| {
+        AccountLayer::of(&copy, &crate::update::features_keys(), &account, refused)
+    })
 }
 
 /// Reads the account at start, then daily; every half minute while signed
@@ -172,9 +213,11 @@ async fn refresh(account: Arc<Account>, engine: EngineHandle) {
                 tracing::error!(?error, "cannot read account identity");
             }
             let account = account.clone();
+            let layer = account.layer();
             let _ = engine
                 .run(move |engine| {
                     engine.set_account_identity(account.cached_state());
+                    engine.set_account_policy(layer);
                     engine.set_hosted_models(account.hosted_models());
                     if let Some(internal) = *account
                         .analytics_internal
@@ -186,8 +229,13 @@ async fn refresh(account: Arc<Account>, engine: EngineHandle) {
                 })
                 .await;
         }
-        let unknown = account.token().is_some() && account.hosted_models().is_none();
-        tokio::time::sleep(if unknown { MODELS_RETRY } else { REFRESH_EVERY }).await;
+        let signed_in = account.token().is_some();
+        tokio::time::sleep(match (signed_in, account.hosted_models().is_none()) {
+            (true, true) => MODELS_RETRY,
+            (true, false) => FEATURES_EVERY,
+            (false, _) => REFRESH_EVERY,
+        })
+        .await;
     }
 }
 
@@ -223,9 +271,11 @@ async fn run(
                 Err(session_changed())
             };
             let id = order.id;
+            let layer = account.layer();
             let _ = engine
                 .run(move |e| {
                     e.set_account_identity(account.cached_state());
+                    e.set_account_policy(layer);
                     e.set_hosted_models(account.hosted_models());
                     if let Some(internal) = *account
                         .analytics_internal
@@ -291,6 +341,55 @@ fn unreadable_reply() -> ApiError {
 impl Account {
     fn token(&self) -> Option<String> {
         self.credentials.account_session()
+    }
+
+    /// The account's layers for this sign-in.
+    fn layer(&self) -> Option<AccountLayer> {
+        let token = self.token();
+        let refused = self
+            .refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .filter(|(refused, _)| token.as_ref() == Some(refused))
+            .map(|(_, why)| why);
+        layer_of(&self.credentials, refused)
+    }
+
+    /// Keeps the server's copy of the account's features in place of the
+    /// one kept with this sign-in when it may replace it, else keeps the
+    /// kept one in force and remembers why (ADR-0068 M11). A copy that is
+    /// only older changes nothing. No copy drops it.
+    fn receive_features(
+        &self,
+        token: &str,
+        account: Option<&str>,
+        copy: Option<&SignedFeatures>,
+    ) -> Result<(), ApiError> {
+        let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        let keep = match (account, copy) {
+            (Some(account), Some(copy)) => {
+                let kept = self
+                    .credentials
+                    .account_features()
+                    .filter(|(kept, _)| kept == account)
+                    .map(|(_, kept)| kept);
+                let keys = crate::update::features_keys();
+                match uxduck_engine::features::received(copy, kept.as_ref(), &keys, account) {
+                    Received::Replaces => Some((account, copy)),
+                    Received::Older => return Ok(()),
+                    Received::Refused(why) => {
+                        *refused = Some((token.to_owned(), why));
+                        return Ok(());
+                    }
+                }
+            }
+            _ => None,
+        };
+        *refused = None;
+        self.credentials
+            .keep_account_features(token, keep)
+            .map_err(|e| ApiError::new(ErrorKind::Internal, e))
     }
 
     fn cached_state(&self) -> AccountState {
@@ -830,8 +929,52 @@ impl Account {
             | AccountAction::RevokeWatchLinks { .. }) => {
                 self.watch_links(api, client, action, session).await
             }
+            AccountAction::Preview {
+                organization,
+                target,
+            } => {
+                self.preview(api, client, session, &organization, target)
+                    .await
+            }
             _ => Err(ApiError::new(ErrorKind::Internal, "not a learning action")),
         }
+    }
+
+    /// Who there is to preview in an organisation, and one target's states (ADR-0068
+    /// M16): `/v1/organizations/:organization/preview`, as the signed-in account. The API
+    /// answers only the organisation's Owners and Admins and staff.
+    async fn preview(
+        &self,
+        api: &str,
+        client: &reqwest::Client,
+        session: &SessionSnapshot,
+        organization: &str,
+        target: Option<uxduck_contracts::dto::features::PreviewTarget>,
+    ) -> Result<Value, ApiError> {
+        use uxduck_contracts::dto::features::PreviewTarget;
+        let query: Vec<(&str, String)> = match target {
+            None => Vec::new(),
+            Some(PreviewTarget::Baseline) => vec![("baseline", "1".into())],
+            Some(PreviewTarget::Profile { id }) => vec![("profile", id)],
+            Some(PreviewTarget::Member { id }) => vec![("member", id)],
+            Some(PreviewTarget::Visitor) => vec![("visitor", "1".into())],
+        };
+        let answer = client
+            .get(format!(
+                "{api}/v1/organizations/{}/preview",
+                path_part(organization)
+            ))
+            .query(&query)
+            .bearer_auth(session.signed_in()?)
+            .send()
+            .await
+            .map_err(|_| unreachable())?;
+        let preview = refused_or(answer)
+            .await?
+            .json::<uxduck_contracts::dto::features::OrganizationPreview>()
+            .await
+            .map_err(|_| unreadable_reply())?;
+        to_json(&preview)
     }
 
     /// Where the account is signed in, signing sessions out, and asking for
@@ -968,6 +1111,10 @@ impl Account {
         let mut credentials = self.credentials.clone();
         credentials
             .set(TOKEN, "")
+            .map_err(|e| ApiError::new(ErrorKind::Internal, e))?;
+        // Signing out drops the account's layers (ADR-0068 M12).
+        credentials
+            .keep_account_features("", None)
             .map_err(|e| ApiError::new(ErrorKind::Internal, e))?;
         self.remember(&AccountState::default());
         Ok(json!({}))
@@ -1249,12 +1396,15 @@ impl Account {
             let unauthorized = answer
                 .as_ref()
                 .is_ok_and(|answer| answer.status() == reqwest::StatusCode::UNAUTHORIZED);
+            // What to keep of the account's features: a new copy, or none.
+            let mut copy: Option<Option<SignedFeatures>> = None;
             let mut state = match answer {
                 Ok(answer) if answer.status() == reqwest::StatusCode::UNAUTHORIZED => {
                     AccountState::default()
                 }
                 Ok(answer) if answer.status().is_success() => match answer.json::<Me>().await {
                     Ok(me) => {
+                        copy = Some(me.features.map(|features| features.signed));
                         *self
                             .hosted_models
                             .lock()
@@ -1273,6 +1423,8 @@ impl Account {
                             created: false,
                             source_answered: me.user.source_answered,
                             terms_version: me.user.terms_version,
+                            organization: me.organization,
+                            staff: me.user.role.as_deref() == Some("admin"),
                         }
                     }
                     Err(_) => self.offline(),
@@ -1293,6 +1445,12 @@ impl Account {
                 credentials
                     .set(TOKEN, "")
                     .map_err(|e| ApiError::new(ErrorKind::Internal, e))?;
+                copy = Some(None);
+            }
+            // Kept with the account and used offline; never dropped for losing
+            // the network, so that never adds a feature (ADR-0068 M12).
+            if let Some(copy) = copy {
+                self.receive_features(&token, state.account_id.as_deref(), copy.as_ref())?;
             }
             if let Some(id) = state.account_id.as_deref() {
                 state.owns_workspace =

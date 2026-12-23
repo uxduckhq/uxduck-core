@@ -10,7 +10,17 @@ use sha2::{Digest, Sha256};
 
 static WRITE: Mutex<()> = Mutex::new(());
 
+use uxduck_contracts::dto::features::SignedFeatures;
 use uxduck_engine::runtime::Credentials;
+
+/// A copy of the account's features, the sign-in it came for, by its
+/// fingerprint, and the account it was checked for.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptFeatures {
+    session: String,
+    account: String,
+    copy: SignedFeatures,
+}
 
 #[derive(Clone, Debug)]
 pub struct FileCredentials {
@@ -88,6 +98,52 @@ impl FileCredentials {
                     .flatten()
             })
             .filter(|token| !token.is_empty())
+    }
+
+    /// The copy of the account's features kept with this sign-in (ADR-0068
+    /// M11, M12) and the account it is for: another sign-in, or none, has
+    /// none.
+    #[must_use]
+    pub fn account_features(&self) -> Option<(String, SignedFeatures)> {
+        let token = self.account_session()?;
+        let all = self.load().ok()?;
+        let kept: KeptFeatures =
+            serde_json::from_str(all.get(&self.scoped("account.features"))?).ok()?;
+        (kept.session == fingerprint(&token)).then_some((kept.account, kept.copy))
+    }
+
+    /// Keeps the API's copy for `account` and the sign-in `token`, or drops
+    /// it.
+    ///
+    /// # Errors
+    /// The store cannot be read or written.
+    pub fn keep_account_features(
+        &self,
+        token: &str,
+        copy: Option<(&str, &SignedFeatures)>,
+    ) -> Result<(), String> {
+        let _write = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.load()?;
+        let key = self.scoped("account.features");
+        let kept = copy
+            .map(|(account, copy)| {
+                serde_json::to_string(&KeptFeatures {
+                    session: fingerprint(token),
+                    account: account.to_owned(),
+                    copy: copy.clone(),
+                })
+            })
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let before = all.get(&key).cloned();
+        match kept {
+            Some(kept) => all.insert(key.clone(), kept),
+            None => all.remove(&key),
+        };
+        if all.get(&key) == before.as_ref() {
+            return Ok(());
+        }
+        self.save(&all).map_err(|e| e.to_string())
     }
 
     /// Preserve evidence of the legacy workspace before another account can sign in.

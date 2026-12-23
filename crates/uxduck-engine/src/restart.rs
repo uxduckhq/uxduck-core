@@ -13,8 +13,9 @@ use uxduck_contracts::dto::inspect::{
     InspectDirection, MavlinkHistoryParams, MavlinkInspectParams,
 };
 use uxduck_contracts::dto::settings::{
-    AutoDelete, CategoryUsage, DaemonAbout, DaemonRestartParams, LoginItem, LoginItemState,
-    Settings as SettingsDto, SettingsUpdateParams, StorageUsage, TaskWakeups, Wakeups,
+    AutoDelete, CategoryUsage, DaemonAbout, DaemonRestartParams, LockableSetting, LoginItem,
+    LoginItemState, Settings as SettingsDto, SettingsUpdateParams, StorageUsage, TaskWakeups,
+    Wakeups,
 };
 use uxduck_contracts::dto::state::{EntityChange, EntityType};
 use uxduck_contracts::errors::{ApiError, ErrorKind};
@@ -592,6 +593,16 @@ fn update_settings(
         error.data.current_version = Some(settings.version);
         return Err(error);
     }
+    engine.check_locks(&[
+        (LockableSetting::UsageAnalytics, params.usage_analytics),
+        (
+            LockableSetting::ShareConversations,
+            params.share_conversations,
+        ),
+        (LockableSetting::ShareFlightData, params.share_flight_data),
+        (LockableSetting::LiveSharing, params.live_sharing),
+        (LockableSetting::BetaReleases, params.include_beta),
+    ])?;
     storage_policies(&mut settings, &params)?;
     if let Some(input) = &params.pilot_input {
         engine.configure_pilot_input(&mut settings, input)?;

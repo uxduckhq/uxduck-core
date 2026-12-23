@@ -1946,3 +1946,61 @@ mod mission_read_tests {
         }
     }
 }
+
+/// The feature table (ADR-0068 M1) beside the one above: every request an
+/// agent asks for is a write, so View only (M3) never offers one. Nothing
+/// enforces features yet (S448).
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "a test")]
+mod feature_tests {
+    use uxduck_contracts::dto::features::Access;
+
+    use super::*;
+
+    /// Reads that ask first for what they reveal, not for what they change.
+    const ASKING_READS: [&str; 8] = [
+        "find/start",
+        "find/vehicles",
+        "location/status",
+        // Listening for a serial device's rate, as finding vehicles does.
+        "serial/detectBaud",
+        // Stopping that listening changes nothing on the device.
+        "serial/detectCancel",
+        "serial/list",
+        // Stopping a parameter download changes nothing on the vehicle.
+        "transfer/cancel",
+        // A look through a live camera asks first for what it shows (FB-244).
+        "video/frame",
+    ];
+
+    #[test]
+    fn every_request_an_agent_asks_for_is_a_write() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../uxduck-contracts/fixtures");
+        let mut reads = std::collections::BTreeSet::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.contains(".request.") {
+                continue;
+            }
+            let Ok(request) =
+                serde_json::from_str::<ClientRequest>(&std::fs::read_to_string(&path).unwrap())
+            else {
+                continue;
+            };
+            if escalatable(&request).is_some() && request.feature().1 == Access::Read {
+                reads.insert(
+                    serde_json::to_value(&request).unwrap()["method"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                );
+            }
+        }
+        assert_eq!(
+            reads.iter().map(String::as_str).collect::<Vec<_>>(),
+            ASKING_READS
+        );
+    }
+}

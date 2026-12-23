@@ -11,7 +11,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use uxduck_agent::tools::{Tool, tools};
+use uxduck_agent::tools::{Tool, held_back, offered, tools};
+use uxduck_contracts::dto::features::{Feature, Features};
 
 use crate::cli::client::{CliError, LocalClient};
 
@@ -21,6 +22,9 @@ mod catalogue;
 pub const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "UXDuck vehicle tools. Before advice, read vehicle_history and cite dated entries; read param_get and report describedBy; never guess undescribed parameters. Named simulation starts: place_search, place_locate, terrain_at, then sim_start; ask about ambiguous places. Reads are allowed; commands/configuration need capabilities and approvals. Give reasons for parameter writes; history records them. For reported physical work, offer one concise note and ask before vehicle_add_note unless asked to record it. Record completed work only; attribute reports, retain dates, read history to avoid duplicates, never edit/delete notes. Config permission is not note consent. After your changes, offer notes only for useful context absent from automatic history; never interrupt an armed vehicle or unfinished work, or repeat declined offers. For telemetry_window report coverage, missing signals and historyTruncated; for packet/routing/log evidence report coverage and missing provenance. Empty or incomplete results do not prove nothing happened. vehicle_messages is a snapshot; poll for newer messages. Tuning: read tuning_state first; change gains only with param_set; a person flies AutoTune. Report UXDuck bugs, gaps or friction to its team unprompted: feedback_file {kind: problem|suggestion|idea, title, text}, once each, then feedback_add. About UXDuck only, never the person, places, vehicles or files.";
+
+/// Said to an outside agent when what this computer allows could not be read.
+const UNREAD: &str = "UXDuck could not read what this computer allows, so no tools are offered. Reconnect to try again.";
 
 fn reply(id: &Value, result: &Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
@@ -37,14 +41,14 @@ fn failure(id: &Value, code: i64, message: &str) -> Value {
 pub async fn run(data_dir: &Path, all_tools: bool) -> Result<(), CliError> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
-    let catalogue = mcp_tools();
+    let mut catalogue = mcp_tools();
     let mut session = Session::default();
     loop {
         let answer = tokio::select! {
             line = lines.next_line() => {
                 let Some(line) = line.map_err(|e| CliError::Usage(format!("cannot read from the MCP client: {e}")))? else { break };
                 let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-                session.dispatch(data_dir, &catalogue, all_tools, message).await?
+                session.dispatch(data_dir, &mut catalogue, all_tools, message).await?
             }
             frame = daemon_frame(&mut session.daemon) => session.route_daemon_frame(frame)?,
         };
@@ -118,7 +122,7 @@ impl Session {
     async fn dispatch(
         &mut self,
         data_dir: &Path,
-        catalogue: &[Tool],
+        catalogue: &mut Vec<Tool>,
         all_tools: bool,
         message: Value,
     ) -> Result<Option<Value>, CliError> {
@@ -153,7 +157,24 @@ impl Session {
                     .unwrap_or("MCP client")
                     .to_owned();
                 match connect(data_dir, &name).await {
-                    Ok(client) => {
+                    Ok(mut client) => {
+                        // Only the tools this computer allows outside
+                        // agents, and why the rest are gone (ADR-0068 M11).
+                        // Unread, nothing is offered, as a policy file that
+                        // can't be read keeps only the floor (M10).
+                        let features = client
+                            .call("features/get", json!({}))
+                            .await
+                            .ok()
+                            .and_then(|value| serde_json::from_value::<Features>(value).ok());
+                        let held = if let Some(features) = &features {
+                            catalogue
+                                .retain(|tool| offered(&tool.method, features, Feature::AiMcp));
+                            held_back(features).map_or_default(|held| format!(" {held}"))
+                        } else {
+                            catalogue.clear();
+                            format!(" {UNREAD}")
+                        };
                         self.daemon = Some(client);
                         reply(
                             &id,
@@ -162,9 +183,9 @@ impl Session {
                                 "capabilities": { "tools": { "listChanged": false } },
                                 "serverInfo": { "name": "uxduck", "version": env!("CARGO_PKG_VERSION") },
                                 "instructions": if all_tools {
-                                    INSTRUCTIONS.to_owned()
+                                    format!("{INSTRUCTIONS}{held}")
                                 } else {
-                                    format!("Find candidates with uxduck_search_tools, then search an exact returned name for its full input/output schemas before using uxduck_call_tool. Word searches return summaries only. Reuse fetched schemas. Use limits and filters for large results. {INSTRUCTIONS}")
+                                    format!("Find candidates with uxduck_search_tools, then search an exact returned name for its full input/output schemas before using uxduck_call_tool. Word searches return summaries only. Reuse fetched schemas. Use limits and filters for large results. {INSTRUCTIONS}{held}")
                                 }
                             }),
                         )
@@ -484,7 +505,7 @@ mod tests {
     async fn mission_read_quarantine_returns_tool_errors_without_ending_the_mcp_session() {
         let (client, peer) = LocalClient::test_pair();
         let mut peer = BufReader::new(peer);
-        let catalogue = tools();
+        let mut catalogue = tools();
         let mut session = Session {
             daemon: Some(client),
             pending: BTreeMap::new(),
@@ -615,7 +636,7 @@ mod tests {
         let ping = session
             .dispatch(
                 Path::new("/not-used"),
-                &catalogue,
+                &mut catalogue,
                 false,
                 json!({ "jsonrpc": "2.0", "id": "ping", "method": "ping" }),
             )

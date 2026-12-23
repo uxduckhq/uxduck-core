@@ -1,0 +1,10 @@
+{
+  "method": "account/preview",
+  "params": {
+    "organization": "organization-acme",
+    "target": {
+      "kind": "member",
+      "id": "member-bob"
+    }
+  }
+}

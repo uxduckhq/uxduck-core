@@ -15,7 +15,8 @@ use crate::output::for_model;
 use crate::provider::{
     Provider, ProviderError, ProviderEvent, ProviderRequest, TOO_LARGE, Usage, anthropic, openai,
 };
-use crate::tools::{TOOL_CALL, Tool, chat_tools, find_deferred, model_limit};
+use crate::tools::{TOOL_CALL, Tool, chat_tools, find_deferred, model_limit, offered};
+use uxduck_contracts::dto::features::{Feature, Features};
 
 /// The most of one tool result the model gets, after `output` has made it
 /// smaller; a parameter list can run to thousands of entries. Each result
@@ -189,6 +190,11 @@ pub trait Host: Send + Sync {
     /// Milliseconds on some steady clock, for the time to the first token.
     fn now_ms(&self) -> u64 {
         0
+    }
+    /// What this computer lets the agent use (ADR-0068 M11): the tools
+    /// sent are the ones it allows.
+    fn features(&self) -> Features {
+        Features::default()
     }
 }
 
@@ -613,16 +619,25 @@ async fn run_tools(
                 } else {
                     host.call(method.clone(), params).await
                 };
-                // UXDuck's own deferred tools, beside the plugins' commands.
-                if method == "tool/search"
-                    && let Ok(found) = &mut outcome
-                {
-                    #[allow(clippy::cast_possible_truncation, reason = "at most 50")]
-                    let own: Vec<Value> = find_deferred(&query, limit as usize)
-                        .into_iter()
-                        .map(|t| json!({ "name": t.name, "description": t.description, "parameters": t.parameters }))
-                        .collect();
-                    found["uxduckTools"] = json!(own);
+                // UXDuck's own deferred tools, beside the plugins' commands:
+                // those this computer allows, with Plugins off too.
+                if method == "tool/search" {
+                    if outcome
+                        .as_ref()
+                        .is_err_and(|error| error["data"]["kind"] == "feature-off")
+                    {
+                        outcome = Ok(json!({}));
+                    }
+                    if let Ok(found) = &mut outcome {
+                        let features = host.features();
+                        #[allow(clippy::cast_possible_truncation, reason = "at most 50")]
+                        let own: Vec<Value> = find_deferred(&query, limit as usize)
+                            .into_iter()
+                            .filter(|t| offered(&t.method, &features, Feature::AiChat))
+                            .map(|t| json!({ "name": t.name, "description": t.description, "parameters": t.parameters }))
+                            .collect();
+                        found["uxduckTools"] = json!(own);
+                    }
                 }
                 if shows_images(&method)
                     && let Ok(value) = &mut outcome
@@ -808,7 +823,8 @@ async fn summary(
 pub async fn run_turn(provider: &dyn Provider, host: &dyn Host, turn: Turn) -> TurnOutcome {
     let wire = provider.wire();
     let settings = models::settings(&turn.model);
-    let (tools, sent) = chat_tools(host.can_file_feedback());
+    let features = host.features();
+    let (tools, sent) = chat_tools(host.can_file_feedback(), &features);
     let started = host.now_ms();
     let mut stats = TurnStats::default();
     let limit = image_limit(&turn);

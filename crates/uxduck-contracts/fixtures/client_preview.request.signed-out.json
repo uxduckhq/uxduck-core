@@ -1,0 +1,10 @@
+{
+  "method": "client/preview",
+  "params": {
+    "preview": {
+      "kind": "signed-out",
+      "name": "Signed out",
+      "states": {}
+    }
+  }
+}

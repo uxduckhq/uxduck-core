@@ -14,6 +14,8 @@ pub mod controller;
 pub mod diagnostics;
 pub mod dialect;
 pub mod edge;
+pub mod feature_methods;
+pub mod features;
 pub mod feedback;
 pub mod files;
 pub mod find;

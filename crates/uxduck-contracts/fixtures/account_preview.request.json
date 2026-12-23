@@ -1,0 +1,10 @@
+{
+  "method": "account/preview",
+  "params": {
+    "organization": "organization-acme",
+    "target": {
+      "kind": "profile",
+      "id": "profile-trainee"
+    }
+  }
+}

@@ -557,6 +557,12 @@ fn check(name: &str) {
         ("result", "interface_status" | "interface_check") => {
             round_trip::<uxduck_contracts::dto::interface::InterfaceStatus>(name, &json);
         }
+        ("result", "features_get" | "client_preview") => {
+            round_trip::<uxduck_contracts::dto::features::Features>(name, &json);
+        }
+        ("result", "account_preview") => {
+            round_trip::<uxduck_contracts::dto::features::OrganizationPreview>(name, &json);
+        }
         ("result", "daemon_about") => {
             round_trip::<uxduck_contracts::dto::settings::DaemonAbout>(name, &json);
         }

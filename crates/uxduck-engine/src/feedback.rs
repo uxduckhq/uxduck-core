@@ -14,11 +14,11 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 use serde_json::{Map, Value};
 use uxduck_contracts::dto::analytics::Surface;
 use uxduck_contracts::dto::feedback::{
-    BUNDLE_SCHEMA, BundleChatItem, BundleDaemon, BundleLink, BundleNotification, BundleReport,
-    BundleVehicle, FeedbackAddParams, FeedbackAttachment, FeedbackBundle, FeedbackFileParams,
-    FeedbackFiled, FeedbackKind, FeedbackLeftOut, FeedbackProgress, FeedbackSendParams,
-    FeedbackSendResult, FeedbackSuggestParams, FeedbackUi, FeedbackVoiceNote, LeftOut,
-    SuggestionCard,
+    BUNDLE_SCHEMA, BundleChatItem, BundleDaemon, BundleFeatures, BundleLink, BundleNotification,
+    BundleReport, BundleVehicle, FeedbackAddParams, FeedbackAttachment, FeedbackBundle,
+    FeedbackFileParams, FeedbackFiled, FeedbackKind, FeedbackLeftOut, FeedbackProgress,
+    FeedbackSendParams, FeedbackSendResult, FeedbackSuggestParams, FeedbackUi, FeedbackVoiceNote,
+    LeftOut, SuggestionCard,
 };
 use uxduck_contracts::dto::trace::{TraceFrame, Transport};
 use uxduck_contracts::errors::{ApiError, ErrorKind};
@@ -2271,25 +2271,10 @@ impl Engine {
                 .cloned()
                 .collect()
         });
-        let chat = params.chat_thread_id.as_deref().map(|thread| {
-            self.state
-                .items_of(thread)
-                .into_iter()
-                .map(|item| BundleChatItem {
-                    kind: match item.kind {
-                        ItemKind::UserMessage => "user-message",
-                        ItemKind::AgentMessage => "agent-message",
-                        ItemKind::ToolCall => "tool-call",
-                        ItemKind::Error => "error",
-                    }
-                    .to_owned(),
-                    text: item.tool_call.as_ref().map_or_else(
-                        || item.text.clone(),
-                        |call| format!("{} {}", call.method, call.params),
-                    ),
-                })
-                .collect()
-        });
+        let chat = params
+            .chat_thread_id
+            .as_deref()
+            .map(|thread| self.bundle_chat(thread));
         FeedbackBundle {
             schema: BUNDLE_SCHEMA.to_owned(),
             report: BundleReport {
@@ -2310,6 +2295,7 @@ impl Engine {
                 notifications,
                 settings,
             }),
+            features: Some(BundleFeatures::of(&self.features_for(connection))),
             trace,
             // As the page sent them: it keeps its last 20, oldest first.
             // Until 2026-11-15 the first 20 of a longer list went, which
@@ -2319,6 +2305,28 @@ impl Engine {
             chat,
             left_out: None,
         }
+    }
+
+    /// A chat's items as a bundle carries them, when "Include this chat" was
+    /// ticked.
+    fn bundle_chat(&self, thread: &str) -> Vec<BundleChatItem> {
+        self.state
+            .items_of(thread)
+            .into_iter()
+            .map(|item| BundleChatItem {
+                kind: match item.kind {
+                    ItemKind::UserMessage => "user-message",
+                    ItemKind::AgentMessage => "agent-message",
+                    ItemKind::ToolCall => "tool-call",
+                    ItemKind::Error => "error",
+                }
+                .to_owned(),
+                text: item.tool_call.as_ref().map_or_else(
+                    || item.text.clone(),
+                    |call| format!("{} {}", call.method, call.params),
+                ),
+            })
+            .collect()
     }
 
     /// "UXDuck 0.4.1 · Chrome 141 tab on UXDuck Desktop · window 1512×945 ·
