@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "b1dfde5bf6dd493511a5b40a5e061ae97680c674",
+  "sourceCommit": "b8636b0bfd65e1c8d1763a5631aade0d4032ad6f",
   "licenseReady": true,
   "files": [
     {
@@ -7056,7 +7056,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/checklist.rs",
-      "sha256": "36b0bc2422c5742fd310805f994ea1c124a7fbdbd911808c074f5fdeb9e75428",
+      "sha256": "c7814838836dff5ad9dc955815423cff013a2804f4e39fe48b577c187146119b",
       "executable": false
     },
     {
@@ -7851,7 +7851,7 @@
     },
     {
       "path": "crates/uxduck-engine/tests/checklist.rs",
-      "sha256": "774ffc43464ce13498f32d5147ce8644142b63321ea2b72c33392681383097af",
+      "sha256": "1db3660478adfa03eb30ef87caba67897c4b10a3b65f8377d7e8b9fe5ef59e61",
       "executable": false
     },
     {

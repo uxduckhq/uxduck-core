@@ -323,6 +323,15 @@ fn update(
         }
         None => steps.into_iter().flatten().collect(),
     };
+    if let Some(since) = engine.preflight.held_since.get_mut(&vehicle.id) {
+        for step in &steps {
+            if let Some(old) = at.get(&step.id).and_then(|&i| before.steps.get(i))
+                && old.rule != step.rule
+            {
+                since.remove(&step.id);
+            }
+        }
+    }
     let copied_from = before.copied_from.clone();
     engine.keep_checklist(connection, &vehicle, &before, steps, copied_from)
 }

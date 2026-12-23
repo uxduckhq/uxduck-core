@@ -584,6 +584,48 @@ fn a_held_rule_starts_again_when_its_value_drops_and_a_warning_never_stops_armin
 }
 
 #[test]
+fn editing_a_held_rule_starts_its_timer_again_but_moving_it_does_not() {
+    let mut b = bench();
+    b.demo_steps();
+    b.tick(PROPS, true);
+    let id = b.step_id(BATTERY);
+    b.volts(22.3);
+    b.time.advance(3 * S);
+    b.volts(22.6);
+    assert_eq!(b.step_check(BATTERY)["status"], "pass");
+
+    b.ok(
+        "checklist/update",
+        json!({ "vehicleId": "v", "change": [{ "id": id, "value": 22.5 }] }),
+    );
+    assert_eq!(b.step_check(BATTERY)["status"], "waiting");
+    assert_eq!(gating(&b.checks()), [BATTERY]);
+    b.time.advance(2 * S);
+    b.ok(
+        "checklist/update",
+        json!({ "vehicleId": "v", "change": [{ "id": id, "group": "Power" }] }),
+    );
+    assert_eq!(b.step_check(BATTERY)["status"], "waiting");
+    b.time.advance(S);
+    b.volts(22.6);
+    assert_eq!(b.step_check(BATTERY)["status"], "pass");
+
+    b.params(&[("BATT_ARM_VOLT", 22.6)]);
+    b.ok(
+        "checklist/update",
+        json!({ "vehicleId": "v", "change": [{ "id": id, "param": "BATT_ARM_VOLT" }] }),
+    );
+    assert_eq!(b.step_check(BATTERY)["status"], "waiting");
+    b.time.advance(3 * S);
+    assert_eq!(b.step_check(BATTERY)["status"], "pass");
+    b.ok(
+        "checklist/update",
+        json!({ "vehicleId": "v", "change": [{ "id": id, "holdS": 2 }] }),
+    );
+    assert_eq!(b.step_check(BATTERY)["status"], "waiting");
+}
+
+#[test]
 fn rules_over_parameters_and_their_words() {
     let mut b = bench();
     b.ok(
