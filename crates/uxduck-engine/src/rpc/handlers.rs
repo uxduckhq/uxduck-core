@@ -22,6 +22,34 @@ use uxduck_core::policy::admission;
 
 use crate::{Admitted, ConnectionId, Engine, ReadCapabilities, version};
 
+/// Desktop relays the local socket. `uxduck open` bootstraps the exact UI
+/// URL, including its final slash, not the Origin of an ordinary pairing.
+fn desktop_ui(engine: &Engine, connection: ConnectionId, admitted: &Admitted) -> bool {
+    if !admitted.is_operator()
+        || admitted.kind != uxduck_core::domain::client::ClientKind::OperatorUi
+    {
+        return false;
+    }
+    let Some(client) = engine.connections.get(&connection) else {
+        return false;
+    };
+    match (&client.transport, &client.trust) {
+        (Transport::Socket, admission::Trust::LocalUser) => true,
+        (Transport::WebSocket, admission::Trust::PairedBrowser { origin }) => {
+            origin == &engine.config.ui_url
+                && origin
+                    .strip_prefix("http://")
+                    .and_then(|url| url.strip_suffix('/'))
+                    .and_then(|host| host.rsplit_once(':'))
+                    .is_some_and(|(host, port)| {
+                        matches!(host, "127.0.0.1" | "[::1]" | "localhost")
+                            && port.parse::<u16>().is_ok_and(|p| p != 0)
+                    })
+        }
+        _ => false,
+    }
+}
+
 // A flat router: one arm per method reads better than splitting it.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn handle(
@@ -44,6 +72,20 @@ pub(crate) fn handle(
         .and_then(|c| c.admitted.as_ref())
         .ok_or_else(|| ApiError::new(ErrorKind::NotInitialized, "call initialize first"))?;
     let operator = admitted.is_operator();
+    if matches!(
+        request,
+        ClientRequest::ShareList(_)
+            | ClientRequest::ShareCreate(_)
+            | ClientRequest::ShareOpen(_)
+            | ClientRequest::ShareCheck(_)
+            | ClientRequest::ShareRevoke(_)
+    ) && !desktop_ui(engine, connection, admitted)
+    {
+        return Err(ApiError::new(
+            ErrorKind::CapabilityDenied,
+            "Open UXDuck Desktop on this computer to share or view private flights.",
+        ));
+    }
     // A camera's command is its vehicle's (S405): from here on it is the
     // `command/send` it stands for, with that method's checks and approval.
     let request = match request {
@@ -480,6 +522,11 @@ pub(crate) fn handle(
             "only an operator client may change the daemon's server",
         )),
         request @ (ClientRequest::AccountGet(_)
+        | ClientRequest::ShareList(_)
+        | ClientRequest::ShareCreate(_)
+        | ClientRequest::ShareOpen(_)
+        | ClientRequest::ShareCheck(_)
+        | ClientRequest::ShareRevoke(_)
         | ClientRequest::AccountFlights(_)
         | ClientRequest::AccountRecordings(_)
         | ClientRequest::AccountDeleteRecording(_)
@@ -642,7 +689,17 @@ pub(crate) fn handle(
         | ClientRequest::ReplayState(_)
         | ClientRequest::ReplayRename(_)
         | ClientRequest::ReplayStartTogether(_)) => {
-            crate::replay::handle(engine, connection, request, &granted)
+            let path = match &request {
+                ClientRequest::ReplayOpen(p) | ClientRequest::ReplayAdd(p) => p.path.clone(),
+                _ => None,
+            };
+            let reply = crate::replay::handle(engine, connection, request, &granted);
+            if let Some(path) = path
+                && let Some(account) = engine.account.as_mut()
+            {
+                account.release_shared_log(&path);
+            }
+            reply
         }
         request @ (ClientRequest::SimStart(_)
         | ClientRequest::SimStop(_)
@@ -1772,7 +1829,12 @@ pub(crate) fn notify(
             engine.stop_runs(connection, &json!(params.id));
             if let Some(client) = engine.connections.get_mut(&connection) {
                 client.pending.remove(&params.id);
-                client.private_requests.remove(&params.id);
+                if client.private_requests.remove(&params.id) {
+                    let id = json!(params.id);
+                    engine
+                        .awaiting_account
+                        .retain(|_, (caller, request)| *caller != connection || *request != id);
+                }
             }
         }
     }

@@ -190,7 +190,7 @@ pub async fn run(options: DaemonOptions) -> Result<(), DaemonError> {
     // Photos and recordings live in the app folder's `media` (S150):
     // recordings kept elsewhere before move there before anything reads them.
     let media = crate::paths::move_recordings(data_dir);
-    start_online(&engine, data_dir, terrain).await;
+    let share_media = start_online(&engine, data_dir, terrain).await;
     // Terminals on companion computers (S422): the daemon's own `ssh`.
     let terminals = std::sync::Arc::new(crate::terminals::Hub::default());
     let host = crate::terminals::Host::new(data_dir, engine.clone(), terminals.clone());
@@ -238,6 +238,7 @@ pub async fn run(options: DaemonOptions) -> Result<(), DaemonError> {
         video,
         terminals,
         vehicle_files,
+        share_media,
         options
             .dev_origin
             .is_some()
@@ -319,6 +320,14 @@ pub async fn run(options: DaemonOptions) -> Result<(), DaemonError> {
 }
 
 fn initialize_private_state(data_dir: &Path) -> Result<(), DaemonError> {
+    crate::account::ShareMedia::clear_stale(data_dir).map_err(|source| DaemonError::DataDir {
+        path: data_dir
+            .join("cache")
+            .join("flight-shares")
+            .display()
+            .to_string(),
+        source,
+    })?;
     FileCredentials::new(data_dir)
         .migrate_account_token()
         .and_then(|()| FileCredentials::new(data_dir).protect_legacy_workspace())
@@ -631,13 +640,14 @@ async fn start_online(
     engine: &EngineHandle,
     data_dir: &Path,
     terrain: Option<crate::terrain::Source>,
-) {
+) -> crate::account::ShareMedia {
     let feedback = crate::feedback::start(data_dir, FileCredentials::new(data_dir), engine.clone());
     let _ = engine
         .run(move |e| e.set_feedback(Box::new(feedback)))
         .await;
     // The account (S27): signed in by this daemon, never by a page.
-    let account = crate::account::start(data_dir, FileCredentials::new(data_dir), engine.clone());
+    let (account, share_media) =
+        crate::account::start(data_dir, FileCredentials::new(data_dir), engine.clone());
     let _ = engine.run(move |e| e.set_account(Box::new(account))).await;
     let places = crate::places::Host::new(engine.clone());
     let _ = engine.run(move |e| e.set_places(Box::new(places))).await;
@@ -689,6 +699,7 @@ async fn start_online(
             tokio::time::sleep(std::time::Duration::from_hours(24)).await;
         }
     });
+    share_media
 }
 
 /// Finding vehicles (S44): probes while someone looks, and USB plugs.

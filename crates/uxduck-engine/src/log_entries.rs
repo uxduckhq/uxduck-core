@@ -99,8 +99,8 @@ impl Engine {
                 .system_id
                 .or_else(|| self.vehicle(&flight.vehicle_id).map(|v| v.system_id));
             system == Some(system_id)
-                && flight.armed_at_us <= to_us
-                && from_us <= flight.ended_at_us.unwrap_or(now)
+                && (flight.armed_at_us == from_us
+                    || (flight.armed_at_us < to_us && from_us < flight.ended_at_us.unwrap_or(now)))
         })
     }
 

@@ -48,6 +48,7 @@ pub mod replay;
 pub mod search;
 pub mod settings;
 pub mod setup;
+pub mod share;
 pub mod sim;
 pub mod state;
 pub mod support;

@@ -168,6 +168,10 @@ struct AppState {
 
 /// Builds the router. The interface (S109) is served from what
 /// `interfaces` chose: a downloaded one, `--ui-dir`, or the copy built in.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the loopback listener's services"
+)]
 pub fn router(
     engine: EngineHandle,
     allow: Allowlist,
@@ -175,6 +179,7 @@ pub fn router(
     video: Arc<crate::video::hub::Hub>,
     terminals: Arc<crate::terminals::Hub>,
     files: crate::vehicle_files::Store,
+    share_media: crate::account::ShareMedia,
     dev_cli: Option<crate::paths::DevCli>,
 ) -> Router {
     let state = AppState {
@@ -205,6 +210,10 @@ pub fn router(
         .route("/photos/{file}", get(photo))
         .route("/thumbnails/{file}", get(thumbnail))
         .route("/api/vehicle-files/{file}", get(vehicle_file))
+        .route(
+            "/api/flight-shares/{grant}/{file}",
+            get(shared_video).with_state(share_media),
+        )
         // A page's start (S109): never with a session, since the pairing
         // screen is a start too; the guard keeps other sites out.
         .route("/interface/ready", post(interface_ready))
@@ -770,7 +779,7 @@ async fn pairing_poll(
 }
 
 /// The largest JSON-RPC message from a paired page.
-const RPC_MESSAGE: usize = 48 * 1024 * 1024;
+pub(crate) const RPC_MESSAGE: usize = 48 * 1024 * 1024;
 
 /// JSON-RPC over WebSocket, one text frame per message. Needs a session.
 async fn rpc(
@@ -968,6 +977,26 @@ async fn recording_clip(
         Ok(Err(e)) => (StatusCode::UNPROCESSABLE_ENTITY, e.to_string()).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+async fn shared_video(
+    State(media): State<crate::account::ShareMedia>,
+    Path((grant, file)): Path<(String, usize)>,
+    headers: HeaderMap,
+) -> Response {
+    if headers
+        .get("sec-fetch-site")
+        .is_some_and(|site| site != "same-origin")
+        || origin_of(&headers).is_some_and(|origin| {
+            origin.strip_prefix("http://")
+                != headers.get(header::HOST).and_then(|h| h.to_str().ok())
+        })
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    media
+        .play(&grant, file, headers.get(header::RANGE).cloned())
+        .await
 }
 
 /// A recording to play (S40), with the token `video/playback` gave. Range

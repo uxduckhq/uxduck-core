@@ -844,6 +844,18 @@ fn check(name: &str) {
         ("result", "account_flights") => {
             round_trip::<uxduck_contracts::dto::account::AccountFlights>(name, &json);
         }
+        ("result", "share_list") => {
+            round_trip::<uxduck_contracts::dto::share::ShareListResult>(name, &json);
+        }
+        ("result", "share_create" | "share_check") => {
+            round_trip::<uxduck_contracts::dto::share::FlightShare>(name, &json);
+        }
+        ("result", "share_open") => {
+            round_trip::<uxduck_contracts::dto::share::ShareOpenResult>(name, &json);
+        }
+        ("result", "share_revoke") => {
+            round_trip::<uxduck_contracts::dto::share::ShareRevokeResult>(name, &json);
+        }
         ("result", "account_recordings") => {
             round_trip::<uxduck_contracts::dto::account::AccountRecordings>(name, &json);
         }
@@ -1074,6 +1086,17 @@ fn check(name: &str) {
         }
         _ => panic!("{name}: no DTO for this fixture; add it to check()"),
     }
+}
+
+#[test]
+fn a_flight_share_cannot_choose_files_and_ground_time_is_opt_in() {
+    let mut create = fixture("share_create.request.json");
+    let ClientRequest::ShareCreate(params) = serde_json::from_value(create.clone()).unwrap() else {
+        panic!("expected share/create")
+    };
+    assert!(!params.include_ground_log);
+    create["params"]["paths"] = serde_json::json!(["/not/a/log"]);
+    assert!(serde_json::from_value::<ClientRequest>(create).is_err());
 }
 
 #[test]

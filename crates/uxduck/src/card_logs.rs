@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
 use uxduck_contracts::dto::replay::{
-    CopiedLog, FailedLog, ImportedLog, InspectedLog, LogBoard, LogCard, LogCardsResult, LogSpan,
-    LogsImportResult,
+    CopiedLog, FailedLog, ImportedLog, InspectedLog, LogArmings, LogBoard, LogCard, LogCardsResult,
+    LogSpan, LogsImportResult,
 };
 use uxduck_engine::runtime::LogSource;
 
@@ -303,6 +303,13 @@ fn spans_file(data_dir: &Path) -> PathBuf {
     dir(data_dir).join("spans.json")
 }
 
+pub(crate) fn log_armings(armings: &[uxduck_mavlink::autopilot_log::Arming]) -> LogArmings {
+    LogArmings {
+        total: armings.len(),
+        with_air_time: armings.iter().filter(|arming| arming.air_us > 0).count(),
+    }
+}
+
 impl Read {
     fn from(span: uxduck_mavlink::autopilot_log::Span, bytes: u64) -> Self {
         Self {
@@ -409,6 +416,8 @@ impl Spans {
                     log.unread.clone_from(&read.unread);
                     if read.version < READ_VERSION {
                         unread.push((log.path.clone(), log.bytes));
+                    } else if read.span.is_some() {
+                        log.armings = Some(log_armings(&read.armings));
                     }
                 }
                 None => unread.push((log.path.clone(), log.bytes)),

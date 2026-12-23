@@ -200,6 +200,7 @@ async fn setup_scenarios(
         hosted_models: Mutex::new(None),
         shared_dir: dir.path().join("shared"),
         data_dir: dir.path().to_owned(),
+        shares: shares::Replays::default(),
     });
     TestAccount {
         account,

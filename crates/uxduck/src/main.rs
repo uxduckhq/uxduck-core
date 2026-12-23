@@ -45,6 +45,7 @@ mod replay;
 #[cfg(target_os = "macos")]
 mod responsibility;
 mod service;
+mod share_export;
 mod shipped;
 mod sim;
 mod spool;

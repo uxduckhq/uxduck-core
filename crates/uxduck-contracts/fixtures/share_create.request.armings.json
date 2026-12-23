@@ -1,0 +1,10 @@
+{
+  "method": "share/create",
+  "params": {
+    "flightId": "fl3",
+    "email": "viewer@example.org",
+    "includeVideo": false,
+    "includeGroundLog": true,
+    "confirmedArmings": { "total": 4, "withAirTime": 1 }
+  }
+}

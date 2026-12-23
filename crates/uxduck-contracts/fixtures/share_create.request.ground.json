@@ -1,0 +1,9 @@
+{
+  "method": "share/create",
+  "params": {
+    "flightId": "fl2",
+    "email": "viewer@example.org",
+    "includeVideo": false,
+    "includeGroundLog": true
+  }
+}

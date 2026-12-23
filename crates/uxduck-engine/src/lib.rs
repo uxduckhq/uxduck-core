@@ -96,6 +96,7 @@ pub mod runtime;
 pub mod schema;
 pub mod search;
 mod setup;
+pub mod share_source;
 mod telemetry_gaps;
 mod tool_activity;
 mod tool_tracing;

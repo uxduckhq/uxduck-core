@@ -881,6 +881,13 @@ impl Engine {
         logs: &mut BTreeMap<String, Vec<crate::runtime::LinkLog>>,
         copied: &[uxduck_contracts::dto::replay::CopiedLog],
     ) -> uxduck_contracts::dto::flight::Flight {
+        let mut dto = self.flight_dto(flight);
+        if let Some(own) = &mut dto.autopilot_log {
+            own.armings = copied
+                .iter()
+                .find(|log| log.path == own.path)
+                .and_then(|log| log.armings);
+        }
         uxduck_contracts::dto::flight::Flight {
             size: Some(self.flight_size(flight, logs)),
             autopilot_logs: copied
@@ -896,9 +903,10 @@ impl Engine {
                 .map(|log| uxduck_contracts::dto::flight::FlightAutopilotLog {
                     path: log.path.clone(),
                     name: log.name.clone(),
+                    armings: log.armings,
                 })
                 .collect(),
-            ..self.flight_dto(flight)
+            ..dto
         }
     }
 

@@ -81,6 +81,13 @@ pub struct LogCard {
     pub bytes: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LogArmings {
+    pub total: usize,
+    pub with_air_time: usize,
+}
+
 /// A log copied off a card, to replay by its `path`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +102,8 @@ pub struct CopiedLog {
     /// being read, and when it could not be.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<LogSpan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub armings: Option<LogArmings>,
     /// Why it could not be read, so it matches no flight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<String>,

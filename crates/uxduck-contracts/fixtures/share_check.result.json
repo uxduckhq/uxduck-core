@@ -1,0 +1,19 @@
+{
+  "id": "a64c7f3d-71c4-4deb-ad64-cbb04cbb3355",
+  "owner": "ana",
+  "flightId": "fl1",
+  "name": "First circuit",
+  "vehicleName": "Bravo",
+  "armedAtUs": 1700000000000000,
+  "endedAtUs": 1700000005000000,
+  "simulated": false,
+  "files": [
+    {
+      "kind": "ulg",
+      "name": "Flight.ulg",
+      "size": 1234,
+      "startedAtUs": 1700000000000000,
+      "durationUs": 5000000
+    }
+  ]
+}

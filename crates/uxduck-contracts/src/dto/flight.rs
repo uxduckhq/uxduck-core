@@ -165,6 +165,8 @@ pub struct FlightTelemetryGaps {
 pub struct FlightAutopilotLog {
     pub path: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub armings: Option<super::replay::LogArmings>,
 }
 
 /// What a flight's recordings take on this computer (FB-148), in bytes.
@@ -715,6 +717,7 @@ impl From<&uxduck_core::domain::flight::Flight> for Flight {
             }),
             autopilot_log: f.autopilot_log.as_ref().map(|log| FlightAutopilotLog {
                 path: log.path.clone(),
+                armings: None,
                 name: log
                     .path
                     .rsplit(['/', '\\'])

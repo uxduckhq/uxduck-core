@@ -43,6 +43,11 @@ pub(crate) fn private_method(method: Option<&str>) -> bool {
                 | "place/areasChanged"
                 | "computer/run"
                 | "computer/runs"
+                | "share/list"
+                | "share/create"
+                | "share/open"
+                | "share/check"
+                | "share/revoke"
         )
     )
 }
@@ -78,6 +83,11 @@ pub fn redact(value: &Value) -> Value {
                 .collect::<Map<_, _>>(),
         ),
         Value::Array(items) => Value::Array(items.iter().map(redact).collect()),
+        Value::String(text)
+            if text.contains("/flight-shares/") || text.contains("\\flight-shares\\") =>
+        {
+            Value::String(REDACTED.into())
+        }
         Value::String(text)
             if text
                 .trim()

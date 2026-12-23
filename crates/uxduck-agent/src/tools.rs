@@ -478,6 +478,11 @@ pub const KEPT_FROM_AGENTS: &[&str] = &[
     "journal/import",
     "account/get",
     "account/flights",
+    "share/list",
+    "share/create",
+    "share/revoke",
+    "share/open",
+    "share/check",
     // The account's video, which the person keeps or deletes (ADR-0069 P14).
     "account/recordings",
     "account/deleteRecording",
@@ -1298,6 +1303,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn private_flight_shares_are_never_agent_or_mcp_tools() {
+        for method in [
+            "share/list",
+            "share/create",
+            "share/open",
+            "share/check",
+            "share/revoke",
+        ] {
+            assert!(!AGENT_METHODS.contains(&method), "{method}");
+            assert!(KEPT_FROM_AGENTS.contains(&method), "{method}");
+        }
+    }
 
     /// An agent may stop a simulation, which keeps it (S264), but hiding or
     /// deleting it stays a person's: Stop and hide is `sim/stop` then

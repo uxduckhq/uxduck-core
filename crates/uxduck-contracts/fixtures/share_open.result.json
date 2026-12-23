@@ -1,0 +1,30 @@
+{
+  "share": {
+    "id": "a64c7f3d-71c4-4deb-ad64-cbb04cbb3355",
+    "owner": "ana",
+    "flightId": "fl1",
+    "name": "First circuit",
+    "vehicleName": "Bravo",
+    "armedAtUs": 1700000000000000,
+    "endedAtUs": 1700000005000000,
+    "simulated": false,
+    "files": [
+      {
+        "kind": "bin",
+        "name": "Flight.bin",
+        "size": 1234,
+        "startedAtUs": 1700000000000000,
+        "durationUs": 5000000
+      },
+      {
+        "kind": "mp4",
+        "name": "Front.mp4",
+        "size": 99999,
+        "startedAtUs": 1700000001000000,
+        "durationUs": 3000000
+      }
+    ]
+  },
+  "logPath": "/cache/flight-shares/replay.bin",
+  "videoPaths": ["/api/flight-shares/opaque/1"]
+}

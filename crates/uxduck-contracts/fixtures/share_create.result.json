@@ -1,0 +1,20 @@
+{
+  "id": "a64c7f3d-71c4-4deb-ad64-cbb04cbb3355",
+  "owner": "ana",
+  "recipient": "viewer@example.org",
+  "flightId": "fl1",
+  "name": "First circuit",
+  "vehicleName": "Bravo",
+  "armedAtUs": 1700000000000000,
+  "endedAtUs": 1700000005000000,
+  "simulated": false,
+  "files": [
+    {
+      "kind": "tlog",
+      "name": "Flight.tlog",
+      "size": 1234,
+      "startedAtUs": 1700000000000000,
+      "durationUs": 5000000
+    }
+  ]
+}

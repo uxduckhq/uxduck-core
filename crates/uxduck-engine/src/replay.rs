@@ -565,7 +565,10 @@ struct Building {
 #[derive(Clone, Copy)]
 enum Then {
     /// `replay/open`: it takes the open one's place, at `time_us` when given.
-    Open { time_us: Option<u64> },
+    Open {
+        time_us: Option<u64>,
+        viewer: Option<ConnectionId>,
+    },
     /// A source added or nudged: the open one built again with its clock
     /// where it was, and its nudges kept in its operation for `offsets_of`.
     Rebuild { offsets_of: Option<ConnectionId> },
@@ -972,6 +975,7 @@ impl Replay {
 #[derive(Default)]
 pub(crate) struct Replays {
     open: Option<Replay>,
+    viewer: Option<ConnectionId>,
     watchers: BTreeSet<ConnectionId>,
     last_push_us: u64,
     /// While a replay's effects are applied: the clock, for the times of
@@ -2041,7 +2045,18 @@ impl Engine {
                     .unwrap_or(0);
             }
         }
-        self.build_replay(inputs, Then::Open { time_us });
+        let viewer = if inputs.iter().any(|i| shared_file(&i.source)) {
+            let Some((connection, _)) = self.replying_to.as_ref() else {
+                return Err(private_replay());
+            };
+            for input in &mut inputs {
+                input.source.path = None;
+            }
+            Some(*connection)
+        } else {
+            None
+        };
+        self.build_replay(inputs, Then::Open { time_us, viewer });
         Ok(())
     }
 
@@ -2146,8 +2161,9 @@ impl Engine {
     /// the open one built again with its clock where it is.
     fn use_replay(&mut self, prepared: Prepared, then: Then) -> Result<(), ApiError> {
         match then {
-            Then::Open { time_us } => {
+            Then::Open { time_us, viewer } => {
                 self.close_replay();
+                self.replays.viewer = viewer;
                 self.install_replay(prepared, None);
                 if let Some(t) = time_us {
                     self.seek_replay(t);
@@ -4189,6 +4205,7 @@ impl Engine {
 
     /// Closes the replay: its vehicles go and live is shown.
     pub(crate) fn close_replay(&mut self) {
+        self.replays.viewer = None;
         if self.unload_replay() {
             self.push_replay(false);
         }
@@ -5041,7 +5058,38 @@ impl Engine {
 
     pub(crate) fn replay_disconnected(&mut self, id: ConnectionId) {
         self.replays.watchers.remove(&id);
+        self.end_shared_replay(Some(id));
     }
+
+    pub(crate) fn end_shared_replay(&mut self, connection: Option<ConnectionId>) {
+        let matches = |id| connection.is_none_or(|viewer| viewer == id);
+        if self
+            .replays
+            .building
+            .as_ref()
+            .is_some_and(|b| matches!(b.then, Then::Open { viewer: Some(id), .. } if matches(id)))
+        {
+            self.stop_building("The shared flight's viewing session ended.");
+        }
+        if self.replays.viewer.is_some_and(matches) {
+            self.close_replay();
+        }
+    }
+}
+
+fn shared_file(source: &ReplaySource) -> bool {
+    source
+        .path
+        .as_deref()
+        .and_then(|path| std::path::Path::new(path).parent())
+        .is_some_and(|dir| dir.ends_with("cache/flight-shares"))
+}
+
+fn private_replay() -> ApiError {
+    ApiError::new(
+        ErrorKind::CapabilityDenied,
+        "Shared flights are for viewing only.",
+    )
 }
 
 /// Every `replay/*` method: `read` alone, since nothing reaches a vehicle.
@@ -5124,8 +5172,20 @@ pub(crate) fn handle(
             engine.close_replay();
         }
         _ if !opened => return Err(needs_open()),
+        ClientRequest::ReplayAdd(_)
+        | ClientRequest::ReplayNudge(_)
+        | ClientRequest::ReplayStartTogether(_)
+        | ClientRequest::ReplaySave(_)
+        | ClientRequest::ReplayRename(_)
+            if engine.replays.viewer.is_some() =>
+        {
+            return Err(private_replay());
+        }
         ClientRequest::ReplayAdd(params) => {
             let inputs = engine.replay_inputs(&params)?;
+            if inputs.iter().any(|i| shared_file(&i.source)) {
+                return Err(private_replay());
+            }
             engine.rebuild_sources(None, move |all| {
                 all.extend(inputs);
                 Ok(())

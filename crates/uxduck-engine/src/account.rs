@@ -20,6 +20,23 @@ pub enum AccountAction {
     Get,
     /// Recorded flight-log summaries; a read-only `AccountFlights`.
     Flights,
+    ShareList,
+    ShareCreate {
+        source: Box<crate::share_source::ShareSource>,
+        email: String,
+        include_video: bool,
+        include_ground_log: bool,
+        confirmed_armings: Option<uxduck_contracts::dto::replay::LogArmings>,
+    },
+    ShareOpen {
+        id: String,
+    },
+    ShareCheck {
+        id: String,
+    },
+    ShareRevoke {
+        id: String,
+    },
     /// The account's video (ADR-0069 P14); a read-only `AccountRecordings`.
     Recordings,
     /// One recording deleted from the account (ADR-0069 P14).
@@ -179,6 +196,8 @@ pub trait AccountPort: Send {
         AccountState::default()
     }
     fn request(&mut self, order: AccountOrder);
+    /// Discards a shared flight's temporary file once replay has read it.
+    fn release_shared_log(&mut self, _path: &str) {}
 }
 
 /// What an `account/*` request asks of the root.
@@ -186,6 +205,26 @@ fn action_of(engine: &Engine, request: ClientRequest) -> Result<AccountAction, A
     Ok(match request {
         ClientRequest::AccountGet(_) => AccountAction::Get,
         ClientRequest::AccountFlights(_) => AccountAction::Flights,
+        ClientRequest::ShareList(_) => AccountAction::ShareList,
+        ClientRequest::ShareCreate(p) => {
+            let email = p.email.trim().to_lowercase();
+            if !plausible(&email) {
+                return Err(ApiError::new(
+                    ErrorKind::InvalidValue,
+                    "Enter a valid email address.",
+                ));
+            }
+            AccountAction::ShareCreate {
+                source: Box::new(engine.share_source(&p.flight_id)?),
+                email,
+                include_video: p.include_video,
+                include_ground_log: p.include_ground_log,
+                confirmed_armings: p.confirmed_armings,
+            }
+        }
+        ClientRequest::ShareOpen(p) => AccountAction::ShareOpen { id: p.id },
+        ClientRequest::ShareCheck(p) => AccountAction::ShareCheck { id: p.id },
+        ClientRequest::ShareRevoke(p) => AccountAction::ShareRevoke { id: p.id },
         ClientRequest::AccountRecordings(_) => AccountAction::Recordings,
         ClientRequest::AccountDeleteRecording(p) => AccountAction::DeleteRecording {
             device_id: p.device_id,
@@ -268,6 +307,9 @@ pub(crate) fn handle(
         action,
         AccountAction::Get
             | AccountAction::Flights
+            | AccountAction::ShareList
+            | AccountAction::ShareOpen { .. }
+            | AccountAction::ShareCheck { .. }
             | AccountAction::Recordings
             | AccountAction::Versions { .. }
             | AccountAction::Environment
@@ -400,6 +442,7 @@ impl Engine {
         );
         if self.account_identity.signed_in != state.signed_in || another_account {
             self.reset_analytics_session();
+            self.end_shared_replay(None);
         }
         let lost_session = self.account_identity.signed_in && !state.signed_in;
         let new_session = state.signed_in && (!self.account_identity.signed_in || another_account);

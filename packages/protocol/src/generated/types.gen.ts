@@ -4180,6 +4180,21 @@ export type ClientRequest = {
     method: 'account/flights';
     params: Empty;
 } | {
+    method: 'share/list';
+    params: Empty;
+} | {
+    method: 'share/create';
+    params: ShareCreateParams;
+} | {
+    method: 'share/revoke';
+    params: ShareParams;
+} | {
+    method: 'share/open';
+    params: ShareParams;
+} | {
+    method: 'share/check';
+    params: ShareParams;
+} | {
     method: 'account/recordings';
     params: Empty;
 } | {
@@ -6197,6 +6212,7 @@ export type Coordinates = {
  * A log copied off a card, to replay by its `path`.
  */
 export type CopiedLog = {
+    armings?: LogArmings | null;
     bytes: number;
     /**
      * The card and the day it was copied, such as "NO NAME-2026-10-28".
@@ -8607,6 +8623,7 @@ export type FlightAddVideoParams = {
  * replay with it by its `path`.
  */
 export type FlightAutopilotLog = {
+    armings?: LogArmings | null;
     name: string;
     path: string;
 };
@@ -9216,6 +9233,35 @@ export type FlightSeriesResult = {
     missingKeys?: Array<string>;
     series: Array<FlightSeries>;
     startUs: number;
+};
+
+/**
+ * The owner is a username. Only the owner sees the recipient's email.
+ */
+export type FlightShare = {
+    armedAtUs: number;
+    endedAtUs: number;
+    files: Array<ShareFile>;
+    flightId: string;
+    id: string;
+    name: string;
+    owner: string;
+    recipient?: string;
+    simulated: boolean;
+    vehicleName: string;
+};
+
+/**
+ * One raw log first, then any MP4 recordings. Times are UTC microseconds.
+ */
+export type FlightShareDraft = {
+    armedAtUs: number;
+    endedAtUs: number;
+    files: Array<ShareFile>;
+    flightId: string;
+    name: string;
+    simulated: boolean;
+    vehicleName: string;
 };
 
 /**
@@ -11358,6 +11404,11 @@ export type LocationStatus = {
      */
     reason?: string | null;
     state: LocationState;
+};
+
+export type LogArmings = {
+    total: number;
+    withAirTime: number;
 };
 
 /**
@@ -17739,6 +17790,56 @@ export type SetupStateResult = {
 export type SetupStep = 'starting' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export type Severity = 'info' | 'warning' | 'alarm';
+
+/**
+ * The daemon chooses the files from this flight, never from client paths.
+ */
+export type ShareCreateParams = {
+    confirmedArmings?: LogArmings | null;
+    email: string;
+    flightId: string;
+    /**
+     * Ground time alone never authorizes other armings in the same log.
+     */
+    includeGroundLog?: boolean;
+    includeVideo: boolean;
+};
+
+/**
+ * A display label, not a path. A video's start includes its alignment.
+ */
+export type ShareFile = {
+    durationUs: number;
+    kind: ShareFileKind;
+    name: string;
+    size: number;
+    startedAtUs: number;
+};
+
+export type ShareFileKind = 'tlog' | 'bin' | 'ulg' | 'mp4';
+
+export type ShareListResult = {
+    received: Array<FlightShare>;
+    sent: Array<FlightShare>;
+};
+
+/**
+ * Open `logPath` with `replay/open`. The short-lived local playback URLs
+ * follow the MP4s in the manifest and require online access.
+ */
+export type ShareOpenResult = {
+    logPath: string;
+    share: FlightShare;
+    videoPaths: Array<string>;
+};
+
+export type ShareParams = {
+    id: string;
+};
+
+export type ShareRevokeResult = {
+    removed: boolean;
+};
 
 /**
  * What this account shared to improve the agent (ADR-0013 P15).

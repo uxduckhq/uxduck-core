@@ -1,0 +1,4 @@
+{
+  "method": "share/create",
+  "params": { "flightId": "fl1", "email": "viewer@example.org", "includeVideo": true }
+}

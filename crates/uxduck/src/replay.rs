@@ -29,7 +29,7 @@ thread_local! {
 }
 
 /// The most a replay holds: [`MAX_BYTES`], or a test's own bound.
-fn most() -> u64 {
+pub(crate) fn most() -> u64 {
     #[cfg(test)]
     if let Some(most) = TEST_MOST.with(std::cell::Cell::get) {
         return most;
@@ -63,7 +63,7 @@ fn gigabytes(bytes: u64) -> String {
 
 /// What a person is told of a log longer than a replay holds, with its
 /// measured size. `what` is "flight's log" or "file".
-fn too_long(what: &str, bytes: u64) -> String {
+pub(crate) fn too_long(what: &str, bytes: u64) -> String {
     format!(
         "This {what} is {}. A replay is held in memory and takes {} at most.",
         gigabytes(bytes),

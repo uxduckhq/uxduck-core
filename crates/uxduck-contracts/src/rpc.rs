@@ -1565,6 +1565,21 @@ pub enum ClientRequest {
     /// Result: `AccountFlights`. Tokens stay with the daemon.
     #[serde(rename = "account/flights")]
     AccountFlights(Empty),
+    /// Private flights received and sent. Desktop UI only. Result: `ShareListResult`.
+    #[serde(rename = "share/list")]
+    ShareList(Empty),
+    /// Uploads a flight and invites one viewer. Desktop UI only. Result: `FlightShare`.
+    #[serde(rename = "share/create")]
+    ShareCreate(crate::dto::share::ShareCreateParams),
+    /// Ends access to a flight as its owner. Desktop UI only. Result: `ShareRevokeResult`.
+    #[serde(rename = "share/revoke")]
+    ShareRevoke(crate::dto::share::ShareParams),
+    /// Prepares a shared flight for replay. Desktop UI only. Result: `ShareOpenResult`.
+    #[serde(rename = "share/open")]
+    ShareOpen(crate::dto::share::ShareParams),
+    /// Checks online that the account can still view the flight. Desktop UI only. Result: `FlightShare`.
+    #[serde(rename = "share/check")]
+    ShareCheck(crate::dto::share::ShareParams),
     /// The account's video, camera and live recordings (ADR-0069 P14).
     /// Needs `read`. Result: `AccountRecordings`.
     #[serde(rename = "account/recordings")]
@@ -2592,7 +2607,7 @@ pub enum ClientRequest {
 
 impl ClientRequest {
     /// Every method name, for probing and for tests.
-    pub const METHODS: [&'static str; 442] = [
+    pub const METHODS: [&'static str; 447] = [
         "initialize",
         "trace/subscribe",
         "pairing/list",
@@ -2837,6 +2852,11 @@ impl ClientRequest {
         "sim/faults",
         "account/get",
         "account/flights",
+        "share/list",
+        "share/create",
+        "share/revoke",
+        "share/open",
+        "share/check",
         "account/recordings",
         "account/deleteRecording",
         "account/versions",

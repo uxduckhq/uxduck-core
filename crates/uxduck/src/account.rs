@@ -3,6 +3,10 @@
 //! `account.token`, and reads the account from `/v1/me`. No page ever
 //! holds the token. Signed out, or offline, everything local keeps working.
 
+mod shares;
+
+pub(crate) use shares::ShareMedia;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -37,6 +41,7 @@ const MODELS_RETRY: Duration = Duration::from_secs(30);
 pub struct AccountChannel {
     tx: mpsc::UnboundedSender<AccountOrder>,
     initial: AccountState,
+    shares: shares::Replays,
 }
 
 impl AccountPort for AccountChannel {
@@ -45,6 +50,10 @@ impl AccountPort for AccountChannel {
     }
     fn request(&mut self, order: AccountOrder) {
         let _ = self.tx.send(order);
+    }
+
+    fn release_shared_log(&mut self, path: &str) {
+        self.shares.release(path);
     }
 }
 
@@ -68,6 +77,7 @@ struct Account {
     shared_dir: std::path::PathBuf,
     /// Where account logs are joined for a replay (`cache/replay`).
     data_dir: std::path::PathBuf,
+    shares: shares::Replays,
 }
 
 struct SessionSnapshot {
@@ -118,7 +128,7 @@ pub fn start(
     data_dir: &std::path::Path,
     credentials: FileCredentials,
     engine: EngineHandle,
-) -> AccountChannel {
+) -> (AccountChannel, ShareMedia) {
     let (tx, rx) = mpsc::unbounded_channel();
     let initial = AccountState {
         signed_in: credentials.account_session().is_some(),
@@ -137,10 +147,20 @@ pub fn start(
         hosted_models: Mutex::new(None),
         shared_dir: data_dir.join("plugins").join("shared"),
         data_dir: data_dir.to_owned(),
+        shares: shares::Replays::default(),
     });
+    let media = ShareMedia::start(&account);
+    let shares = account.shares.clone();
     tokio::spawn(refresh(account.clone(), engine.clone()));
     tokio::spawn(run(account, rx, engine));
-    AccountChannel { tx, initial }
+    (
+        AccountChannel {
+            tx,
+            initial,
+            shares,
+        },
+        media,
+    )
 }
 
 /// Reads the account at start, then daily; every half minute while signed
@@ -184,7 +204,9 @@ async fn run(
             AccountAction::SignOut { .. } | AccountAction::Verify { .. }
         );
         let generation = if changes_session {
-            account.generation.fetch_add(1, Ordering::SeqCst) + 1
+            let generation = account.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            account.shares.clear();
+            generation
         } else {
             account.generation.load(Ordering::SeqCst)
         };
@@ -314,6 +336,9 @@ impl Account {
     }
 
     fn remember(&self, state: &AccountState) {
+        if !state.signed_in {
+            self.shares.clear();
+        }
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = state.clone();
         *self
             .analytics_internal
@@ -472,6 +497,14 @@ impl Account {
                 session.signed_in()?;
                 let path = crate::replay::account_log(&self.data_dir, &device_id, &id).await?;
                 Ok(json!({ "path": path.display().to_string() }))
+            }
+            action @ (AccountAction::ShareList
+            | AccountAction::ShareCreate { .. }
+            | AccountAction::ShareOpen { .. }
+            | AccountAction::ShareCheck { .. }
+            | AccountAction::ShareRevoke { .. }) => {
+                self.share_action(api, action, generation, &session.signed_in()?)
+                    .await
             }
             AccountAction::Flights => {
                 let token = session.signed_in()?;
