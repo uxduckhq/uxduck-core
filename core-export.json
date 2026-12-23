@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "55a45d7da4b36769acfb038ea74658080c97c90c",
+  "sourceCommit": "2c4bd4f05052f2ac03f8f43dd248c1280703f7c9",
   "licenseReady": true,
   "files": [
     {
@@ -7426,7 +7426,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/plans.rs",
-      "sha256": "b331b398cfae0073b034127c09edeb5e09334ead4d7accaa96e5773e2ab5a35a",
+      "sha256": "d6b72ee1de14eb8137a776bfe2265869e8723e37f8a144fe1ac63468f0573b1a",
       "executable": false
     },
     {

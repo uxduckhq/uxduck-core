@@ -1228,6 +1228,9 @@ pub fn mission_items(
 const POINT_GIMBAL: u16 = 1000;
 /// `MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE`: who a gimbal's manager obeys.
 pub const SET_GIMBAL_CONTROL: u16 = 1001;
+/// `MAV_CMD_DO_JUMP`: a plan's Repeat from item, param1 the item it
+/// repeats from.
+const DO_JUMP: u16 = 177;
 
 /// A mission as a PX4 turns its gimbal for it: the command that gives the
 /// mission the gimbal ahead of each Point gimbal step, and how many were
@@ -1251,11 +1254,17 @@ pub const SET_GIMBAL_CONTROL: u16 = 1001;
 /// PX4 would refuse every step after the gimbal was taken. A step that has
 /// the command just ahead of it already, as a mission read from a vehicle
 /// has, gets no second one.
+///
+/// Each command added moves the items after it along, so every Repeat
+/// from item is sent the item it repeats from where that item now is
+/// (UXD-378, [`px4_jump_target`]).
 #[must_use]
 pub fn px4_gimbal_handovers(items: Vec<MissionItem>) -> (Vec<MissionItem>, usize) {
     let mut handed = Vec::with_capacity(items.len());
+    let mut starts = Vec::with_capacity(items.len());
     let mut added = 0;
     for item in items {
+        starts.push(handed.len());
         let has_one = handed
             .last()
             .is_some_and(|before: &MissionItem| before.command == SET_GIMBAL_CONTROL);
@@ -1277,7 +1286,39 @@ pub fn px4_gimbal_handovers(items: Vec<MissionItem>) -> (Vec<MissionItem>, usize
         }
         handed.push(item);
     }
+    if added > 0 {
+        for item in &mut handed {
+            if item.command == DO_JUMP {
+                item.param1 = px4_jump_target(item.param1, &starts, added);
+            }
+        }
+    }
     (handed, added)
+}
+
+/// A PX4 Repeat from item's target once [`px4_gimbal_handovers`] has
+/// added its commands: the index the item it named now has, counting from
+/// 0 as PX4 reads it (UXD-309). `starts` holds where each of the plan's
+/// items begins in what is sent.
+///
+/// A Point gimbal step given a command ahead of it begins at that command,
+/// so a repeat of the step has the gimbal again, as its first pass had. A
+/// target past the plan's end stays past the mission's, which PX4 refuses
+/// as it did, and one that names no item (below 0, or not a number) is
+/// sent as it was.
+fn px4_jump_target(target: f64, starts: &[usize], added: usize) -> f64 {
+    if !target.is_finite() || target < 0.0 {
+        return target;
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a non-negative item index, read whole as PX4 reads it"
+    )]
+    let index = target.trunc() as usize;
+    #[allow(clippy::cast_precision_loss, reason = "mission item indices")]
+    let (start, added) = (starts.get(index).map(|start| *start as f64), added as f64);
+    start.unwrap_or(target + added)
 }
 
 /// How many commands `px4_gimbal_handovers` adds to a mission of these
@@ -1628,6 +1669,168 @@ mod tests {
             (-2.0, -2.0, -1.0, -1.0)
         );
         assert_eq!((handed[0].frame, handed[0].altitude_m), (2, 154.0));
+    }
+
+    /// A plan of commands, each Repeat from item written `(177, target)`.
+    fn plan_of(steps: &[(u16, f64)]) -> Vec<MissionItem> {
+        steps
+            .iter()
+            .map(|(command, target)| MissionItem {
+                param1: *target,
+                param2: if *command == DO_JUMP { 2.0 } else { 0.0 },
+                ..item(*command, 0.0)
+            })
+            .collect()
+    }
+
+    /// The commands sent, each Repeat from item with the target it is sent.
+    fn sent_as(items: &[MissionItem]) -> Vec<(u16, f64)> {
+        items
+            .iter()
+            .map(|item| {
+                let target = if item.command == DO_JUMP {
+                    item.param1
+                } else {
+                    0.0
+                };
+                (item.command, target)
+            })
+            .collect()
+    }
+
+    /// Each Repeat from item still goes back to the item it named once the
+    /// commands for the gimbal have moved the mission's items along
+    /// (UXD-378). PX4 counts from 0, so a target is the plan's index of it.
+    /// A Point gimbal step given a command begins at that command, so its
+    /// repeat has the gimbal again.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of repeats around the commands added for the gimbal"
+    )]
+    fn a_px4_repeat_from_item_goes_back_to_the_same_item_after_gimbal_handovers() {
+        const J: u16 = DO_JUMP;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "whole targets"
+        )]
+        let index = |target: f64| (target >= 0.0).then_some(target as usize);
+        for (what, plan, sent) in [
+            (
+                "a repeat ahead of the added command, to an item before it",
+                vec![(16, 0.0), (16, 0.0), (J, 0.0), (1000, 0.0), (16, 0.0)],
+                vec![
+                    (16, 0.0),
+                    (16, 0.0),
+                    (J, 0.0),
+                    (1001, 0.0),
+                    (1000, 0.0),
+                    (16, 0.0),
+                ],
+            ),
+            (
+                "a repeat after the added command, to an item after it",
+                vec![(16, 0.0), (1000, 0.0), (16, 0.0), (J, 2.0)],
+                vec![(16, 0.0), (1001, 0.0), (1000, 0.0), (16, 0.0), (J, 3.0)],
+            ),
+            (
+                "a repeat after the added command, back across it",
+                vec![(16, 0.0), (16, 0.0), (1000, 0.0), (16, 0.0), (J, 1.0)],
+                vec![
+                    (16, 0.0),
+                    (16, 0.0),
+                    (1001, 0.0),
+                    (1000, 0.0),
+                    (16, 0.0),
+                    (J, 1.0),
+                ],
+            ),
+            (
+                "a repeat ahead of the added command, on across it",
+                vec![(16, 0.0), (J, 3.0), (1000, 0.0), (16, 0.0)],
+                vec![(16, 0.0), (J, 4.0), (1001, 0.0), (1000, 0.0), (16, 0.0)],
+            ),
+            (
+                "a repeat to a Point gimbal step, which begins at its command",
+                vec![(1000, 0.0), (16, 0.0), (1000, 0.0), (J, 2.0)],
+                vec![
+                    (1001, 0.0),
+                    (1000, 0.0),
+                    (16, 0.0),
+                    (1001, 0.0),
+                    (1000, 0.0),
+                    (J, 3.0),
+                ],
+            ),
+            (
+                "a repeat inside a repeat",
+                vec![
+                    (22, 0.0),
+                    (1000, 0.0),
+                    (16, 0.0),
+                    (1000, 0.0),
+                    (16, 0.0),
+                    (J, 4.0),
+                    (16, 0.0),
+                    (J, 2.0),
+                    (21, 0.0),
+                ],
+                vec![
+                    (22, 0.0),
+                    (1001, 0.0),
+                    (1000, 0.0),
+                    (16, 0.0),
+                    (1001, 0.0),
+                    (1000, 0.0),
+                    (16, 0.0),
+                    (J, 6.0),
+                    (16, 0.0),
+                    (J, 3.0),
+                    (21, 0.0),
+                ],
+            ),
+            (
+                "a step with its own command, as read from a vehicle, adds none",
+                vec![(1001, 0.0), (1000, 0.0), (16, 0.0), (J, 1.0)],
+                vec![(1001, 0.0), (1000, 0.0), (16, 0.0), (J, 1.0)],
+            ),
+            (
+                "a repeat past the plan's end stays past the mission's",
+                vec![(1000, 0.0), (16, 0.0), (J, 3.0)],
+                vec![(1001, 0.0), (1000, 0.0), (16, 0.0), (J, 4.0)],
+            ),
+            (
+                "a target that names no item is sent as it was",
+                vec![(1000, 0.0), (J, -1.0)],
+                vec![(1001, 0.0), (1000, 0.0), (J, -1.0)],
+            ),
+        ] {
+            let (handed, _) = px4_gimbal_handovers(plan_of(&plan));
+            assert_eq!(sent_as(&handed), sent, "{what}");
+            // The item each repeat goes back to is the one the plan named:
+            // the item itself, or the command added ahead of it.
+            let jumps = handed.iter().filter(|item| item.command == J);
+            let named = plan.iter().filter(|(command, _)| *command == J);
+            for (jump, (_, target)) in jumps.zip(named) {
+                let Some(wanted) = index(*target)
+                    .and_then(|at| plan.get(at))
+                    .map(|step| step.0)
+                else {
+                    continue;
+                };
+                let lands = &handed[index(jump.param1).unwrap()];
+                assert!(
+                    lands.command == wanted
+                        || (lands.command == SET_GIMBAL_CONTROL && wanted == POINT_GIMBAL),
+                    "{what}: lands on {} for {wanted}",
+                    lands.command
+                );
+                assert!((jump.param2 - 2.0).abs() < f64::EPSILON, "{what}");
+            }
+        }
+        let (handed, _) = px4_gimbal_handovers(plan_of(&[(1000, 0.0), (J, f64::NAN)]));
+        assert!(handed[2].param1.is_nan());
     }
 
     #[test]
