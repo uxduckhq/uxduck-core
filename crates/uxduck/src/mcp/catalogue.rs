@@ -410,6 +410,21 @@ mod tests {
         }
     }
 
+    /// Disconnecting a vehicle from chat (FB-395) is found by what a
+    /// person says, and so is turning its link back on.
+    #[test]
+    fn turning_a_link_off_or_on_is_found_by_what_a_person_asks() {
+        let catalogue = tools();
+        for (query, expected) in [
+            ("disconnect the vehicle", "link_disable"),
+            ("turn off the link", "link_disable"),
+            ("reconnect the vehicle", "link_enable"),
+        ] {
+            let found = search(&catalogue, json!({ "query": query })).unwrap();
+            assert_eq!(found["tools"][0]["name"], expected, "{query}: {found}");
+        }
+    }
+
     #[test]
     fn common_recovery_workflows_find_their_specific_tools() {
         let catalogue = tools();

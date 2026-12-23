@@ -154,7 +154,7 @@ pub fn output_schema(method: &str) -> Option<Value> {
         "mavlink/history" => schema::<dto::inspect::MavlinkHistoryResult>(),
         "mavlink/inspect" => schema::<dto::inspect::MavlinkInspectResult>(),
         "sim/start" | "sim/restart" | "sim/pause" | "sim/update" | "sim/fault"
-        | "snapshot/start" | "link/add" | "link/enable" | "link/update" => {
+        | "snapshot/start" | "link/add" | "link/enable" | "link/disable" | "link/update" => {
             schema::<dto::link::Link>()
         }
         "link/list" => schema::<dto::link::LinkListResult>(),

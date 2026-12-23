@@ -464,12 +464,17 @@ pub enum ClientRequest {
     #[serde(rename = "telemetry/get")]
     TelemetryGet(IdParams),
     /// Turns a link on again after `link/disable` or loop detection turned
-    /// it off. Needs `config`. Result: `Link`.
+    /// it off, as its switch in Fleet does: reconnects the vehicles on it,
+    /// with its settings as they were. Needs `config`. Result: `Link`.
     #[serde(rename = "link/enable")]
     LinkEnable(IdParams),
-    /// Turns a link off without removing it: closed, its vehicles offline,
-    /// kept with its settings until `link/enable`. Not a simulated
-    /// vehicle's, which `sim/stop` ends. Needs `config`. Result: `Link`.
+    /// Turns a link off without removing it or changing its settings, as its
+    /// switch in Fleet does: disconnects the vehicles on it, which go
+    /// offline, until `link/enable` turns it on again. Disconnect a vehicle
+    /// or turn off a connection with it. An agent's always asks the person
+    /// first, and is refused while a vehicle on the link is armed. Not a
+    /// simulated vehicle's, which `sim/stop` ends. Needs `config`.
+    /// Result: `Link`.
     #[serde(rename = "link/disable")]
     LinkDisable(IdParams),
     /// Changes a link in place, keeping its id and its vehicles: its name,

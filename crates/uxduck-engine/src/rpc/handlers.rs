@@ -155,6 +155,18 @@ pub(crate) fn handle(
             _ => {}
         }
     }
+    // An agent's or a plugin's link off (FB-395): a link that carries an
+    // armed vehicle stays on, refused before anyone is asked and again when
+    // an allowed one runs.
+    if matches!(
+        admitted.kind,
+        uxduck_core::domain::client::ClientKind::Agent
+            | uxduck_core::domain::client::ClientKind::Plugin
+    ) && let ClientRequest::LinkDisable(params) = &request
+        && let Some(refused) = super::vehicles::agent_disable_refusal(engine, &params.id)
+    {
+        return Err(refused);
+    }
     // A camera's login comes from a person (FB-310): an agent's is refused
     // before anyone is asked, so no approval carries it.
     if admitted.kind == uxduck_core::domain::client::ClientKind::Agent {

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "c67f0ab3e4666d850e238fb0aeca690841d40264",
+  "sourceCommit": "60aedb285f7f7175da0bb6b6cc23f9ee382a4522",
   "licenseReady": true,
   "files": [
     {
@@ -136,7 +136,7 @@
     },
     {
       "path": "crates/uxduck-agent/src/provider/fake.rs",
-      "sha256": "baa371ab7c0e893f30294acff2a88a81718f651ffe9527b27598c6248c68190f",
+      "sha256": "5300eda53c5fdcdddb4496da842c20344c85051a053cdb43201afd0167897ae2",
       "executable": false
     },
     {
@@ -176,12 +176,12 @@
     },
     {
       "path": "crates/uxduck-agent/src/tools.rs",
-      "sha256": "3d27c39ace5ee2a1694c3f216422dc9f0c1c5a656469fd27cdce3317e73a46b4",
+      "sha256": "19a6473a2e14a05e48c8320a828973aeb033776ec6cebde3537d61c7e5fa0c46",
       "executable": false
     },
     {
       "path": "crates/uxduck-agent/src/tools/mcp.rs",
-      "sha256": "0a8d9027957a219fac670dfaa3d9a0830c149c2c5d26093d58a4c43d950015c7",
+      "sha256": "5fb1bc598666f685d87f2a63c70e5e1dca0e2d619bedbc75a7b901953dbb5306",
       "executable": false
     },
     {
@@ -6786,7 +6786,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/rpc.rs",
-      "sha256": "42e375672352c79eb82bc35e1614ea6aba6e4b9400200ec8a899654108929a2d",
+      "sha256": "0c5e8b94d02ffff1f0a19a1a99b0eb1e062e79d8faf6089b0c329e372bcfa807",
       "executable": false
     },
     {
@@ -7181,7 +7181,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/approvals.rs",
-      "sha256": "08c947fea4fe73ede4b1860086df05f16143586e32ed6df8cb68e12b0db50a04",
+      "sha256": "16ee7931dbce398e55366dd7a66ab8e118953385e72658a4f8198486b386ae4c",
       "executable": false
     },
     {
@@ -7751,7 +7751,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/rpc/handlers.rs",
-      "sha256": "8c82785c2a58b1ca0cbbb507d509d3b7cc96d85004ff88f4a2e479852daf801c",
+      "sha256": "8101d0715ae2136d68672bd72edb2ec56a74a79cb3c070332ccd4862722b00e4",
       "executable": false
     },
     {
@@ -7776,7 +7776,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/rpc/vehicles.rs",
-      "sha256": "559c10cea4019e13ed18fda6065e15b8c0261f27719b6e211a815091b44f3b10",
+      "sha256": "2bd2f52ae16247e6e735600a7edf9da0875a1635b29beef7cec680aac263378a",
       "executable": false
     },
     {
@@ -9491,7 +9491,7 @@
     },
     {
       "path": "crates/uxduck/src/mcp/catalogue.rs",
-      "sha256": "1fea85059d1286ca6425a041258c50071ad9f0a99fd25fc73c68c2b230eea5fe",
+      "sha256": "ca9278508aba0db5be959151251f5a3b34978836edb5c33d29575b0f97cc9be0",
       "executable": false
     },
     {

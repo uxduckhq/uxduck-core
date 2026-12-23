@@ -308,6 +308,10 @@ pub const AGENT_METHODS: &[&str] = &[
     "video/addresses",
     "computer/add",
     "computer/route",
+    // Disconnecting a vehicle from chat (FB-395, approved 2026-12-23): a
+    // link turned off as its switch does, always asked first and refused
+    // while a vehicle on it is armed. Removing it stays the person's.
+    "link/disable",
 ];
 
 /// Methods agents are not offered, each on purpose. With [`AGENT_METHODS`]
@@ -567,7 +571,6 @@ pub const KEPT_FROM_AGENTS: &[&str] = &[
     "vehicle/forgetConnection",
     "vehicle/useConnection",
     "link/remove",
-    "link/disable",
     "serial/list",
     "serial/detectBaud",
     "serial/detectCancel",
@@ -678,6 +681,7 @@ pub const KEPT_FROM_AGENTS: &[&str] = &[
 pub const DEFERRED_METHODS: &[&str] = &[
     "link/add",
     "link/enable",
+    "link/disable",
     "link/update",
     "video/addresses",
     "computer/add",
@@ -1149,7 +1153,8 @@ pub(crate) fn chat_tools(can_file_feedback: bool, features: &Features) -> (Vec<T
 }
 
 /// The deferred tools matching words, best first: each word in a tool's
-/// name counts three times one in its description.
+/// name counts three times one in its description, and a word few deferred
+/// tools have counts more than one most have (FB-395).
 #[must_use]
 pub fn find_deferred(query: &str, limit: usize) -> Vec<Tool> {
     let words: Vec<String> = query
@@ -1157,18 +1162,41 @@ pub fn find_deferred(query: &str, limit: usize) -> Vec<Tool> {
         .filter(|w| w.len() > 1)
         .map(str::to_lowercase)
         .collect();
-    let mut scored: Vec<(usize, Tool)> = tools()
+    let deferred: Vec<Tool> = tools()
         .into_iter()
         .filter(|tool| DEFERRED_METHODS.contains(&tool.method.as_str()))
-        .filter_map(|tool| {
-            let name = tool.name.to_lowercase();
-            let about = tool.description.to_lowercase();
-            // A word names a tool when one of its name's parts starts with
-            // it, so "put" does not name every `computer_` tool (FB-310).
-            let names = |w: &str| name.split('_').any(|part| part.starts_with(w));
+        .collect();
+    // A word names a tool when one of its name's parts starts with it, so
+    // "put" does not name every `computer_` tool (FB-310).
+    let names = |name: &str, w: &str| name.split('_').any(|part| part.starts_with(w));
+    let lowered: Vec<(String, String)> = deferred
+        .iter()
+        .map(|tool| (tool.name.to_lowercase(), tool.description.to_lowercase()))
+        .collect();
+    // A word few tools have says more than one most have, as MCP discovery
+    // weighs them: "disconnect the vehicle" is not every `vehicle_` tool
+    // (FB-395).
+    let rarity: Vec<usize> = words
+        .iter()
+        .map(|w| {
+            let having = lowered
+                .iter()
+                .filter(|(name, about)| names(name, w) || about.contains(w.as_str()))
+                .count();
+            1_000 / (having + 1)
+        })
+        .collect();
+    let mut scored: Vec<(usize, Tool)> = deferred
+        .into_iter()
+        .zip(&lowered)
+        .filter_map(|(tool, (name, about))| {
             let score: usize = words
                 .iter()
-                .map(|w| 3 * usize::from(names(w)) + usize::from(about.contains(w.as_str())))
+                .zip(&rarity)
+                .map(|(w, rare)| {
+                    rare * (3 * usize::from(names(name, w))
+                        + usize::from(about.contains(w.as_str())))
+                })
                 .sum();
             (score > 0).then_some((score, tool))
         })
@@ -1560,7 +1588,6 @@ mod tests {
         }
         for method in [
             "link/remove",
-            "link/disable",
             "link/setSigning",
             "video/remove",
             "computer/remove",
@@ -1568,6 +1595,49 @@ mod tests {
         ] {
             assert!(KEPT_FROM_AGENTS.contains(&method), "{method}");
         }
+    }
+
+    /// Disconnecting a vehicle from chat (FB-395): the agent turns a link
+    /// off and on again as its switch does, found by what a person says.
+    /// Removing it stays the person's, and the tool says it asks first and
+    /// is refused while a vehicle on the link is armed.
+    #[test]
+    fn agents_turn_a_link_off_and_on_found_by_what_a_person_asks() {
+        for method in ["link/disable", "link/enable"] {
+            assert!(AGENT_METHODS.contains(&method), "{method}");
+            assert!(DEFERRED_METHODS.contains(&method), "{method}");
+        }
+        assert!(KEPT_FROM_AGENTS.contains(&"link/remove"));
+        for (query, expected) in [
+            ("disconnect the vehicle", "link_disable"),
+            ("turn off the link", "link_disable"),
+            ("reconnect the vehicle", "link_enable"),
+            ("turn the link back on", "link_enable"),
+        ] {
+            let found = find_deferred(query, 5);
+            assert!(
+                found.iter().any(|tool| tool.name == expected),
+                "{query}: {:?}",
+                found.iter().map(|t| &t.name).collect::<Vec<_>>()
+            );
+        }
+        let disable = tools()
+            .into_iter()
+            .find(|tool| tool.method == "link/disable")
+            .unwrap();
+        let about = disable
+            .description
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for words in [
+            "without removing it or changing its settings",
+            "always asks the person first",
+            "refused while a vehicle on the link is armed",
+        ] {
+            assert!(about.contains(words), "{about}");
+        }
+        assert!(!about.contains(';'), "{about}");
     }
 
     #[test]

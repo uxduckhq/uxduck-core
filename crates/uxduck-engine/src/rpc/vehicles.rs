@@ -947,6 +947,78 @@ fn disable_link(
     to_value(&LinkDto::from(&link))
 }
 
+/// The vehicles a link carries (FB-395): heard on it last, or with a route
+/// on it heard in this run of UXDuck.
+fn vehicles_on_link<'e>(
+    engine: &'e Engine,
+    link_id: &'e str,
+) -> impl Iterator<Item = &'e uxduck_core::domain::vehicle::Vehicle> {
+    engine.state.vehicles.values().filter(move |v| {
+        v.link_id == link_id
+            || v.connections.as_ref().is_some_and(|c| {
+                c.routes
+                    .iter()
+                    .any(|route| route.link_id == link_id && !route.remembered)
+            })
+    })
+}
+
+/// Why an agent or a plugin may not turn a link off, checked before anyone
+/// is asked to allow it and again when it runs (FB-395): a
+/// link there is no such link of, a simulation's, which `sim/stop` ends,
+/// and one that carries an armed vehicle. No approval lets it through.
+pub(crate) fn agent_disable_refusal(engine: &Engine, id: &str) -> Option<ApiError> {
+    let Some(link) = engine.state.links.get(id) else {
+        return Some(ApiError::new(ErrorKind::NotFound, format!("no link {id}")));
+    };
+    if link.kind.is_simulator() {
+        return Some(ApiError::new(
+            ErrorKind::InvalidValue,
+            "Stop the simulation instead. A simulated vehicle can't be turned off.",
+        ));
+    }
+    let mut armed: Vec<String> = vehicles_on_link(engine, id)
+        .filter(|v| v.armed)
+        .map(|v| v.name.clone())
+        .collect();
+    if armed.is_empty() {
+        return None;
+    }
+    armed.sort();
+    let names = crate::preflight::and_list(&armed);
+    let (is, them) = if armed.len() == 1 {
+        ("is", "it")
+    } else {
+        ("are", "them")
+    };
+    Some(ApiError::new(
+        ErrorKind::CapabilityDenied,
+        format!(
+            "The connection {} stays on, because {names} {is} armed. Turning it off would cut UXDuck off from a vehicle that may be moving. Disarm {them} first.",
+            link.name
+        ),
+    ))
+}
+
+/// The vehicles turning a link off would leave with no connection to send
+/// commands on (FB-395): online now, with no other connection that answers
+/// and may send.
+pub(crate) fn left_without_commands(engine: &Engine, id: &str) -> Vec<String> {
+    let mut names: Vec<String> = vehicles_on_link(engine, id)
+        .filter(|v| v.presence != uxduck_core::domain::vehicle::Presence::Offline)
+        .filter(|v| {
+            !v.connections.as_ref().is_some_and(|c| {
+                c.routes
+                    .iter()
+                    .any(|route| route.link_id != id && route.reachable && route.writable)
+            })
+        })
+        .map(|v| v.name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
 /// The link `link/update` changes, refused when it has moved on from the
 /// version the caller saw, so a change made meanwhile elsewhere isn't undone
 /// (FB-287). No version, no check.

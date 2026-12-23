@@ -300,8 +300,12 @@ impl Engine {
         // agent's change to it always asks, whatever Config it was given.
         let setting = self.camera_setting_asks(request);
         // Taking a gimbal from whoever has it always asks (S406), as a
-        // person's own is confirmed.
+        // person's own is confirmed. So does an agent's or a plugin's link
+        // off (FB-395): the vehicles on it go offline, whatever `config` was
+        // allowed.
+        let link_off = self.agents_link_off(connection, request);
         let always = install
+            || link_off
             || camera.is_some()
             || setting.is_some()
             || self.dangerous_plugin_command(request)
@@ -579,6 +583,17 @@ impl Engine {
             list.join("\n")
         );
         (summary, body)
+    }
+
+    /// A link an agent or a plugin asks to turn off (FB-395), always asked
+    /// and never remembered. A person's own clients turn links off as before.
+    fn agents_link_off(&self, connection: ConnectionId, request: &ClientRequest) -> bool {
+        matches!(request, ClientRequest::LinkDisable(_))
+            && self
+                .connections
+                .get(&connection)
+                .and_then(|c| c.admitted.as_ref())
+                .is_some_and(|a| matches!(a.kind, ClientKind::Agent | ClientKind::Plugin))
     }
 
     /// A plugin's command that the plugin itself declares dangerous.
@@ -944,6 +959,19 @@ impl Engine {
             }
             ClientRequest::LinkEnable(params) => {
                 format!("turn on the connection {}", self.link_name(&params.id))
+            }
+            // Which vehicles it leaves with nothing to command them on (FB-395).
+            ClientRequest::LinkDisable(params) => {
+                let link = self.link_name(&params.id);
+                let left = rpc::vehicles::left_without_commands(self, &params.id);
+                if left.is_empty() {
+                    format!("turn off the connection {link}")
+                } else {
+                    format!(
+                        "turn off the connection {link}, which leaves {} with no connection to send commands on",
+                        crate::preflight::and_list(&left)
+                    )
+                }
             }
             ClientRequest::LinkUpdate(params) => self.link_update_summary(params),
             ClientRequest::ComputerAdd(params) => format!(
@@ -1415,11 +1443,13 @@ impl Engine {
             self.commit_as(daemon(), Change::SettingsChanged { settings });
         }
         // An install is never remembered: the next one asks again (X12).
-        // Nor is a change to whether the assistant sees cameras, or a look.
+        // Nor is a change to whether the assistant sees cameras, or a look,
+        // or an agent's link off (FB-395).
         let remember = if matches!(
             &held.request,
             ClientRequest::PluginInstall(_) | ClientRequest::VideoFrame(_)
-        ) || matches!(&held.request, ClientRequest::SettingsUpdate(p) if p.agent_cameras.is_some())
+        ) || self.agents_link_off(held.connection, &held.request)
+            || matches!(&held.request, ClientRequest::SettingsUpdate(p) if p.agent_cameras.is_some())
         {
             Remember::Once
         } else {

@@ -2,7 +2,8 @@
 //! the same stream shape as a real one, speaking the Responses API's items.
 //! It calls `vehicle_list` when asked about vehicles and answers from the
 //! result, and searches and reads parameters when asked why it climbs.
-//! Asked what a camera shows, it looks through it.
+//! Asked what a camera shows, it looks through it. Asked to disconnect or
+//! reconnect a vehicle, it turns its link off or on.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -145,6 +146,7 @@ impl FakeProvider {
             return Ok(events);
         }
         for respond in [
+            Self::links,
             Self::writes,
             |input: &[Input]| Ok(Self::tuning(input)),
             Self::parameters,
@@ -951,6 +953,77 @@ impl FakeProvider {
 }
 
 impl FakeProvider {
+    /// Asked to disconnect a vehicle (FB-395): list the links and turn the
+    /// first one that is on off, which waits for the person, and say how it
+    /// went. Asked to reconnect, the first one that is off is turned on.
+    /// Both are found with `tool_search`, so each runs through `tool_call`.
+    fn links(input: &[Input]) -> Result<Option<Vec<ProviderEvent>>, String> {
+        for item in input {
+            let Input::ToolOutput { call_id, output } = item else {
+                continue;
+            };
+            let answer: Value = serde_json::from_str(output).map_err(|e| e.to_string())?;
+            let off = call_id == LINKS_OFF;
+            if off || call_id == LINKS_ON {
+                let Some(link) = answer["links"].as_array().and_then(|links| {
+                    links.iter().find(|l| {
+                        let disabled = l["status"] == "disabled";
+                        l["kind"]["type"] != "simulator" && if off { !disabled } else { disabled }
+                    })
+                }) else {
+                    return Ok(Some(vec![ProviderEvent::TextDelta(
+                        if off {
+                            "No link is on, so there is nothing to disconnect."
+                        } else {
+                            "No link is off, so there is nothing to reconnect."
+                        }
+                        .into(),
+                    )]));
+                };
+                return Ok(Some(vec![ProviderEvent::ToolCall {
+                    call_id: if off { LINK_OFF } else { LINK_ON }.into(),
+                    name: TOOL_CALL_NAME.into(),
+                    arguments: json!({
+                        "name": if off { "link_disable" } else { "link_enable" },
+                        "params": { "id": link["id"] }
+                    })
+                    .to_string(),
+                }]));
+            }
+            if call_id == LINK_OFF || call_id == LINK_ON {
+                let name = answer["name"].as_str().unwrap_or("The link");
+                let text = match answer["message"].as_str() {
+                    Some(why) => why.to_owned(),
+                    None if call_id == LINK_OFF => format!(
+                        "{name} is off. Its vehicles are disconnected until you ask me to turn it on again."
+                    ),
+                    None => format!("{name} is on again."),
+                };
+                return Ok(Some(vec![ProviderEvent::TextDelta(text)]));
+            }
+        }
+        let asked = input.iter().rev().find_map(|item| match item {
+            Input::UserText(text) => Some(text.to_lowercase()),
+            Input::ToolOutput { .. } => None,
+        });
+        Ok(asked.and_then(|text| {
+            let call_id = if text.contains("reconnect") || text.contains("turn on the link") {
+                LINKS_ON
+            } else if text.contains("disconnect") || text.contains("turn off the link") {
+                LINKS_OFF
+            } else {
+                return None;
+            };
+            Some(vec![ProviderEvent::ToolCall {
+                call_id: call_id.into(),
+                name: "link_list".into(),
+                arguments: "{}".into(),
+            }])
+        }))
+    }
+}
+
+impl FakeProvider {
     /// Asked why it wobbles (S333): read the vehicle's tuning, open Tuning
     /// at the axis that oscillates and propose its rate P back at its
     /// default, which a person approves.
@@ -1083,6 +1156,11 @@ fn single(value: f64) -> f64 {
 
 /// Tool call ids that carry a tuning question across turns (S333); the
 /// proposal's words ride in the write's id.
+/// Disconnecting and reconnecting a vehicle (FB-395).
+const LINKS_OFF: &str = "call_links_off";
+const LINKS_ON: &str = "call_links_on";
+const LINK_OFF: &str = "call_link_off";
+const LINK_ON: &str = "call_link_on";
 const TUNING_LIST: &str = "call_tuning_list";
 const TUNING_STATE: &str = "call_tuning_state";
 const TUNING_OPEN: &str = "call_tuning_open";
@@ -1306,6 +1384,43 @@ impl Provider for FakeProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Asked to disconnect the vehicle (FB-395), it lists the links, turns
+    /// the one that is on off with `link_disable` and says why when refused.
+    #[test]
+    fn asked_to_disconnect_the_vehicle_it_turns_its_link_off() {
+        let asked = [json!({ "role": "user", "content": "Disconnect the vehicle" })];
+        let events = FakeProvider::answer(&latest(&asked)).unwrap();
+        assert!(matches!(
+            &events[..],
+            [ProviderEvent::ToolCall { call_id, name, .. }]
+                if call_id == LINKS_OFF && name == "link_list"
+        ));
+        let listed = [
+            asked[0].clone(),
+            json!({ "type": "function_call", "call_id": LINKS_OFF, "name": "link_list", "arguments": "{}" }),
+            json!({ "type": "function_call_output", "call_id": LINKS_OFF, "output": json!({ "links": [
+                { "id": "lk0", "status": "disabled", "kind": { "type": "serial" } },
+                { "id": "lk1", "status": "up", "kind": { "type": "serial" } },
+            ] }).to_string() }),
+        ];
+        let events = FakeProvider::answer(&latest(&listed)).unwrap();
+        assert!(matches!(
+            &events[..],
+            [ProviderEvent::ToolCall { call_id, arguments, .. }]
+                if call_id == LINK_OFF && arguments.contains("link_disable") && arguments.contains("lk1")
+        ));
+        let refused = [
+            listed[0].clone(),
+            json!({ "type": "function_call", "call_id": LINK_OFF, "name": "tool_call", "arguments": "{}" }),
+            json!({ "type": "function_call_output", "call_id": LINK_OFF, "output": json!({ "message": "Rover is armed." }).to_string() }),
+        ];
+        let events = FakeProvider::answer(&latest(&refused)).unwrap();
+        assert!(matches!(
+            &events[..],
+            [ProviderEvent::TextDelta(text)] if text == "Rover is armed."
+        ));
+    }
 
     #[test]
     fn asked_what_a_camera_shows_it_looks_and_reads_a_result_with_images() {
