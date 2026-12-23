@@ -779,8 +779,9 @@ mod tests {
     fn a_manually_aligned_mp4_is_rebuilt_without_the_outer_footage_or_original_name() {
         let data = recorded();
         let path = data.path().join("private.mp4");
-        let video = include_bytes!("../../uxduck-media/fixtures/testsrc-h264.mp4");
-        fs::write(&path, video).unwrap();
+        let video =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../uxduck-media/fixtures/testsrc-h264.mp4");
+        let bytes = fs::copy(video, &path).expect("copy the private validation MP4 fixture");
         let mut flight = source();
         flight.videos.push(ShareVideo {
             from: VideoAt::Added {
@@ -788,7 +789,7 @@ mod tests {
             },
             started_at_us: ARMED - 310_000,
             duration_us: 2_000_000,
-            bytes: video.len() as u64,
+            bytes,
         });
         let prepared = prepare(data.path(), flight.clone(), true, true, None).unwrap();
         let file = &prepared.draft["files"][1];
