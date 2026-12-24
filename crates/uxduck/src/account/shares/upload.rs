@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
-use uxduck_contracts::dto::share::{FlightShare, FlightShareDraft};
+use uxduck_contracts::dto::share::{FlightShare, FlightShareDraft, ShareAccess, ShareFileKind};
 use uxduck_contracts::errors::ApiError;
 
 use super::{
@@ -16,7 +16,13 @@ use super::{
 };
 
 /// The v1 flight-share protocol's part size. Only the tail can be shorter.
-const PART: usize = 4 * 1024 * 1024;
+pub(super) const PART: usize = 4 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+pub(super) enum Payload<'a> {
+    Files(&'a [PathBuf]),
+    Track(&'a [u8]),
+}
 
 #[derive(Deserialize)]
 struct Created {
@@ -35,26 +41,34 @@ impl Shares<'_> {
     pub(super) async fn create(
         &self,
         draft: &FlightShareDraft,
-        paths: &[PathBuf],
+        payload: Payload<'_>,
         email: &str,
+        access: Option<ShareAccess>,
     ) -> Result<FlightShare, ApiError> {
         validate_draft(draft)?;
-        if draft.files.len() != paths.len() {
+        let track = draft.files[0].kind == ShareFileKind::Track;
+        if match payload {
+            Payload::Files(paths) => track || draft.files.len() != paths.len(),
+            Payload::Track(bytes) => !track || draft.files[0].size != bytes.len() as u64,
+        } {
             return Err(invalid(
                 "A file is missing from the prepared flight. Try sharing it again.",
             ));
         }
         self.require_owner()?;
-        let content_hash = self.transfer(draft, paths, None).await?;
+        let content_hash = self.transfer(draft, payload, None).await?;
         self.require_owner()?;
         let mut body = json!(draft);
         body["email"] = json!(email);
+        if let Some(access) = access {
+            body["access"] = json!(access);
+        }
         body["contentSha256"] = json!(content_hash);
         let request = self.client.post(&self.base).json(&body);
         let Created { id, reused } = read_json(self.send(request, None).await?).await?;
         validate_id(&id)?;
         if !reused {
-            let uploaded = self.transfer(draft, paths, Some(&id)).await;
+            let uploaded = self.transfer(draft, payload, Some(&id)).await;
             if uploaded.as_ref() != Ok(&content_hash) {
                 let _ = self.revoke(&id).await;
                 return Err(uploaded.err().unwrap_or_else(|| {
@@ -75,13 +89,25 @@ impl Shares<'_> {
     async fn transfer(
         &self,
         draft: &FlightShareDraft,
-        paths: &[PathBuf],
+        payload: Payload<'_>,
         upload: Option<&str>,
     ) -> Result<String, ApiError> {
         let changed = || {
             invalid("A file changed or went missing. Check the flight's files and share it again.")
         };
         let mut content = Sha256::new();
+        let paths = match payload {
+            Payload::Files(paths) => paths,
+            Payload::Track(bytes) => {
+                let hash = Sha256::digest(bytes).into();
+                content.update(hash);
+                if let Some(id) = upload {
+                    let url = format!("{}/{id}/files/0/0", self.base);
+                    self.upload_part(&url, &hash, bytes.to_vec()).await?;
+                }
+                return Ok(crate::spool::hex(&content.finalize()));
+            }
+        };
         for (index, (entry, path)) in draft.files.iter().zip(paths).enumerate() {
             let mut file = tokio::fs::File::open(path).await.map_err(|_| changed())?;
             let info = file.metadata().await.map_err(|_| changed())?;

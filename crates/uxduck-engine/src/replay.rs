@@ -1234,6 +1234,8 @@ fn checkpoint_every(records: usize) -> usize {
 #[derive(Default)]
 struct Track {
     armed: bool,
+    last_heading: Option<(u64, f64)>,
+    pending_arm: Option<usize>,
     mode: Option<(String, u64)>,
     hop: Hop,
     telemetry: VehicleTelemetry,
@@ -1246,6 +1248,87 @@ struct Track {
     tuning: std::collections::VecDeque<Sample>,
     last_point: u64,
     last: u64,
+}
+
+/// The same two-second gap beyond which the replay no longer connects
+/// motion samples. A later turn must not become the arming direction.
+const ARM_HEADING_WINDOW_US: u64 = 2_000_000;
+
+impl Track {
+    fn arm_heading(&mut self, at: u64, mark: usize) -> Option<f64> {
+        self.pending_arm = Some(mark);
+        self.last_heading
+            .filter(|(when, _)| at.abs_diff(*when) <= ARM_HEADING_WINDOW_US)
+            .map(|(_, heading)| heading)
+    }
+
+    fn observe_heading(
+        &mut self,
+        update: &VehicleTelemetry,
+        at: u64,
+        marks: &mut [(Key, ReplayMark)],
+    ) {
+        if let Some(index) = self.pending_arm
+            && at.abs_diff(marks[index].1.at_us) > ARM_HEADING_WINDOW_US
+        {
+            self.pending_arm = None;
+        }
+        if self.armed && self.pending_arm.is_none() {
+            return;
+        }
+        let Some(heading) = fresh_heading(update, at) else {
+            return;
+        };
+        if let Some(index) = self.pending_arm.take() {
+            let arm = &mut marks[index].1;
+            let after = at.abs_diff(arm.at_us);
+            if self
+                .last_heading
+                .is_none_or(|(before, _)| after < arm.at_us.abs_diff(before))
+            {
+                arm.arming_heading_deg = Some(heading);
+            }
+        } else {
+            self.last_heading = Some((at, heading));
+        }
+    }
+}
+
+fn fresh_heading(update: &VehicleTelemetry, at: u64) -> Option<f64> {
+    let fused = update
+        .positions
+        .iter()
+        .find(|p| p.source == "fused" && p.time_us == at)
+        .and_then(|p| p.heading_deg);
+    let yaw = update
+        .items
+        .iter()
+        .find(|i| i.key == "attitude.yaw_deg" && i.time_us == at)
+        .and_then(|i| i.value);
+    if let Some(heading) = fused
+        .into_iter()
+        .chain(yaw)
+        .find(|h| (0.0..=360.0).contains(h))
+    {
+        return Some(heading.rem_euclid(360.0));
+    }
+    let ([w, x, y, z], when) = quaternion_of(&update.items)?;
+    let east = 2.0 * (w * z + x * y);
+    let north = w * w + x * x - y * y - z * z;
+    (when == at && east.hypot(north) > 1e-6)
+        .then(|| east.atan2(north).to_degrees().rem_euclid(360.0))
+}
+
+fn quaternion_of(items: &[TelemetryItem]) -> Option<([f64; 4], u64)> {
+    one_message(
+        items,
+        [
+            "attitude.quaternion_w",
+            "attitude.quaternion_x",
+            "attitude.quaternion_y",
+            "attitude.quaternion_z",
+        ],
+    )
 }
 
 /// One pass over a log, as it goes.
@@ -1288,11 +1371,19 @@ impl Scan {
                         out.uids.insert(system, uid.clone());
                     }
                     out.observed.insert(system, (*seen).clone());
+                    let first = !out.first_heard.contains_key(&system);
                     out.first_heard.entry(system).or_insert(at);
                     let track = tracks.entry(system).or_default();
                     track.last = at;
                     if seen.armed != track.armed {
                         track.armed = seen.armed;
+                        let arming_heading_deg = if seen.armed && !first {
+                            track.arm_heading(at, out.marks.len())
+                        } else {
+                            track.pending_arm = None;
+                            track.last_heading = None;
+                            None
+                        };
                         out.marks.push((
                             system,
                             ReplayMark {
@@ -1302,6 +1393,7 @@ impl Scan {
                                     ReplayMarkKind::Disarmed
                                 },
                                 at_us: at,
+                                arming_heading_deg,
                                 ..ReplayMark::default()
                             },
                         ));
@@ -1320,6 +1412,7 @@ impl Scan {
                     };
                     let track = tracks.entry(system).or_default();
                     track.last = at;
+                    track.observe_heading(&update, at, &mut out.marks);
                     track.telemetry.merge(&update);
                     // Placed only where it was (FB-313).
                     let usable = crate::position_fix::telemetry_position_usable(&track.telemetry)
@@ -1578,6 +1671,10 @@ fn motion_sample(position: &PositionEstimate, attitude: &[TelemetryItem]) -> Rep
             })
             .collect(),
         heading_deg: position.heading_deg.or(yaw),
+        nose_heading_deg: match position.source.as_str() {
+            "fused" => position.heading_deg.or(yaw),
+            _ => yaw,
+        },
         attitude: attitude_of(attitude),
     }
 }
@@ -1614,15 +1711,7 @@ fn attitude_of(items: &[TelemetryItem]) -> Option<ReplayAttitude> {
             "attitude.yaw_deg",
         ],
     );
-    let quaternion = one_message(
-        items,
-        [
-            "attitude.quaternion_w",
-            "attitude.quaternion_x",
-            "attitude.quaternion_y",
-            "attitude.quaternion_z",
-        ],
-    );
+    let quaternion = quaternion_of(items);
     if let Some(([w, x, y, z], at)) = quaternion
         && angles.is_none_or(|(_, angles_at)| at >= angles_at)
     {
@@ -5250,6 +5339,47 @@ mod tests {
     use crate::runtime::{Clock, Forget, Ports, Random, SerialPortInfo, System};
 
     #[test]
+    fn replay_nose_heading_never_uses_gps_course() {
+        let mut position = PositionEstimate {
+            source: "gps".into(),
+            component_id: 1,
+            latitude_deg: 0.0,
+            longitude_deg: 0.0,
+            altitudes: vec![],
+            heading_deg: Some(90.0),
+            course_deg: Some(90.0),
+            ground_speed_mps: None,
+            climb_mps: None,
+            horizontal_accuracy_m: None,
+            vertical_accuracy_m: None,
+            time_us: 1,
+        };
+        let attitude = [TelemetryItem {
+            key: "attitude.yaw_deg".into(),
+            label: "Yaw".into(),
+            unit: uxduck_core::domain::telemetry::Unit::Degree,
+            value: Some(12.0),
+            text: None,
+            source: "attitude".into(),
+            component_id: 1,
+            time_us: 1,
+        }];
+        let gps = motion_sample(&position, &[]);
+        assert_eq!(gps.heading_deg, Some(90.0));
+        assert_eq!(gps.nose_heading_deg, None);
+        assert_eq!(
+            motion_sample(&position, &attitude).nose_heading_deg,
+            Some(12.0)
+        );
+        position.source = "fused".into();
+        position.heading_deg = Some(45.0);
+        assert_eq!(
+            motion_sample(&position, &attitude).nose_heading_deg,
+            Some(45.0)
+        );
+    }
+
+    #[test]
     fn thinning_keeps_both_ends() {
         let mut points: Vec<u32> = (0..10_000).collect();
         thin(&mut points, 5);
@@ -5261,6 +5391,43 @@ mod tests {
 
     const T0: u64 = 1_790_000_000_000_000;
     const S: u64 = 1_000_000;
+
+    #[test]
+    fn replay_nose_heading_at_arm_uses_the_nearest_fresh_reading_of_that_arming() {
+        let mut log = Vec::new();
+        let arm = |seq, armed| sim::armed_heartbeat_frame(1, 1, seq, armed, 4);
+        let yaw = |seq, degrees| sim::attitude_frame((1, seq), (0.0, 0.0, degrees), 0);
+        for (ms, frame) in [
+            (0, arm(1, true)),
+            (10, yaw(2, 130.0)),
+            (500, arm(3, false)),
+            (700, yaw(4, 354.0)),
+            (1000, arm(5, true)),
+            (1100, yaw(6, 1.0)),
+            (1200, yaw(7, 47.0)),
+            (1500, arm(8, false)),
+            (1600, arm(9, true)),
+            (1800, arm(10, false)),
+            (1900, yaw(11, -1.0)),
+            (2000, arm(12, true)),
+            (2200, yaw(13, 45.0)),
+            (2500, arm(14, false)),
+            (2600, yaw(15, 90.0)),
+            (5000, arm(16, true)),
+            (7100, yaw(17, 120.0)),
+        ] {
+            tlog::record(&mut log, T0 + ms * 1000, &frame).unwrap();
+        }
+        let found = pass(&log, &index_of(&log), &AtomicBool::new(false)).unwrap();
+        let headings: Vec<_> = found
+            .marks
+            .iter()
+            .filter(|(_, m)| m.kind == ReplayMarkKind::Armed)
+            .map(|(_, m)| m.arming_heading_deg.map(f64::round))
+            .collect();
+        assert_eq!(headings, [None, Some(1.0), None, Some(359.0), None]);
+    }
+
     /// How long the long log is.
     const SECONDS: u64 = 2_700;
     /// When its second vehicle is first heard.

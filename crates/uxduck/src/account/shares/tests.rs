@@ -168,7 +168,7 @@ async fn upload_parts_are_verified_and_in_order_before_publishing() {
     std::fs::write(&paths[1], b"video").unwrap();
     let result = test
         .shares()
-        .create(&draft, &paths, "viewer@example.org")
+        .create(&draft, Payload::Files(&paths), "viewer@example.org", None)
         .await
         .unwrap();
     assert_eq!(result.id, ID);
@@ -208,7 +208,7 @@ async fn reused_bytes_are_published_without_asking_for_writes() {
     std::fs::write(&paths[1], b"video").unwrap();
     let result = test
         .shares()
-        .create(&draft, &paths, "viewer@example.org")
+        .create(&draft, Payload::Files(&paths), "viewer@example.org", None)
         .await
         .unwrap();
     assert_eq!(result.id, ID);
@@ -244,7 +244,7 @@ async fn an_ambiguous_publish_never_revokes_a_new_or_reused_invitation() {
         std::fs::write(&path, b"log").unwrap();
         let why = test
             .shares()
-            .create(&draft, &[path], "viewer@example.org")
+            .create(&draft, Payload::Files(&[path]), "viewer@example.org", None)
             .await
             .unwrap_err();
         assert!(why.message.contains("502"));
@@ -275,7 +275,7 @@ async fn failed_checksums_never_send_bytes_or_publish_and_the_draft_is_removed()
     std::fs::write(&path, b"log").unwrap();
     let why = test
         .shares()
-        .create(&draft, &[path], "viewer@example.org")
+        .create(&draft, Payload::Files(&[path]), "viewer@example.org", None)
         .await
         .unwrap_err();
     assert!(why.message.contains("checksum"));

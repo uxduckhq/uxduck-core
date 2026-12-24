@@ -1578,6 +1578,12 @@ pub enum ClientRequest {
     /// Uploads a flight and invites one viewer. Desktop UI only. Result: `FlightShare`.
     #[serde(rename = "share/create")]
     ShareCreate(crate::dto::share::ShareCreateParams),
+    #[serde(rename = "share/track")]
+    ShareTrack(crate::dto::share::ShareTrackParams),
+    #[serde(rename = "share/readTrack")]
+    ShareReadTrack(crate::dto::share::ShareParams),
+    #[serde(rename = "share/access")]
+    ShareAccess(crate::dto::share::ShareAccessParams),
     /// Ends access to a flight as its owner. Desktop UI only. Result: `ShareRevokeResult`.
     #[serde(rename = "share/revoke")]
     ShareRevoke(crate::dto::share::ShareParams),
@@ -2648,7 +2654,7 @@ pub enum ClientRequest {
 
 impl ClientRequest {
     /// Every method name, for probing and for tests.
-    pub const METHODS: [&'static str; 452] = [
+    pub const METHODS: [&'static str; 455] = [
         "initialize",
         "trace/subscribe",
         "pairing/list",
@@ -2895,6 +2901,9 @@ impl ClientRequest {
         "account/flights",
         "share/list",
         "share/create",
+        "share/track",
+        "share/readTrack",
+        "share/access",
         "share/revoke",
         "share/open",
         "share/check",
@@ -3426,8 +3435,12 @@ impl ClientRequest {
             | Self::FlightUploadLog(_)
             | Self::ReplaySave(_)
             | Self::AccountDeleteRecording(_) => (feature(F::CloudLogbook), Write),
-            Self::ShareOpen(_) | Self::ShareCheck(_) => (feature(F::Sharing), Read),
-            Self::ShareCreate(_) => (feature(F::Sharing), Write),
+            Self::ShareOpen(_) | Self::ShareCheck(_) | Self::ShareReadTrack(_) => {
+                (feature(F::Sharing), Read)
+            }
+            Self::ShareCreate(_) | Self::ShareTrack(_) | Self::ShareAccess(_) => {
+                (feature(F::Sharing), Write)
+            }
             Self::WatchLinkList(_) | Self::WatchLinkViewers(_) => (feature(F::WatchLinks), Read),
             Self::WatchLinkCreate(_) | Self::WatchLinkRevoke(_) => {
                 (feature(F::WatchLinks), Write)
@@ -4128,6 +4141,9 @@ impl ClientRequest {
             | Self::AccountDeleteRecording(_)
             | Self::ShareList(_)
             | Self::ShareCreate(_)
+            | Self::ShareTrack(_)
+            | Self::ShareReadTrack(_)
+            | Self::ShareAccess(_)
             | Self::ShareRevoke(_)
             | Self::ShareOpen(_)
             | Self::ShareCheck(_)

@@ -1,4 +1,4 @@
-//! A private, read-only flight shared with one verified email address (ADR-0041).
+//! Read-only replay links (ADR-0041).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,14 @@ pub enum ShareFileKind {
     Bin,
     Ulg,
     Mp4,
+    Track,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ShareAccess {
+    Restricted,
+    Anyone,
 }
 
 /// A display label, not a path. A video's start includes its alignment.
@@ -26,7 +34,7 @@ pub struct ShareFile {
     pub duration_us: u64,
 }
 
-/// One raw log first, then any MP4 recordings. Times are UTC microseconds.
+/// One log and optional MP4s in UTC, or one track with relative times.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FlightShareDraft {
@@ -49,6 +57,12 @@ pub struct FlightShare {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub recipient: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ShareAccess")]
+    pub access: Option<ShareAccess>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub link: Option<String>,
     #[serde(flatten)]
     pub draft: FlightShareDraft,
 }
@@ -65,6 +79,9 @@ pub struct ShareListResult {
 pub struct ShareCreateParams {
     pub flight_id: String,
     pub email: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ShareAccess")]
+    pub access: Option<ShareAccess>,
     pub include_video: bool,
     /// Ground time alone never authorizes other armings in the same log.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -77,6 +94,28 @@ pub struct ShareCreateParams {
 #[serde(deny_unknown_fields)]
 pub struct ShareParams {
     pub id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShareAccessParams {
+    pub id: String,
+    pub access: ShareAccess,
+    pub email: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShareTrackParams {
+    pub flight_id: String,
+    pub access: ShareAccess,
+    pub email: String,
+    pub track: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ShareReadTrackResult {
+    pub track: String,
 }
 
 /// Open `logPath` with `replay/open`. The short-lived local playback URLs

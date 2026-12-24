@@ -1,0 +1,22 @@
+{
+  "id": "a64c7f3d-71c4-4deb-ad64-cbb04cbb3355",
+  "owner": "ana",
+  "flightId": "fl1",
+  "name": "Location-hidden replay",
+  "vehicleName": "Vehicle",
+  "armedAtUs": 0,
+  "endedAtUs": 1000000,
+  "simulated": false,
+  "files": [
+    {
+      "kind": "track",
+      "name": "Replay.json",
+      "size": 208,
+      "startedAtUs": 0,
+      "durationUs": 1000000
+    }
+  ],
+  "access": "restricted",
+  "recipient": "viewer@example.org",
+  "link": "https://app.example.org/?sharedFlight=a64c7f3d-71c4-4deb-ad64-cbb04cbb3355&track=1"
+}

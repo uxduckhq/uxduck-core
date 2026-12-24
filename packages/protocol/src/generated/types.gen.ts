@@ -4322,6 +4322,15 @@ export type ClientRequest = {
     method: 'share/create';
     params: ShareCreateParams;
 } | {
+    method: 'share/track';
+    params: ShareTrackParams;
+} | {
+    method: 'share/readTrack';
+    params: ShareParams;
+} | {
+    method: 'share/access';
+    params: ShareAccessParams;
+} | {
     method: 'share/revoke';
     params: ShareParams;
 } | {
@@ -9583,11 +9592,13 @@ export type FlightSeriesResult = {
  * The owner is a username. Only the owner sees the recipient's email.
  */
 export type FlightShare = {
+    access?: ShareAccess;
     armedAtUs: number;
     endedAtUs: number;
     files: Array<ShareFile>;
     flightId: string;
     id: string;
+    link?: string;
     name: string;
     owner: string;
     recipient?: string;
@@ -9596,7 +9607,7 @@ export type FlightShare = {
 };
 
 /**
- * One raw log first, then any MP4 recordings. Times are UTC microseconds.
+ * One log and optional MP4s in UTC, or one track with relative times.
  */
 export type FlightShareDraft = {
     armedAtUs: number;
@@ -16687,6 +16698,11 @@ export type ReplayLogFieldsResult = {
  * One mark on the scrubber (R6), from the pass over the range at open.
  */
 export type ReplayMark = {
+    /**
+     * Nose direction nearest an observed arming transition, within two
+     * seconds on either side. Never course over ground.
+     */
+    armingHeadingDeg?: number | null;
     atUs: number;
     kind: ReplayMarkKind;
     /**
@@ -16765,6 +16781,10 @@ export type ReplayMotionSample = {
     headingDeg?: number | null;
     latitudeDeg: number;
     longitudeDeg: number;
+    /**
+     * Recorded nose direction in degrees, never GPS course over ground.
+     */
+    noseHeadingDeg?: number | null;
     /**
      * When its position was logged, on the replay's clock.
      */
@@ -18324,10 +18344,19 @@ export type SetupStep = 'starting' | 'running' | 'succeeded' | 'failed' | 'cance
 
 export type Severity = 'info' | 'warning' | 'alarm';
 
+export type ShareAccess = 'restricted' | 'anyone';
+
+export type ShareAccessParams = {
+    access: ShareAccess;
+    email: string;
+    id: string;
+};
+
 /**
  * The daemon chooses the files from this flight, never from client paths.
  */
 export type ShareCreateParams = {
+    access?: ShareAccess;
     confirmedArmings?: LogArmings | null;
     email: string;
     flightId: string;
@@ -18349,7 +18378,7 @@ export type ShareFile = {
     startedAtUs: number;
 };
 
-export type ShareFileKind = 'tlog' | 'bin' | 'ulg' | 'mp4';
+export type ShareFileKind = 'tlog' | 'bin' | 'ulg' | 'mp4' | 'track';
 
 export type ShareListResult = {
     received: Array<FlightShare>;
@@ -18370,8 +18399,19 @@ export type ShareParams = {
     id: string;
 };
 
+export type ShareReadTrackResult = {
+    track: string;
+};
+
 export type ShareRevokeResult = {
     removed: boolean;
+};
+
+export type ShareTrackParams = {
+    access: ShareAccess;
+    email: string;
+    flightId: string;
+    track: string;
 };
 
 /**

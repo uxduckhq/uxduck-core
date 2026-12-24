@@ -7,6 +7,7 @@
 
 use serde_json::Value;
 use uxduck_contracts::dto::account::{AccountEnvironment, AccountState, SignupSource};
+use uxduck_contracts::dto::share::{ShareAccess, ShareAccessParams, ShareTrackParams};
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_contracts::rpc::ClientRequest;
 use uxduck_core::domain::client::Capability;
@@ -24,9 +25,18 @@ pub enum AccountAction {
     ShareCreate {
         source: Box<crate::share_source::ShareSource>,
         email: String,
+        access: Option<ShareAccess>,
         include_video: bool,
         include_ground_log: bool,
         confirmed_armings: Option<uxduck_contracts::dto::replay::LogArmings>,
+    },
+    ShareAccess(ShareAccessParams),
+    ShareTrack {
+        params: ShareTrackParams,
+        simulated: bool,
+    },
+    ShareReadTrack {
+        id: String,
     },
     ShareOpen {
         id: String,
@@ -211,28 +221,50 @@ pub trait AccountPort: Send {
     fn release_shared_log(&mut self, _path: &str) {}
 }
 
+fn share_email(email: &str, access: Option<ShareAccess>) -> Result<String, ApiError> {
+    let email = email.trim().to_lowercase();
+    if access == Some(ShareAccess::Anyone) {
+        if !email.is_empty() {
+            return Err(ApiError::new(
+                ErrorKind::InvalidValue,
+                "Use restricted access to invite someone by email.",
+            ));
+        }
+    } else if !plausible(&email) {
+        return Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            "Enter a valid email address.",
+        ));
+    }
+    Ok(email)
+}
+
 /// What an `account/*` request asks of the root.
 fn action_of(engine: &Engine, request: ClientRequest) -> Result<AccountAction, ApiError> {
     Ok(match request {
         ClientRequest::AccountGet(_) => AccountAction::Get,
         ClientRequest::AccountFlights(_) => AccountAction::Flights,
         ClientRequest::ShareList(_) => AccountAction::ShareList,
-        ClientRequest::ShareCreate(p) => {
-            let email = p.email.trim().to_lowercase();
-            if !plausible(&email) {
-                return Err(ApiError::new(
-                    ErrorKind::InvalidValue,
-                    "Enter a valid email address.",
-                ));
-            }
-            AccountAction::ShareCreate {
-                source: Box::new(engine.share_source(&p.flight_id)?),
-                email,
-                include_video: p.include_video,
-                include_ground_log: p.include_ground_log,
-                confirmed_armings: p.confirmed_armings,
+        ClientRequest::ShareCreate(p) => AccountAction::ShareCreate {
+            email: share_email(&p.email, p.access)?,
+            source: Box::new(engine.share_source(&p.flight_id)?),
+            access: p.access,
+            include_video: p.include_video,
+            include_ground_log: p.include_ground_log,
+            confirmed_armings: p.confirmed_armings,
+        },
+        ClientRequest::ShareAccess(mut p) => {
+            p.email = share_email(&p.email, Some(p.access))?;
+            AccountAction::ShareAccess(p)
+        }
+        ClientRequest::ShareTrack(mut p) => {
+            p.email = share_email(&p.email, Some(p.access))?;
+            AccountAction::ShareTrack {
+                simulated: engine.share_source(&p.flight_id)?.simulated,
+                params: p,
             }
         }
+        ClientRequest::ShareReadTrack(p) => AccountAction::ShareReadTrack { id: p.id },
         ClientRequest::ShareOpen(p) => AccountAction::ShareOpen { id: p.id },
         ClientRequest::ShareCheck(p) => AccountAction::ShareCheck { id: p.id },
         ClientRequest::ShareRevoke(p) => AccountAction::ShareRevoke { id: p.id },
@@ -324,6 +356,7 @@ pub(crate) fn handle(
             | AccountAction::Flights
             | AccountAction::ShareList
             | AccountAction::ShareOpen { .. }
+            | AccountAction::ShareReadTrack { .. }
             | AccountAction::ShareCheck { .. }
             | AccountAction::Recordings
             | AccountAction::Versions { .. }

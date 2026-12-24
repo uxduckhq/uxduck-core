@@ -434,6 +434,9 @@ pub struct ReplayMotionSample {
     /// Degrees from true north: the position's own, else the attitude's yaw.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading_deg: Option<f64>,
+    /// Recorded nose direction in degrees, never GPS course over ground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nose_heading_deg: Option<f64>,
     /// Its attitude then, when the log gives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attitude: Option<ReplayAttitude>,
@@ -891,7 +894,7 @@ pub enum ReplayMarkKind {
 }
 
 /// One mark on the scrubber (R6), from the pass over the range at open.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplayMark {
     pub kind: ReplayMarkKind,
@@ -899,6 +902,10 @@ pub struct ReplayMark {
     pub vehicle_id: String,
     #[schemars(schema_with = "crate::safe::integer")]
     pub at_us: u64,
+    /// Nose direction nearest an observed arming transition, within two
+    /// seconds on either side. Never course over ground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arming_heading_deg: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "crate::safe::optional_integer")]
     pub until_us: Option<u64>,

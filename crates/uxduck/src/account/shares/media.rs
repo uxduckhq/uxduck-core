@@ -135,7 +135,7 @@ impl Shares<'_> {
             ShareFileKind::Tlog => ".tlog",
             ShareFileKind::Bin => ".bin",
             ShareFileKind::Ulg => ".ulg",
-            ShareFileKind::Mp4 => return Err(unreadable_reply()),
+            ShareFileKind::Mp4 | ShareFileKind::Track => return Err(unreadable_reply()),
         };
         if log.size > crate::replay::most() {
             return Err(invalid(crate::replay::too_long("shared log", log.size)));

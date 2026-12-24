@@ -45,6 +45,9 @@ pub(crate) fn private_method(method: Option<&str>) -> bool {
                 | "computer/runs"
                 | "share/list"
                 | "share/create"
+                | "share/access"
+                | "share/track"
+                | "share/readTrack"
                 | "share/open"
                 | "share/check"
                 | "share/revoke"
@@ -84,7 +87,9 @@ pub fn redact(value: &Value) -> Value {
         ),
         Value::Array(items) => Value::Array(items.iter().map(redact).collect()),
         Value::String(text)
-            if text.contains("/flight-shares/") || text.contains("\\flight-shares\\") =>
+            if text.contains("/flight-shares/")
+                || text.contains("\\flight-shares\\")
+                || text.contains("sharedFlight=") =>
         {
             Value::String(REDACTED.into())
         }
@@ -213,6 +218,15 @@ mod tests {
         assert_eq!(safe["urls"][2], "https://viewer@radio:8889/front/whep");
         assert!(!safe.to_string().contains("secret"));
         assert_eq!(safe["wifi"]["password"], REDACTED);
+    }
+
+    #[test]
+    fn replay_capabilities_are_private_even_in_another_methods_text() {
+        for method in ["share/access", "share/track", "share/readTrack"] {
+            assert!(private_method(Some(method)));
+        }
+        let input = json!({"url":"https://app.example.org/?sharedFlight=share#key=private"});
+        assert_eq!(redact(&input)["url"], REDACTED);
     }
 
     #[test]

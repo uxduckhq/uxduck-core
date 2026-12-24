@@ -599,6 +599,9 @@ impl Account {
             }
             action @ (AccountAction::ShareList
             | AccountAction::ShareCreate { .. }
+            | AccountAction::ShareTrack { .. }
+            | AccountAction::ShareReadTrack { .. }
+            | AccountAction::ShareAccess(_)
             | AccountAction::ShareOpen { .. }
             | AccountAction::ShareCheck { .. }
             | AccountAction::ShareRevoke { .. }) => {

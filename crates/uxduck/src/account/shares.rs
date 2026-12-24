@@ -2,6 +2,7 @@
 //! account session, upload grants and the local files behind a replay.
 
 mod media;
+mod track;
 mod upload;
 
 use std::path::Path;
@@ -12,6 +13,7 @@ use std::time::Duration;
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
+use upload::Payload;
 use uxduck_contracts::dto::share::{
     FlightShare, FlightShareDraft, ShareFileKind, ShareListResult, ShareRevokeResult,
 };
@@ -46,6 +48,8 @@ impl Account {
                 let mut list: ShareListResult = read_json(response).await?;
                 for share in &mut list.received {
                     share.recipient = None;
+                    share.access = None;
+                    share.link = None;
                 }
                 for share in list.received.iter().chain(&list.sent) {
                     validate_share(share, &share.id)?;
@@ -56,6 +60,7 @@ impl Account {
             AccountAction::ShareCreate {
                 source,
                 email,
+                access,
                 include_video,
                 include_ground_log,
                 confirmed_armings,
@@ -79,7 +84,40 @@ impl Account {
                 if !include_video && draft.files.len() != 1 {
                     return Err(invalid("This flight could not be prepared without video."));
                 }
-                to_json(&shares.create(&draft, &prepared.paths, &email).await?)
+                to_json(
+                    &shares
+                        .create(&draft, Payload::Files(&prepared.paths), &email, access)
+                        .await?,
+                )
+            }
+            AccountAction::ShareTrack { params, simulated } => {
+                shares.require_owner()?;
+                let draft = track::draft(params.flight_id, simulated, &params.track)?;
+                to_json(
+                    &shares
+                        .create(
+                            &draft,
+                            Payload::Track(params.track.as_bytes()),
+                            &params.email,
+                            Some(params.access),
+                        )
+                        .await?,
+                )
+            }
+            AccountAction::ShareReadTrack { id } => {
+                let share = shares.check(&id).await?;
+                to_json(&shares.read_track(&share).await?)
+            }
+            AccountAction::ShareAccess(params) => {
+                shares.require_owner()?;
+                validate_id(&params.id)?;
+                let request = shares
+                    .client
+                    .post(format!("{}/{}/access", shares.base, params.id))
+                    .json(&serde_json::json!({"access": params.access, "email": params.email}));
+                let share = read_json(shares.send(request, Some(&params.id)).await?).await?;
+                validate_share(&share, &params.id)?;
+                to_json(&share)
             }
             AccountAction::ShareOpen { id } => {
                 let share = shares.check(&id).await?;
@@ -226,6 +264,13 @@ fn validate_share(share: &FlightShare, id: &str) -> Result<(), ApiError> {
 }
 
 fn validate_draft(draft: &FlightShareDraft) -> Result<(), ApiError> {
+    if draft
+        .files
+        .first()
+        .is_some_and(|file| file.kind == ShareFileKind::Track)
+    {
+        return track::validate_draft(draft);
+    }
     if draft.files.is_empty()
         || draft.armed_at_us > draft.ended_at_us
         || draft.ended_at_us > MAX_SAFE_INTEGER

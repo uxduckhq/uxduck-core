@@ -864,8 +864,11 @@ fn check(name: &str) {
         ("result", "share_list") => {
             round_trip::<uxduck_contracts::dto::share::ShareListResult>(name, &json);
         }
-        ("result", "share_create" | "share_check") => {
+        ("result", "share_create" | "share_check" | "share_access" | "share_track") => {
             round_trip::<uxduck_contracts::dto::share::FlightShare>(name, &json);
+        }
+        ("result", "share_readTrack") => {
+            round_trip::<uxduck_contracts::dto::share::ShareReadTrackResult>(name, &json);
         }
         ("result", "share_open") => {
             round_trip::<uxduck_contracts::dto::share::ShareOpenResult>(name, &json);

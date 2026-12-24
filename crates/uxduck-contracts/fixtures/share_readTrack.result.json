@@ -1,0 +1,3 @@
+{
+  "track": "{\"origin\":null,\"reference\":\"arming\",\"frames\":[{\"elapsedUs\":0,\"gap\":false,\"x\":0,\"y\":0,\"heading\":0,\"roll\":null,\"pitch\":null},{\"elapsedUs\":1000000,\"gap\":false,\"x\":0,\"y\":10,\"heading\":0,\"roll\":null,\"pitch\":null}]}"
+}
