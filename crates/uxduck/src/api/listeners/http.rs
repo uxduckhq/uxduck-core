@@ -211,6 +211,10 @@ pub fn router(
         .route("/thumbnails/{file}", get(thumbnail))
         .route("/api/vehicle-files/{file}", get(vehicle_file))
         .route(
+            "/api/account-recordings/{*rest}",
+            get(account_video).with_state((share_media.clone(), state.clone())),
+        )
+        .route(
             "/api/flight-shares/{grant}/{file}",
             get(shared_video).with_state(share_media),
         )
@@ -997,6 +1001,38 @@ async fn shared_video(
     media
         .play(&grant, file, headers.get(header::RANGE).cloned())
         .await
+}
+
+/// The account's camera video for a replay here (S436), read under this
+/// computer's sign-in: only for this page, with its session, as a shared
+/// flight's video is.
+async fn account_video(
+    State((media, state)): State<(crate::account::ShareMedia, AppState)>,
+    Path(rest): Path<String>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if headers
+        .get("sec-fetch-site")
+        .is_some_and(|site| site != "same-origin")
+        || origin_of(&headers).is_some_and(|origin| {
+            origin.strip_prefix("http://")
+                != headers.get(header::HOST).and_then(|h| h.to_str().ok())
+        })
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if current_session(&state, &headers).await.is_none() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(device) = state
+        .engine
+        .run(uxduck_engine::Engine::edge_device_id)
+        .await
+    else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    media.account_video(&device, &rest, &query).await
 }
 
 /// A recording to play (S40), with the token `video/playback` gave. Range

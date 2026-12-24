@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, reason = "tests")]
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
@@ -14,6 +15,7 @@ use sha2::{Digest, Sha256};
 use uxduck_contracts::dto::account::AccountState;
 use uxduck_engine::runtime::Credentials as _;
 
+use super::media::account_video_path;
 use super::*;
 use crate::adapters::credentials::FileCredentials;
 
@@ -61,7 +63,8 @@ async fn setup(
                 let reply = Arc::clone(&reply);
                 async move {
                     assert_eq!(headers[header::AUTHORIZATION], format!("Bearer {SESSION}"));
-                    let path = uri.path().strip_prefix("/v1/flight-shares").unwrap();
+                    let full = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
+                    let path = full.strip_prefix("/v1/flight-shares").unwrap_or(full);
                     reply(method, path, headers, bytes)
                 }
             },
@@ -544,4 +547,138 @@ async fn invalid_or_short_logs_do_not_leave_a_file_or_issue_a_video_grant() {
         let folder = cache(&test.account.data_dir);
         assert!(!folder.exists() || std::fs::read_dir(folder).unwrap().next().is_none());
     }
+}
+
+/// S436: a replay here reads the account's own video through this computer,
+/// only the three things it needs, with ids checked.
+#[test]
+fn only_a_stretch_its_segments_and_the_video_during_a_span_leave() {
+    let own = "dv0123456789abcdef";
+    let q = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect::<HashMap<_, _>>()
+    };
+    assert_eq!(
+        account_video_path("during", &q(&[("fromUs", "10"), ("toUs", "20")]), own).as_deref(),
+        Some("during?fromUs=10&toUs=20&device=dv0123456789abcdef")
+    );
+    assert_eq!(
+        account_video_path(
+            "during",
+            &q(&[
+                ("fromUs", "10"),
+                ("toUs", "20"),
+                ("device", "dvffffffffffffffff")
+            ]),
+            own
+        )
+        .as_deref(),
+        Some("during?fromUs=10&toUs=20&device=dvffffffffffffffff")
+    );
+    assert_eq!(
+        account_video_path(
+            "dv0123456789abcdef/vr-1.a/playlist.m3u8",
+            &q(&[("from", "5"), ("to", "9")]),
+            own
+        )
+        .as_deref(),
+        Some("dv0123456789abcdef/vr-1.a/playlist.m3u8?from=5&to=9")
+    );
+    assert_eq!(
+        account_video_path("dv0123456789abcdef/vr1/segments/3", &q(&[]), own).as_deref(),
+        Some("dv0123456789abcdef/vr1/segments/3")
+    );
+    for (rest, query) in [
+        ("during", q(&[("fromUs", "x"), ("toUs", "1")])),
+        (
+            "during",
+            q(&[("fromUs", "1"), ("toUs", "2"), ("device", "../me")]),
+        ),
+        ("dv0123456789abcdef/vr1/playlist.m3u8", q(&[])),
+        (
+            "dv0123456789abcdef/../playlist.m3u8",
+            q(&[("from", "1"), ("to", "2")]),
+        ),
+        ("dvZZ/vr1/segments/3", q(&[])),
+        ("dv0123456789abcdef/vr1/segments/-1", q(&[])),
+        ("dv0123456789abcdef/vr1", q(&[])),
+        ("", q(&[])),
+    ] {
+        assert_eq!(account_video_path(rest, &query, own), None, "{rest}");
+    }
+}
+
+#[tokio::test]
+async fn the_accounts_video_is_read_under_this_computers_sign_in() {
+    let test = setup(|method, path, _, _| {
+        assert_eq!(method, Method::GET);
+        match path {
+            "/v1/recordings/during?fromUs=1&toUs=2&device=dv0123456789abcdef" => {
+                Json(json!({ "recordings": [] })).into_response()
+            }
+            "/v1/recordings/dv0123456789abcdef/vr1/segments/2" => (
+                [
+                    (header::CONTENT_TYPE, "video/iso.segment"),
+                    (header::SET_COOKIE, "private=1"),
+                ],
+                "m4s",
+            )
+                .into_response(),
+            _ => (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error":"no such stretch"})),
+            )
+                .into_response(),
+        }
+    })
+    .await;
+    let media = ShareMedia::start(&test.account);
+    let own = "dv0123456789abcdef";
+    let none = HashMap::new();
+    let during: HashMap<String, String> = [
+        ("fromUs".to_owned(), "1".to_owned()),
+        ("toUs".to_owned(), "2".to_owned()),
+    ]
+    .into();
+    let listed = media.account_video(own, "during", &during).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    assert_eq!(
+        axum::body::to_bytes(listed.into_body(), 100).await.unwrap(),
+        r#"{"recordings":[]}"#
+    );
+    let segment = media
+        .account_video(own, "dv0123456789abcdef/vr1/segments/2", &none)
+        .await;
+    assert_eq!(segment.status(), StatusCode::OK);
+    assert_eq!(segment.headers()[header::CONTENT_TYPE], "video/iso.segment");
+    assert!(!segment.headers().contains_key(header::SET_COOKIE));
+    assert_eq!(
+        axum::body::to_bytes(segment.into_body(), 3).await.unwrap(),
+        "m4s"
+    );
+    assert_eq!(
+        media
+            .account_video(own, "dv0123456789abcdef/vr1/segments/4", &none)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        media.account_video(own, "flights", &none).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    // Signed out, nothing is read.
+    test.account
+        .act(AccountAction::SignOut { device: None })
+        .await
+        .unwrap();
+    assert_eq!(
+        media
+            .account_video(own, "dv0123456789abcdef/vr1/segments/2", &none)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
 }

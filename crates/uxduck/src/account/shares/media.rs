@@ -215,6 +215,62 @@ impl ShareMedia {
         Ok(())
     }
 
+    /// The account's own camera video, for a replay on this computer whose
+    /// recording is not here (S436): `during` lists it, and a stretch plays
+    /// as `<device>/<id>/playlist.m3u8?from=&to=` and its `segments/<seq>`,
+    /// read from the account under this computer's sign-in. `during` asks
+    /// for this computer's video unless the page names another computer.
+    pub(crate) async fn account_video(
+        &self,
+        own_device: &str,
+        rest: &str,
+        query: &HashMap<String, String>,
+    ) -> Response {
+        let account = &self.0;
+        let Some(upstream_path) = account_video_path(rest, query, own_device) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let Some(token) = account.token() else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        let (Some(api), Some(client)) = (account.api.as_ref(), super::transfer_client()) else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        let Ok(upstream) = client
+            .get(format!("{api}/v1/recordings/{upstream_path}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+        else {
+            return StatusCode::BAD_GATEWAY.into_response();
+        };
+        if account.token().as_deref() != Some(&token) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let status = upstream.status();
+        if status != StatusCode::OK {
+            return if status.is_client_error() {
+                status
+            } else {
+                StatusCode::BAD_GATEWAY
+            }
+            .into_response();
+        }
+        let mut response = Response::builder()
+            .status(status)
+            .header(header::CACHE_CONTROL, "private, no-store")
+            .header("cross-origin-resource-policy", "same-origin")
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+        for name in [header::CONTENT_TYPE, header::CONTENT_LENGTH] {
+            if let Some(value) = upstream.headers().get(&name) {
+                response = response.header(name, value);
+            }
+        }
+        response
+            .body(Body::from_stream(upstream.bytes_stream()))
+            .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+    }
+
     pub(crate) async fn play(
         &self,
         grant: &str,
@@ -295,5 +351,48 @@ impl ShareMedia {
         response
             .body(Body::from_stream(stream))
             .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+    }
+}
+
+/// The API's path for what the page asked of the account's video (S436),
+/// or none when it is not one of the three: a stretch's playlist, one of
+/// its segments, or the video during a span. Only these leave, with ids
+/// checked, so the page cannot reach anything else of the account.
+pub(crate) fn account_video_path(
+    rest: &str,
+    query: &HashMap<String, String>,
+    own_device: &str,
+) -> Option<String> {
+    let device_ok = |d: &str| {
+        d.len() == 18
+            && d.starts_with("dv")
+            && d[2..]
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let id_ok = |id: &str| {
+        (1..=120).contains(&id.len())
+            && id != "."
+            && id != ".."
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    let number = |key: &str| query.get(key)?.parse::<u64>().ok();
+    match rest.split('/').collect::<Vec<_>>().as_slice() {
+        ["during"] => {
+            let (from, to) = (number("fromUs")?, number("toUs")?);
+            let device = query.get("device").map_or(own_device, String::as_str);
+            device_ok(device).then(|| format!("during?fromUs={from}&toUs={to}&device={device}"))
+        }
+        [device, id, "playlist.m3u8"] if device_ok(device) && id_ok(id) => {
+            let (from, to) = (number("from")?, number("to")?);
+            Some(format!("{device}/{id}/playlist.m3u8?from={from}&to={to}"))
+        }
+        [device, id, "segments", seq] if device_ok(device) && id_ok(id) => {
+            let seq = seq.parse::<u32>().ok()?;
+            Some(format!("{device}/{id}/segments/{seq}"))
+        }
+        _ => None,
     }
 }
