@@ -109,12 +109,51 @@ impl TerrainPort for Host {
                     }
                     None
                 }
+                Order::List { prefix } => {
+                    // A folder of thousands of files, off the daemon's own threads.
+                    let named = tokio::task::spawn_blocking({
+                        let prefix = prefix.clone();
+                        move || list(&dir, &prefix)
+                    });
+                    let result = named.await.unwrap_or_else(|e| Err(e.to_string()));
+                    Some(Arrived::Listed { prefix, result })
+                }
             };
             if let Some(arrived) = arrived {
                 let _ = engine.run(move |e| e.terrain_arrived(arrived)).await;
             }
         });
     }
+}
+
+/// The keys of the files kept under a prefix; none when its folder is not
+/// there. A file still being written has another name (`write`).
+fn list(dir: &Path, prefix: &str) -> Result<Vec<String>, String> {
+    let prefix = prefix.trim_end_matches('/');
+    let root = path(dir, prefix).ok_or_else(|| format!("{prefix} is not a terrain folder"))?;
+    let mut keys = Vec::new();
+    let mut folders = vec![(root, prefix.to_owned())];
+    while let Some((folder, key)) = folders.pop() {
+        let failed = |e: std::io::Error| format!("{}: {e}", folder.display());
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(failed(e)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(failed)?;
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let key = format!("{key}/{name}");
+            if entry.file_type().map_err(failed)?.is_dir() {
+                folders.push((entry.path(), key));
+            } else if entry.path().extension().is_none_or(|e| e != "part") {
+                keys.push(key);
+            }
+        }
+    }
+    Ok(keys)
 }
 
 fn write(dir: &Path, key: &str, bytes: &[u8]) -> Result<(), String> {
@@ -137,10 +176,13 @@ async fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
         .send()
         .await
         .map_err(|e| {
-            failed(
-                e.is_connect() || e.is_timeout(),
-                format!("cannot fetch {url}: {e}"),
-            )
+            let offline = e.is_connect() || e.is_timeout();
+            let why = if e.is_request() && !offline {
+                "the connection was lost before it answered".to_owned()
+            } else {
+                e.without_url().to_string()
+            };
+            failed(offline, format!("cannot fetch {url}: {why}"))
         })?;
     if !response.status().is_success() {
         return Err(failed(
@@ -160,8 +202,12 @@ async fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk =
-            chunk.map_err(|e| failed(e.is_timeout(), format!("cannot fetch {url}: {e}")))?;
+        let chunk = chunk.map_err(|e| {
+            failed(
+                e.is_timeout(),
+                format!("cannot fetch {url}: {}", e.without_url()),
+            )
+        })?;
         if chunk.len() > MAX_FILE_BYTES - bytes.len() {
             return Err(failed(false, format!("{url} is too large")));
         }
@@ -285,6 +331,28 @@ mod tests {
         assert!(!error.offline);
     }
 
+    #[tokio::test]
+    async fn fetch_tells_no_connection_from_one_lost_before_the_answer() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/manifest.json", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            loop {
+                drop(listener.accept().await.unwrap());
+            }
+        });
+        let lost = fetch(&url).await.unwrap_err();
+        assert_eq!(
+            lost.message,
+            format!("cannot fetch {url}: the connection was lost before it answered")
+        );
+        assert!(!lost.offline);
+        server.abort();
+        let _ = server.await;
+        let none = fetch(&url).await.unwrap_err();
+        assert!(none.offline, "{none:?}");
+        assert_eq!(none.message.matches("http://").count(), 1, "{none:?}");
+    }
+
     #[test]
     fn keys_stay_in_the_folder() {
         let dir = Path::new("/data/terrain");
@@ -308,5 +376,34 @@ mod tests {
             b"x"
         );
         assert!(write(dir.path(), "../x", b"x").is_err());
+    }
+
+    #[test]
+    fn kept_files_are_named_by_their_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(list(dir.path(), "alos/r/"), Ok(vec![]), "nothing kept yet");
+        for key in [
+            "alos/r/N53W005/00.uxdt",
+            "alos/r/N53W005/01.uxdt",
+            "alos/r/cells/N50W005.json",
+            "alos/older/N53W005/00.uxdt",
+            "copernicus/r/N53W005/00.uxdt",
+        ] {
+            write(dir.path(), key, b"x").unwrap();
+        }
+        std::fs::write(dir.path().join("alos/r/N53W005/02.part"), b"half").unwrap();
+        let mut keys = list(dir.path(), "alos/r/").unwrap();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "alos/r/N53W005/00.uxdt",
+                "alos/r/N53W005/01.uxdt",
+                "alos/r/cells/N50W005.json"
+            ]
+        );
+        assert!(list(dir.path(), "../").is_err());
+        std::fs::write(dir.path().join("file"), b"x").unwrap();
+        assert!(list(dir.path(), "file").is_err(), "not a folder");
     }
 }

@@ -687,6 +687,7 @@ fn update_settings(
     }
     settings.version += 1;
     let before = engine.state.settings.clone();
+    let area_datasets = engine.area_datasets();
     engine.commit(
         connection,
         Change::SettingsChanged {
@@ -713,6 +714,10 @@ fn update_settings(
     }
     if before.share_conversations && !settings.share_conversations {
         engine.agent.stop_sharing();
+    }
+    if engine.area_datasets() != area_datasets {
+        engine.resume_terrain_areas();
+        engine.terrain_flush();
     }
     if let Some(choice) = &params.vehicle_terrain {
         engine.terrain_dataset_chosen(&choice.vehicle_id);

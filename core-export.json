@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "60aedb285f7f7175da0bb6b6cc23f9ee382a4522",
+  "sourceCommit": "a0ea14269a271b69c9dd0f7b9329e035fb311827",
   "licenseReady": true,
   "files": [
     {
@@ -176,12 +176,12 @@
     },
     {
       "path": "crates/uxduck-agent/src/tools.rs",
-      "sha256": "19a6473a2e14a05e48c8320a828973aeb033776ec6cebde3537d61c7e5fa0c46",
+      "sha256": "ebb93a8234923d6018beb2125517ba616ad1b7144f41328ee6afcb4069a2e61f",
       "executable": false
     },
     {
       "path": "crates/uxduck-agent/src/tools/mcp.rs",
-      "sha256": "5fb1bc598666f685d87f2a63c70e5e1dca0e2d619bedbc75a7b901953dbb5306",
+      "sha256": "68dce56c11717207012702d965847f5ce8a4b8c991771deea2d857b676befbc5",
       "executable": false
     },
     {
@@ -2331,7 +2331,7 @@
     },
     {
       "path": "crates/uxduck-contracts/fixtures/initialize.result.json",
-      "sha256": "34e41abdea1e51d85ea1e59d602d91e54093b7c6a6b7a555077ed265a8f52706",
+      "sha256": "1564e08163f2a21321c0897cfba4ac5088f958b6ea9d0ff1362b50396fe9190d",
       "executable": false
     },
     {
@@ -5121,7 +5121,7 @@
     },
     {
       "path": "crates/uxduck-contracts/fixtures/terrain_areaSize.result.json",
-      "sha256": "a03ffafdb79d4f4efd07c8855ff5684c460c3e81afb185e5e2ad84eba126b8b5",
+      "sha256": "138c388e01bf765a9bb80d1912963e6c38e8ab058f3cde7288a0f7ec05a31948",
       "executable": false
     },
     {
@@ -5131,7 +5131,7 @@
     },
     {
       "path": "crates/uxduck-contracts/fixtures/terrain_areas.result.json",
-      "sha256": "f68afc281011c9345cae2dca6004c1fcec3486137c9798260fd598d75fab1dd7",
+      "sha256": "c3469df8b476aa74f7a40b56bf4d56956f63f681f9687510c1d6b6bf0a10df76",
       "executable": false
     },
     {
@@ -5157,6 +5157,21 @@
     {
       "path": "crates/uxduck-contracts/fixtures/terrain_check.result.json",
       "sha256": "ca0e81ac87b3a0ded95cf482b7f1a7748b33af351d9eddd01728f0550cba7274",
+      "executable": false
+    },
+    {
+      "path": "crates/uxduck-contracts/fixtures/terrain_downloaded.request.json",
+      "sha256": "ca74348789884e36b2c1aa67c5d8c3345849ddd1ed437b313693e95c25c1bc42",
+      "executable": false
+    },
+    {
+      "path": "crates/uxduck-contracts/fixtures/terrain_downloaded.result.json",
+      "sha256": "f48edac9940caaee5e1e7c41820bf2adfc20d0583928209f74fcd8da2e331379",
+      "executable": false
+    },
+    {
+      "path": "crates/uxduck-contracts/fixtures/terrain_downloaded.result.offline.json",
+      "sha256": "59d733b2959febcfd15fc233a835afc8389a0de0379a427ae746cd198e633b15",
       "executable": false
     },
     {
@@ -5192,6 +5207,26 @@
     {
       "path": "crates/uxduck-contracts/fixtures/terrain_removeArea.result.json",
       "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+      "executable": false
+    },
+    {
+      "path": "crates/uxduck-contracts/fixtures/terrain_square.request.json",
+      "sha256": "9381d4da3fbb78624f9f6c083c2adf79eb7bc1f65e94a2a78eaa6aced82f37f2",
+      "executable": false
+    },
+    {
+      "path": "crates/uxduck-contracts/fixtures/terrain_square.result.json",
+      "sha256": "6b366d89d24aacd84b7319df8e189555c7eee21f67610253ed0817d78deba552",
+      "executable": false
+    },
+    {
+      "path": "crates/uxduck-contracts/fixtures/terrain_square.result.offline.json",
+      "sha256": "67d4b48dc32e805d115e7cebd83f09cc61dbe476efc051cf177273bf31e9c29f",
+      "executable": false
+    },
+    {
+      "path": "crates/uxduck-contracts/fixtures/terrain_square.result.sea.json",
+      "sha256": "59af0fe766dc9891cc8017c115bbf0b152f181d619aa2c4176976df641c66bdc",
       "executable": false
     },
     {
@@ -6496,7 +6531,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/feature_methods.rs",
-      "sha256": "4291911df39616e09e6b3c5fa2b5aadd5b64c63d287a568868fe56146e7fedc2",
+      "sha256": "839600e9930b420e69ea91abd22c7ca25fa9a57bc396808f966320cf39cd4763",
       "executable": false
     },
     {
@@ -6546,7 +6581,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/initialize.rs",
-      "sha256": "52dd5c8d954eb1a83a4a0bc860bb839cd90afd92a43e50b311b68b4a8f1c1dd6",
+      "sha256": "6da2b2710c79d4c2c09c4828e5d400d3e98c98564daf0590cabe05eda9cba343",
       "executable": false
     },
     {
@@ -6721,7 +6756,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/terrain.rs",
-      "sha256": "0bcf7b6443200c5b123c1950c0e76f1fe71829fb0ed821ef08ac2ece34d941a0",
+      "sha256": "45c5945a8cebcceafb43c602baea3e6994bc855ac2111365ac48c390867777e6",
       "executable": false
     },
     {
@@ -6786,7 +6821,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/rpc.rs",
-      "sha256": "0c5e8b94d02ffff1f0a19a1a99b0eb1e062e79d8faf6089b0c329e372bcfa807",
+      "sha256": "8e43728cf89a2bcc013929b675da646f7715b7bcd55ebb5204e6b2392f109ebe",
       "executable": false
     },
     {
@@ -6801,7 +6836,7 @@
     },
     {
       "path": "crates/uxduck-contracts/tests/fixtures.rs",
-      "sha256": "4e70f58fd2619cac29c3cb085a3ea3560838ec39a1a63dcc6c85a800e4de1d52",
+      "sha256": "ffbfe8e7f872ad06a6df94af08af4b83d926f6b6afeafac91aa7c25b03db9832",
       "executable": false
     },
     {
@@ -7391,7 +7426,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/lib.rs",
-      "sha256": "9ef46503e043e8337bc36268c56e94bd49151d2645d93adfbdcb1ddb3b2ce70d",
+      "sha256": "71735c8ab0449193555299f42fad8a37983af7df75892000de2c5c0de8c595b4",
       "executable": false
     },
     {
@@ -7741,7 +7776,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/restart.rs",
-      "sha256": "07d1718a6237da610ab7dc3983386ea0b5883b3a7106d8fe6f07999979bf046b",
+      "sha256": "f346b53cc2ef504fa839560b9529afc61e94af7b3400e2d7c9c5d35e454feb6f",
       "executable": false
     },
     {
@@ -7751,7 +7786,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/rpc/handlers.rs",
-      "sha256": "8101d0715ae2136d68672bd72edb2ec56a74a79cb3c070332ccd4862722b00e4",
+      "sha256": "116c77bfee869a1fcf019448a2ad3ddf1429faf07feeb78cb94d85a8df7bf923",
       "executable": false
     },
     {
@@ -7926,7 +7961,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/terrain.rs",
-      "sha256": "8d598baccf291d12244759342825c5378526612da5e3bb5891b2c5df7e3242f2",
+      "sha256": "ad4068bbe04c6999725fd679cfa0162f726d967f5f328ef4ac4956207af7d2a4",
       "executable": false
     },
     {
@@ -7936,12 +7971,17 @@
     },
     {
       "path": "crates/uxduck-engine/src/terrain_keep.rs",
-      "sha256": "6f1b4b8c920495b51ff983d243f61daddc7dc36a9cc1105a604c9c6dbc345bd3",
+      "sha256": "aaea6ba24aab8e510c51b2b64c211961335d4fc566c33c4b2ca162ea0e4ab095",
       "executable": false
     },
     {
       "path": "crates/uxduck-engine/src/terrain_put.rs",
       "sha256": "5d99c9a8f6edd28dfe1a9b84fe7a3198dbbf8b8deab8f9b316ebbd8b08a7ab8a",
+      "executable": false
+    },
+    {
+      "path": "crates/uxduck-engine/src/terrain_squares.rs",
+      "sha256": "ef6422e5a01c1ac83c3c9db9f63da4d034f5aa3b62bf0ed4f2fd1b118e27fe78",
       "executable": false
     },
     {
@@ -8766,7 +8806,7 @@
     },
     {
       "path": "crates/uxduck-terrain/src/cache.rs",
-      "sha256": "31a335e12a796a4fc6b203ecee1a232aae7785294cca7b9e7a67e06cd3d25ea5",
+      "sha256": "8e2a689cb0687381a6982535d8c0b56f6b25b90c81a3a650d2b44c376d6ca906",
       "executable": false
     },
     {
@@ -8786,7 +8826,7 @@
     },
     {
       "path": "crates/uxduck-terrain/src/dataset.rs",
-      "sha256": "ba6655688cc612040a9d7a9d5dddf0453880ca913442b576a43165e9efbffa01",
+      "sha256": "5d488136a802cd14e7d199d22a77f5fd1611692f60ef261b35ba4d7da95f329f",
       "executable": false
     },
     {
@@ -8796,7 +8836,7 @@
     },
     {
       "path": "crates/uxduck-terrain/src/keep.rs",
-      "sha256": "714eca4a984d8d43a6aa36c45dd946453bc8c1f369b34135207a0ce720a88467",
+      "sha256": "902ee5f1e39bde78094438435257f57be087c73b4fd2ecad9d54fc23f1e84db5",
       "executable": false
     },
     {
@@ -8815,13 +8855,18 @@
       "executable": false
     },
     {
+      "path": "crates/uxduck-terrain/src/on_disk.rs",
+      "sha256": "c5f7df8214b9a5de7ee0964f066d8269d5a0525f3a002e305d34b09c525de9a4",
+      "executable": false
+    },
+    {
       "path": "crates/uxduck-terrain/src/publish.rs",
       "sha256": "051f7082aeefbd070bb0f36ed2b9dd35a8128b3d19898197285436a898739471",
       "executable": false
     },
     {
       "path": "crates/uxduck-terrain/src/seabed.rs",
-      "sha256": "6f6eaca0a0873065f1a599dda5ec86b2919b5a089355ff552140fb3c2f6c31f4",
+      "sha256": "42ac5a3b5aa6b9bc34c3488a7f2990d5df35500bff42015e844adb4eedd212ca",
       "executable": false
     },
     {
@@ -8846,7 +8891,7 @@
     },
     {
       "path": "crates/uxduck-web/src/lib.rs",
-      "sha256": "3df081834254c1559dfba4094ed0f24eb397d7f8175144078916204aa224c871",
+      "sha256": "2158ae5f47171a7d867c137254ea3da200f7a3aa692c2d64bc329d086231bb27",
       "executable": false
     },
     {
@@ -8856,7 +8901,7 @@
     },
     {
       "path": "crates/uxduck-web/src/root.rs",
-      "sha256": "b4fc301d366fbb1bde1bf1a123b9682e3752b07222c84845538a490c401d4e8e",
+      "sha256": "71ce2c96fcac49f0ceca9f4a23d280291f68502e627cda091eb9fb49a6d57cdc",
       "executable": false
     },
     {
@@ -9316,7 +9361,7 @@
     },
     {
       "path": "crates/uxduck/src/daemon/mod.rs",
-      "sha256": "a1aa1bfbcf30e30fb48ce073c17f46d3c891d1f7039c81752cedc513778abd6d",
+      "sha256": "9ff447f9519dd9888a0fa9f366e161907910bcaf592122b2824964c309bec4e9",
       "executable": false
     },
     {
@@ -9741,7 +9786,7 @@
     },
     {
       "path": "crates/uxduck/src/terrain.rs",
-      "sha256": "eb7de25b7621d677c96b5a05be7d83d69397226263592ee20fb3415cfbf3cbd7",
+      "sha256": "7b7e9f3e9c5471ddaca47a51b8e9582525374dbae9cd6042970702f0660b898c",
       "executable": false
     },
     {
@@ -10176,7 +10221,7 @@
     },
     {
       "path": "packages/protocol/src/generated/types.gen.ts",
-      "sha256": "142bebafcdd7b374963a6692bb775ab1a84766929401ed56cb2810351c68ca16",
+      "sha256": "8c6b54d674c0b4e6c99625216505f6aa9162797fe7efa811430c011c226f3209",
       "executable": false
     },
     {

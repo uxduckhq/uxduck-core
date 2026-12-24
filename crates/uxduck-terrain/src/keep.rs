@@ -5,9 +5,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Order, Slot, Terrain, Unavailable};
+use super::{Order, RETRY_US, Slot, Terrain, Unavailable, Wanted};
 use crate::dataset::{ChunkKey, Dataset, Tile};
 use crate::manifest::{self, TileKind};
+
+/// The longest a job waits before it tries again what the bucket or the
+/// store refused. It waits [`RETRY_US`] at first, and twice as long each time
+/// nothing came of it, so a download cut short is soon finished and one that
+/// can't be had is seldom asked for.
+const REFUSED_RETRY_US: u64 = 10 * 60 * 1_000_000;
 
 /// What a job is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,12 +30,25 @@ pub struct JobStatus {
     pub why: Option<Unavailable>,
 }
 
+/// What a set of chunks takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Size {
+    pub chunks: usize,
+    pub bytes: u64,
+    /// The bytes of those not on this computer yet.
+    pub to_fetch: u64,
+}
+
 #[derive(Debug)]
 pub(super) struct Job {
     dataset: Dataset,
     keys: Vec<ChunkKey>,
     done: BTreeMap<ChunkKey, u32>,
     failed: BTreeMap<ChunkKey, Unavailable>,
+    /// When the latest of them failed.
+    failed_at_us: u64,
+    /// Tries again of what was refused, since a piece last came.
+    refused: u32,
     /// Chunks with no data to keep (void, sea or not covered).
     empty: BTreeSet<ChunkKey>,
     /// Only these files determine whether this job is saved for later.
@@ -63,6 +82,8 @@ impl Terrain {
                 keys: keys.into_iter().collect(),
                 done: BTreeMap::new(),
                 failed: BTreeMap::new(),
+                failed_at_us: 0,
+                refused: 0,
                 empty: BTreeSet::new(),
                 files: BTreeSet::from([manifest::MANIFEST.into(), manifest::SIGNATURE.into()]),
                 release: None,
@@ -106,8 +127,8 @@ impl Terrain {
         }
     }
 
-    /// Chunks and bytes a set of chunks would take, or `None` while the
-    /// cells that say so are on their way.
+    /// What a set of chunks would take, or `None` while the cells that say
+    /// so are on their way.
     ///
     /// # Errors
     /// When there is no manifest or no cell index to go by.
@@ -116,16 +137,19 @@ impl Terrain {
         dataset: Dataset,
         keys: &BTreeSet<ChunkKey>,
         now_us: u64,
-    ) -> Option<Result<(usize, u64), Unavailable>> {
-        let manifest = self.manifest.clone()?;
-        let Some(release) = manifest.current(dataset) else {
-            return Some(Err(Unavailable::Failed(format!(
-                "the manifest has no {dataset} release"
-            ))));
+    ) -> Option<Result<Size, Unavailable>> {
+        self.refresh_if_due(now_us);
+        let manifest = match self.manifest_or_why()? {
+            Ok(manifest) => manifest,
+            Err(why) => return Some(Err(why)),
         };
-        let mut chunks = 0;
-        let mut bytes = 0u64;
-        let mut waiting = false;
+        let release = match super::current(&manifest, dataset) {
+            Ok(release) => release,
+            Err(why) => return Some(Err(why)),
+        };
+        // A host that cannot name its files: all of it counts as to fetch.
+        let mut waiting = self.list(release, now_us).is_none();
+        let mut size = Size::default();
         for cell in keys.iter().map(|k| k.tile.cell()).collect::<BTreeSet<_>>() {
             if release.is_sea_cell(cell) || !release.cells.contains_key(&cell.name()) {
                 continue;
@@ -137,19 +161,23 @@ impl Terrain {
                         if let TileKind::Data(entry) = index.tile(key.tile)
                             && !entry.chunks[key.index()].is_empty()
                         {
-                            chunks += 1;
-                            bytes += u64::from(entry.sizes.get(key.index()).copied().unwrap_or(0));
+                            let bytes =
+                                u64::from(entry.sizes.get(key.index()).copied().unwrap_or(0));
+                            size.chunks += 1;
+                            size.bytes += bytes;
+                            if !self.is_on_disk(release, *key) {
+                                size.to_fetch += bytes;
+                            }
                         }
                     }
                 }
-                Some(Slot::Failed { why, .. }) => return Some(Err(why.clone())),
-                _ => {
-                    waiting = true;
-                    super::want(&mut self.cells, path, &mut self.orders, now_us);
-                }
+                _ => match super::want(&mut self.cells, path, &mut self.orders, now_us) {
+                    Wanted::Failed(why) => return Some(Err(why)),
+                    Wanted::Waiting | Wanted::Ready => waiting = true,
+                },
             }
         }
-        (!waiting).then_some(Ok((chunks, bytes)))
+        (!waiting).then_some(Ok(size))
     }
 
     /// What one chunk of a job needs, asking for it if need be.
@@ -169,10 +197,11 @@ impl Terrain {
         let cell_path = release.cell_path(cell);
         let index = match self.cells.get(&cell_path) {
             Some(Slot::Ready(index)) => index.clone(),
-            Some(Slot::Failed { why, .. }) => return State::Failed(why.clone()),
             _ => {
-                super::want(&mut self.cells, cell_path, &mut self.orders, now_us);
-                return State::Waiting;
+                return match super::want(&mut self.cells, cell_path, &mut self.orders, now_us) {
+                    Wanted::Failed(why) => State::Failed(why),
+                    Wanted::Waiting | Wanted::Ready => State::Waiting,
+                };
             }
         };
         let TileKind::Data(entry) = index.tile(key.tile) else {
@@ -190,6 +219,73 @@ impl Terrain {
                 self.keeping.insert(path.clone(), Slot::Reading);
                 self.orders.push(Order::Read { key: path });
                 State::Waiting
+            }
+        }
+    }
+
+    /// Tries again what jobs could not fetch, for the host to call as time
+    /// passes. Without a connection the manifest is asked for again every
+    /// [`RETRY_US`], and the pieces only once it answers; what the bucket or
+    /// the store refused waits as [`REFUSED_RETRY_US`] says. Whether it asked
+    /// for anything.
+    pub fn retry_jobs(&mut self, now_us: u64) -> bool {
+        let before = self.orders.len();
+        if self.manifest.is_none() && !self.jobs.is_empty() {
+            self.refresh_if_due(now_us);
+        }
+        let mut again = Vec::new();
+        let mut offline = false;
+        for (id, job) in &mut self.jobs {
+            if job.failed.is_empty() {
+                continue;
+            }
+            let reached = self.checked_at_us.is_some_and(|at| at > job.failed_at_us);
+            if job.failed.values().any(|why| *why == Unavailable::Offline) {
+                offline |= !reached;
+                if reached {
+                    again.push(*id);
+                }
+            } else if now_us.saturating_sub(job.failed_at_us)
+                >= (RETRY_US << job.refused.min(5)).min(REFUSED_RETRY_US)
+            {
+                job.refused += 1;
+                again.push(*id);
+            }
+        }
+        if offline
+            && self.fetching.is_none()
+            && self
+                .last_try_us
+                .is_none_or(|at| now_us.saturating_sub(at) >= RETRY_US)
+        {
+            self.fetch_manifest(now_us);
+        }
+        if !again.is_empty() {
+            for id in again {
+                self.reopen(id);
+            }
+            self.advance_jobs(now_us);
+        }
+        self.orders.len() > before
+    }
+
+    /// Forgets that a job's pieces failed, so they are asked for again.
+    fn reopen(&mut self, id: u64) {
+        let Some(job) = self.jobs.get_mut(&id) else {
+            return;
+        };
+        let failed = std::mem::take(&mut job.failed);
+        let Some(release) = self.manifest.as_ref().and_then(|m| m.current(job.dataset)) else {
+            return;
+        };
+        for key in failed.into_keys() {
+            let chunk = release.chunk_path(key);
+            if matches!(self.keeping.get(&chunk), Some(Slot::Failed { .. })) {
+                self.keeping.remove(&chunk);
+            }
+            let cell = release.cell_path(key.tile.cell());
+            if matches!(self.cells.get(&cell), Some(Slot::Failed { .. })) {
+                self.cells.remove(&cell);
             }
         }
     }
@@ -236,9 +332,11 @@ impl Terrain {
                     }
                     State::Done(size) => {
                         job.done.insert(key, size);
+                        job.refused = 0;
                     }
                     State::Failed(why) => {
                         job.failed.insert(key, why);
+                        job.failed_at_us = now_us;
                     }
                     State::Waiting => {}
                 }
@@ -282,6 +380,7 @@ impl Terrain {
                 self.keeping.insert(path.into(), Slot::Ready(size));
             }
             _ => {
+                self.not_on_disk(path);
                 self.keeping.insert(path.into(), Slot::Fetching);
                 self.orders.push(Order::Fetch { key: path.into() });
             }

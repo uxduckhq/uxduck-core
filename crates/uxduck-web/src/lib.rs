@@ -99,7 +99,8 @@ mod web {
         /// `(op, key, bytes, request)`: terrain files in the Origin Private
         /// File System (S23). `"read"` answers with `stored(request, …)`,
         /// `"write"` keeps `bytes` and answers with `terrain_written`,
-        /// `"remove"` removes every file under `key`.
+        /// `"remove"` removes every file under `key`, and `"list"` names
+        /// them, answered with `listed(request, …)`.
         store: Function,
         agent: Function,
         /// `(json)`: a request to the account's sync, answered with
@@ -263,6 +264,14 @@ mod web {
             self.hand(outputs);
         }
 
+        /// What `store` was asked to name: the files' keys, or why it could
+        /// not.
+        pub fn listed(&mut self, request: u32, keys: Option<Vec<String>>, error: Option<String>) {
+            let result = keys.ok_or_else(|| error.unwrap_or_else(|| "no answer".into()));
+            let outputs = self.browser.listed(request, result);
+            self.hand(outputs);
+        }
+
         /// Confirms a terrain write only after the file is closed.
         pub fn terrain_written(&mut self, key: String, error: Option<String>) {
             let outputs = self.browser.terrain_written(key, error.map_or(Ok(()), Err));
@@ -394,6 +403,9 @@ mod web {
                             Store::Read { request, key } => ("read", key, None, Some(request)),
                             Store::Write { key, bytes } => ("write", key, Some(bytes), None),
                             Store::Remove { prefix } => ("remove", prefix, None, None),
+                            Store::List { request, prefix } => {
+                                ("list", prefix, None, Some(request))
+                            }
                         };
                         let args = js_sys::Array::of4(
                             &JsValue::from_str(op),

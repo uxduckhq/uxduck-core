@@ -117,6 +117,11 @@ pub enum Store {
     Remove {
         prefix: String,
     },
+    /// Name every file under the prefix, for [`Browser::listed`].
+    List {
+        request: u32,
+        prefix: String,
+    },
 }
 
 /// An address the page saves these bytes from, as a download: a blob URL
@@ -740,6 +745,8 @@ pub struct Browser {
     terrain_url: String,
     /// Terrain files being read from storage, by request.
     reading: BTreeMap<u32, String>,
+    /// Prefixes whose files are being named, by request.
+    listing: BTreeMap<u32, String>,
     /// Sets people added, for this visit: the browser keeps them nowhere
     /// else yet.
     own_sets: HashMap<String, DefinitionSet>,
@@ -885,6 +892,7 @@ impl Browser {
             arriving: Arriving::default(),
             terrain_url: DEFAULT_BASE_URL.to_owned(),
             reading: BTreeMap::new(),
+            listing: BTreeMap::new(),
             own_sets: HashMap::new(),
             pads: Pads::default(),
             controls: Controls::browser(),
@@ -939,6 +947,16 @@ impl Browser {
         self.drain()
     }
 
+    /// The keys of the files [`Store::List`] asked for, or why they could
+    /// not be named.
+    pub fn listed(&mut self, request: u32, result: Result<Vec<String>, String>) -> Vec<Output> {
+        if let Some(prefix) = self.listing.remove(&request) {
+            self.engine
+                .terrain_arrived(Arrived::Listed { prefix, result });
+        }
+        self.drain()
+    }
+
     /// A terrain file finished writing, or could not be saved.
     pub fn terrain_written(&mut self, key: String, result: Result<(), String>) -> Vec<Output> {
         self.engine
@@ -949,6 +967,7 @@ impl Browser {
     /// Clears cached terrain after the worker has removed its files.
     pub fn clear_terrain(&mut self) -> Vec<Output> {
         self.reading.clear();
+        self.listing.clear();
         self.fetches
             .retain(|_, value| !matches!(value, Fetching::Terrain(_)));
         self.engine.clear_terrain_storage();
@@ -1686,6 +1705,8 @@ impl Browser {
             self.engine.review_preflights();
             // Manual control a vehicle drops for UXDuck's id (FB-259).
             self.engine.review_ground_station_ids();
+            // Offline areas' terrain that could not be fetched before.
+            self.engine.retry_terrain_areas();
         }
         let account = self.account_id();
         if let Some(request) = self.syncer.poll(&mut self.engine, account.as_deref(), now) {
@@ -1932,6 +1953,14 @@ impl Browser {
             }
             Order::Write { key, bytes } => outputs.push(Output::Store(Store::Write { key, bytes })),
             Order::Remove { prefix } => outputs.push(Output::Store(Store::Remove { prefix })),
+            Order::List { prefix } => {
+                self.next_fetch += 1;
+                self.listing.insert(self.next_fetch, prefix.clone());
+                outputs.push(Output::Store(Store::List {
+                    request: self.next_fetch,
+                    prefix,
+                }));
+            }
         }
     }
 }

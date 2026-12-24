@@ -236,7 +236,37 @@ impl ChunkKey {
     /// Its path under a release.
     #[must_use]
     pub fn file(self) -> String {
-        format!("{}/{}{}.uxdt", self.tile.name(), self.row, self.col)
+        format!("{}.uxdt", self.name())
+    }
+
+    /// `N53W005/34`: its tile, then its row from the north and its column
+    /// from the west.
+    #[must_use]
+    pub fn name(self) -> String {
+        format!("{}/{}{}", self.tile.name(), self.row, self.col)
+    }
+
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        let (tile, digits) = name.split_once('/')?;
+        let [row @ b'0'..=b'7', col @ b'0'..=b'7'] = digits.as_bytes() else {
+            return None;
+        };
+        Some(Self {
+            tile: Tile::parse(tile)?,
+            row: row - b'0',
+            col: col - b'0',
+        })
+    }
+
+    /// Its south-west corner, as latitude and longitude.
+    #[must_use]
+    pub fn south_west(self) -> (f64, f64) {
+        let side = 1.0 / f64::from(CHUNKS_PER_SIDE);
+        (
+            f64::from(self.tile.lat) + f64::from(CHUNKS_PER_SIDE - 1 - self.row) * side,
+            f64::from(self.tile.lon) + f64::from(self.col) * side,
+        )
     }
 }
 
@@ -307,6 +337,12 @@ mod tests {
             col: 0,
         };
         assert_eq!(key.file(), "N53W005/70.uxdt");
+        assert_eq!(key.name(), "N53W005/70");
+        assert_eq!(ChunkKey::parse("N53W005/70"), Some(key));
+        assert_eq!(key.south_west(), (53.0, -5.0));
+        for no in ["N53W005/78", "N53W005/7", "N53W005", "N53W005/700", "X/00"] {
+            assert_eq!(ChunkKey::parse(no), None, "{no}");
+        }
         assert_eq!(key.index(), 56);
         assert!(plain("2026-10-14") && plain("2024_1"));
         assert!(!plain("../x") && !plain("") && !plain("a/b"));

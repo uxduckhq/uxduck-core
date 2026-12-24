@@ -1,0 +1,8 @@
+{
+  "square": "N53W005/77",
+  "dataset": "alos",
+  "release": "2026-10-14",
+  "geoid": "EGM96",
+  "missing": "offline",
+  "detail": "Not available offline: this place was never fetched"
+}

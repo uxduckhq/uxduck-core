@@ -152,6 +152,11 @@ pub struct DaemonCapabilities {
     /// as false, and neither is sent to it.
     #[serde(default)]
     pub terrain_polygons: bool,
+    /// It gives a map the terrain vehicles are sent and says what of it is
+    /// on this computer: `terrain/square` and `terrain/downloaded`. An
+    /// older daemon reads as false, and neither is sent to it.
+    #[serde(default)]
+    pub terrain_squares: bool,
     /// It keeps a marker's `shape`, `colour`, `dashed` and `outlineOnly`,
     /// and a building's look, `outline` and `heightM` (ADR-0052, ADR-0053).
     /// An older daemon ignores them and keeps a plain point.

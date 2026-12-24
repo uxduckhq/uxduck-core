@@ -66,6 +66,83 @@ pub struct TerrainAtResult {
     pub detail: Option<String>,
 }
 
+/// `terrain/square`: one square of a dataset, for a map to draw.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerrainSquareParams {
+    /// An eighth of a degree each way, named by its degree's south-west
+    /// corner, then its row from the north and its column from the west,
+    /// each 0 to 7: `N53W005/34`.
+    pub square: String,
+    /// The dataset to read; Settings › Terrain's default when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<TerrainDataset>,
+}
+
+/// A square's heights. With no `file` it is `sea`, or `missing` says why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerrainSquareResult {
+    pub square: String,
+    pub dataset: TerrainDataset,
+    /// The release answered from, such as `2026-10-14`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+    /// The geoid heights are above: `EGM96` (ALOS) or `EGM2008`
+    /// (Copernicus).
+    pub geoid: String,
+    /// The square's file as published, base64, checked against the signed
+    /// manifest: gzip around `UXDT`, the format (1), the unit in
+    /// decimetres, the rows and columns (`u16`), then the heights in that
+    /// unit as `i16`, row by row from the north-west, each the difference
+    /// from the one before it in its row (a row's first from the first of
+    /// the row above), wrapping, all little-endian. -32768 is no data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Sea all over, by the tile grid: every height is 0 m.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sea: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<TerrainMissing>,
+    /// Why, in words, when there are no heights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// `terrain/downloaded`: a view of the map, in degrees. `westDeg` is more
+/// than `eastDeg` for one across the antimeridian.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerrainDownloadedParams {
+    pub south_deg: f64,
+    pub west_deg: f64,
+    pub north_deg: f64,
+    pub east_deg: f64,
+    /// The dataset to look for; Settings › Terrain's default when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<TerrainDataset>,
+}
+
+/// Which squares of a view are on this computer, named as
+/// `terrain/square` names them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerrainDownloadedResult {
+    pub dataset: TerrainDataset,
+    /// The release they are of, such as `2026-10-14`. Files of an earlier
+    /// release are not used, so not counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+    pub squares: Vec<String>,
+    /// Squares known to have nothing to download, sea or no data, for a
+    /// view of at most 2,500 squares. The rest of the view is not on this
+    /// computer.
+    pub empty: Vec<String>,
+    /// Why it is not known what is here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TerrainCheckParams {
@@ -199,13 +276,18 @@ pub struct TerrainKeepAreaParams {
     pub enabled: Option<bool>,
 }
 
-/// What an area would take to keep, from the default dataset.
+/// What an area would take to keep, from every dataset areas are kept in.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TerrainAreaSize {
     pub chunks: u32,
     #[schemars(schema_with = "crate::safe::integer")]
     pub bytes: u64,
+    /// The bytes of those not on this computer yet; absent from an older
+    /// UXDuck.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "crate::safe::optional_integer")]
+    pub download_bytes: Option<u64>,
     /// Why the size is not known, such as being offline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -344,8 +426,13 @@ pub struct TerrainPutAsk {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TerrainAreasResult {
-    /// The dataset areas are kept from: the default.
+    /// The default dataset, in which every area is kept.
     pub dataset: TerrainDataset,
+    /// Every dataset areas are kept in: the default, and any chosen for a
+    /// vehicle, so an area works offline for each of them. Empty from an
+    /// older UXDuck, which keeps the default alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub datasets: Vec<TerrainDataset>,
     pub areas: Vec<TerrainAreaStatus>,
     /// When the bucket's manifest last verified, microseconds since 1970.
     #[serde(default, skip_serializing_if = "Option::is_none")]

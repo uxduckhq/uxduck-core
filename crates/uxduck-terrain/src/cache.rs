@@ -41,6 +41,9 @@ pub enum Order {
     Write { key: String, bytes: Vec<u8> },
     /// Remove every kept file under a prefix (a withdrawn release).
     Remove { prefix: String },
+    /// Name every kept file under a prefix; answered with
+    /// [`Arrived::Listed`]. Reads names only, and fetches nothing.
+    List { prefix: String },
 }
 
 /// Why a fetch failed.
@@ -64,6 +67,11 @@ pub enum Arrived {
     Fetched {
         key: String,
         result: Result<Vec<u8>, FetchError>,
+    },
+    /// The keys of the files kept under a prefix: none when nothing is.
+    Listed {
+        prefix: String,
+        result: Result<Vec<String>, String>,
     },
 }
 
@@ -102,6 +110,14 @@ enum Slot<T> {
     Failed { why: Unavailable, at_us: u64 },
 }
 
+/// A chunk in memory, with the checked file it was read from: a map draws
+/// from the file.
+#[derive(Debug)]
+struct Loaded {
+    chunk: Chunk,
+    file: Arc<[u8]>,
+}
+
 #[derive(Debug, Default)]
 struct Pair {
     manifest: Option<Vec<u8>>,
@@ -133,7 +149,7 @@ pub struct Terrain {
     last_try_us: Option<u64>,
     fetched: Fetch,
     cells: HashMap<String, Slot<Arc<CellIndex>>>,
-    chunks: HashMap<String, Slot<Arc<Chunk>>>,
+    chunks: HashMap<String, Slot<Arc<Loaded>>>,
     /// Ready chunks, oldest first, for eviction.
     loaded: VecDeque<String>,
     /// Chunks being kept for an area or a mission (S120), by path; never
@@ -143,6 +159,8 @@ pub struct Terrain {
     next_job: u64,
     pending_writes: HashMap<String, u32>,
     storage_errors: BTreeMap<String, String>,
+    /// The files on this computer, by release prefix, once asked for.
+    on_disk: HashMap<String, on_disk::Files>,
     orders: Vec<Order>,
     problems: Vec<Problem>,
     resolved_problems: Vec<String>,
@@ -171,6 +189,7 @@ impl Terrain {
             next_job: 0,
             pending_writes: HashMap::new(),
             storage_errors: BTreeMap::new(),
+            on_disk: HashMap::new(),
             orders: Vec::new(),
             problems: Vec::new(),
             resolved_problems: Vec::new(),
@@ -299,6 +318,7 @@ impl Terrain {
                     self.file_fetched(&key, result, now_us);
                 }
             }
+            Arrived::Listed { prefix, result } => self.listed(&prefix, result, now_us),
         }
     }
 
@@ -392,6 +412,7 @@ impl Terrain {
             self.cells.retain(|key, _| !key.starts_with(&prefix));
             self.chunks.retain(|key, _| !key.starts_with(&prefix));
             self.loaded.retain(|key| !key.starts_with(&prefix));
+            self.on_disk.remove(&prefix);
             self.orders.push(Order::Remove { prefix });
         }
         self.manifest = Some(Arc::new(manifest));
@@ -420,6 +441,7 @@ impl Terrain {
         match result {
             Ok(()) => {
                 self.storage_errors.remove(key);
+                self.now_on_disk(key);
                 if matches!(self.keeping.get(key), Some(Slot::Fetching)) {
                     self.keeping.insert(key.into(), Slot::Ready(size));
                 }
@@ -450,14 +472,15 @@ impl Terrain {
                 None => self.fetch(key, true),
             }
         } else if let Some(Slot::Reading) = self.chunks.get(key) {
-            match bytes.and_then(|b| self.check_chunk(key, &b).ok()) {
-                Some(chunk) => self.keep_chunk(key, chunk),
+            match bytes.and_then(|b| self.check_chunk(key, &b).ok().map(|chunk| (chunk, b))) {
+                Some((chunk, file)) => self.keep_chunk(key, chunk, file.into()),
                 None => self.fetch(key, false),
             }
         }
     }
 
     fn fetch(&mut self, key: &str, cell: bool) {
+        self.not_on_disk(key);
         if cell {
             fetching(&mut self.cells, key);
         } else {
@@ -481,7 +504,7 @@ impl Terrain {
                     })
                 } else {
                     self.check_chunk(key, &bytes)
-                        .map(|chunk| self.keep_chunk(key, chunk))
+                        .map(|chunk| self.keep_chunk(key, chunk, bytes.as_slice().into()))
                 };
                 match outcome {
                     Ok(()) => {
@@ -587,8 +610,9 @@ impl Terrain {
         Ok(chunk)
     }
 
-    fn keep_chunk(&mut self, key: &str, chunk: Chunk) {
-        self.chunks.insert(key.into(), Slot::Ready(Arc::new(chunk)));
+    fn keep_chunk(&mut self, key: &str, chunk: Chunk, file: Arc<[u8]>) {
+        self.chunks
+            .insert(key.into(), Slot::Ready(Arc::new(Loaded { chunk, file })));
         self.loaded.push_back(key.into());
         while self.loaded.len() > CHUNKS_IN_MEMORY {
             if let Some(old) = self.loaded.pop_front() {
@@ -596,6 +620,19 @@ impl Terrain {
                 self.chunks.remove(&old);
             }
         }
+    }
+
+    /// The manifest, or why there is none; `None` while it is on its way.
+    fn manifest_or_why(&self) -> Option<Result<Arc<Manifest>, Unavailable>> {
+        if let Some(manifest) = &self.manifest {
+            return Some(Ok(manifest.clone()));
+        }
+        (!self.loading()).then(|| {
+            Err(self
+                .manifest_error
+                .clone()
+                .unwrap_or(Unavailable::Failed("there is no terrain manifest".into())))
+        })
     }
 
     /// The ground at a point from a dataset's current release, or `None`
@@ -610,23 +647,13 @@ impl Terrain {
                 ground,
             })
         };
-        let Some(manifest) = self.manifest.clone() else {
-            if self.loading() {
-                return None;
-            }
-            let why = self
-                .manifest_error
-                .clone()
-                .unwrap_or(Unavailable::Failed("there is no terrain manifest".into()));
-            return answer(None, Err(why));
+        let manifest = match self.manifest_or_why()? {
+            Ok(manifest) => manifest,
+            Err(why) => return answer(None, Err(why)),
         };
-        let Some(release) = manifest.current(dataset) else {
-            return answer(
-                None,
-                Err(Unavailable::Failed(format!(
-                    "the manifest has no {dataset} release"
-                ))),
-            );
+        let release = match current(&manifest, dataset) {
+            Ok(release) => release,
+            Err(why) => return answer(None, Err(why)),
         };
         let needs = match lookup::ground(
             &View {
@@ -667,6 +694,13 @@ impl Terrain {
     }
 }
 
+/// A dataset's current release.
+fn current(manifest: &Manifest, dataset: Dataset) -> Result<&Release, Unavailable> {
+    manifest
+        .current(dataset)
+        .ok_or_else(|| Unavailable::Failed(format!("the manifest has no {dataset} release")))
+}
+
 fn fetching<T>(slots: &mut HashMap<String, Slot<T>>, key: &str) {
     if let Some(slot) = slots.get_mut(key) {
         *slot = Slot::Fetching;
@@ -704,7 +738,10 @@ fn want<T>(
 
 #[path = "keep.rs"]
 mod keep;
-pub use keep::JobStatus;
+pub use keep::{JobStatus, Size};
+#[path = "on_disk.rs"]
+mod on_disk;
+pub use on_disk::{Downloaded, Held, Square};
 
 /// Why this build answers no terrain.
 pub const NO_KEY: &str = "This build has no public key to check the terrain manifest with, so it answers no terrain heights";
@@ -746,7 +783,7 @@ impl Source for View<'_> {
             return Ok(None);
         }
         match self.terrain.chunks.get(&self.release.chunk_path(key)) {
-            Some(Slot::Ready(chunk)) => Ok(Some(chunk)),
+            Some(Slot::Ready(loaded)) => Ok(Some(&loaded.chunk)),
             _ => Err(Need::Chunk(key)),
         }
     }

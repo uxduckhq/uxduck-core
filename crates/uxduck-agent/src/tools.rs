@@ -199,6 +199,8 @@ pub const AGENT_METHODS: &[&str] = &[
     "terrain/check",
     "terrain/status",
     "terrain/vehicle",
+    // Which of it is on this computer already, so works offline.
+    "terrain/downloaded",
     // Areas kept offline (S120), polygons (ADR-0051 A5): listing and sizing
     // freely; keeping, changing or disabling one asks first.
     "terrain/areas",
@@ -318,6 +320,9 @@ pub const AGENT_METHODS: &[&str] = &[
 /// they cover every method, so a new one (a new setting's, say) must be
 /// placed in one or the other, and is not forgotten from MCP.
 pub const KEPT_FROM_AGENTS: &[&str] = &[
+    // A square's whole file of heights, for a map to draw. `terrain/at` has
+    // the height at a point.
+    "terrain/square",
     // Outlines waiting on the map, and the word on one, are the person's
     // (FB-177): the agent waits for that word in its own `place_area` call.
     "place/areas",
@@ -794,6 +799,7 @@ pub const DEFERRED_METHODS: &[&str] = &[
     "terrain/check",
     "terrain/status",
     "terrain/vehicle",
+    "terrain/downloaded",
     "terrain/areas",
     "terrain/areaSize",
     "terrain/keepArea",

@@ -62,6 +62,8 @@ pub(crate) struct TerrainState {
     pub(crate) seen: crate::terrain_vehicle::Seen,
     /// Areas written to vehicles' cards this session (S312).
     pub(crate) puts: crate::terrain_put::Puts,
+    /// Maps' requests waiting for squares or for what is on this computer.
+    pub(crate) squares: Vec<crate::terrain_squares::Waiting>,
 }
 
 pub(crate) struct MissingTerrain {
@@ -477,6 +479,7 @@ impl Engine {
                 None => self.terrain.waiting.push(w),
             }
         }
+        self.settle_terrain_squares();
         self.answer_vehicles(None);
         self.settle_terrain_checks();
         self.settle_keeping();

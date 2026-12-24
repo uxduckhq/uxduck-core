@@ -1,0 +1,4 @@
+{
+  "method": "terrain/downloaded",
+  "params": { "southDeg": 52.9, "westDeg": -4.3, "northDeg": 53.2, "eastDeg": -3.9 }
+}

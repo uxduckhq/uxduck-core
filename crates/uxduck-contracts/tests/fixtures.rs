@@ -89,6 +89,17 @@ fn an_older_host_does_not_claim_terrain_polygons() {
     assert!(!hello.capabilities.terrain_polygons);
 }
 
+#[test]
+fn an_older_host_does_not_claim_terrain_squares() {
+    let mut value = fixture("initialize.result.json");
+    value["capabilities"]
+        .as_object_mut()
+        .unwrap()
+        .remove("terrainSquares");
+    let hello: InitializeResult = serde_json::from_value(value).unwrap();
+    assert!(!hello.capabilities.terrain_squares);
+}
+
 /// A page from before polygons (0.13 and earlier) keeps and sizes areas as
 /// rectangles; they are refused, not kept as an area without corners.
 #[test]
@@ -953,6 +964,12 @@ fn check(name: &str) {
         }
         ("result", "terrain_at") => {
             round_trip::<uxduck_contracts::dto::terrain::TerrainAtResult>(name, &json);
+        }
+        ("result", "terrain_square") => {
+            round_trip::<uxduck_contracts::dto::terrain::TerrainSquareResult>(name, &json);
+        }
+        ("result", "terrain_downloaded") => {
+            round_trip::<uxduck_contracts::dto::terrain::TerrainDownloadedResult>(name, &json);
         }
         ("result", "terrain_check") => {
             round_trip::<uxduck_contracts::dto::terrain::TerrainCheckResult>(name, &json);

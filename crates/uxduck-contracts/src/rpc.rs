@@ -1943,6 +1943,17 @@ pub enum ClientRequest {
     /// Needs `read`. Result: `TerrainAtResult`.
     #[serde(rename = "terrain/at")]
     TerrainAt(crate::dto::terrain::TerrainAtParams),
+    /// One square of a dataset, an eighth of a degree each way, for a map
+    /// to draw what the autopilot is sent (ADR-0026 T6): its published file
+    /// once fetched, and kept from then on, or from what this computer
+    /// keeps when offline; says why when there is none. Needs `read`.
+    /// Result: `TerrainSquareResult`.
+    #[serde(rename = "terrain/square")]
+    TerrainSquare(crate::dto::terrain::TerrainSquareParams),
+    /// Which squares of a view are on this computer, so usable offline.
+    /// Fetches no terrain. Needs `read`. Result: `TerrainDownloadedResult`.
+    #[serde(rename = "terrain/downloaded")]
+    TerrainDownloaded(crate::dto::terrain::TerrainDownloadedParams),
     /// Asks a vehicle for its own terrain height (`TERRAIN_CHECK`, S119) at
     /// a point, or at home and under it, and compares it with what its
     /// dataset gives on its own grid: 2 m apart is a difference. Needs
@@ -1969,8 +1980,9 @@ pub enum ClientRequest {
     /// last checked. Needs `read`. Result: `TerrainAreasResult`.
     #[serde(rename = "terrain/areas")]
     TerrainAreas(Empty),
-    /// What keeping a polygon would take, from the default dataset: chunks
-    /// and bytes. Needs `read`. Result: `TerrainAreaSize`.
+    /// What keeping a polygon would take, from every dataset areas are kept
+    /// in: chunks, bytes, and those still to download. Needs `read`.
+    /// Result: `TerrainAreaSize`.
     #[serde(rename = "terrain/areaSize")]
     TerrainAreaSize(crate::dto::terrain::TerrainPolygon),
     /// Keeps a polygon's terrain on this computer for use offline, and
@@ -2636,7 +2648,7 @@ pub enum ClientRequest {
 
 impl ClientRequest {
     /// Every method name, for probing and for tests.
-    pub const METHODS: [&'static str; 450] = [
+    pub const METHODS: [&'static str; 452] = [
         "initialize",
         "trace/subscribe",
         "pairing/list",
@@ -2937,6 +2949,8 @@ impl ClientRequest {
         "setup/firmware",
         "setup/firmwareReleases",
         "terrain/at",
+        "terrain/square",
+        "terrain/downloaded",
         "terrain/check",
         "terrain/status",
         "terrain/vehicle",
@@ -3237,6 +3251,8 @@ impl ClientRequest {
             | Self::AccountSessions(_)
             | Self::AccountShared(_)
             | Self::TerrainAt(_)
+            | Self::TerrainSquare(_)
+            | Self::TerrainDownloaded(_)
             | Self::TerrainCheck(_)
             | Self::TerrainStatus(_)
             | Self::TerrainVehicle(_)
@@ -4145,6 +4161,8 @@ impl ClientRequest {
             | Self::FilesCancel(_)
             | Self::FilesSave(_)
             | Self::TerrainAt(_)
+            | Self::TerrainSquare(_)
+            | Self::TerrainDownloaded(_)
             | Self::TerrainAreas(_)
             | Self::TerrainAreaSize(_)
             | Self::TerrainKeepArea(_)

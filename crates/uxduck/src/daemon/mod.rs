@@ -939,6 +939,8 @@ async fn expire_approvals(engine: EngineHandle) {
                 e.review_power_saving();
                 // Zoom and focus stops owed to a camera (S416).
                 e.review_camera_drives();
+                // Offline areas' terrain that could not be fetched before.
+                e.retry_terrain_areas();
             })
             .await
             .is_err()

@@ -477,6 +477,9 @@ pub(crate) fn handle(
         request @ ClientRequest::TerrainAt(_) => {
             crate::terrain::handle(engine, connection, request, &granted)
         }
+        request @ (ClientRequest::TerrainSquare(_) | ClientRequest::TerrainDownloaded(_)) => {
+            crate::terrain_squares::handle(engine, request, &granted)
+        }
         request @ (ClientRequest::TerrainCheck(_) | ClientRequest::TerrainStatus(_)) => {
             crate::terrain_check::handle(engine, connection, request, &granted)
         }
@@ -2038,6 +2041,7 @@ fn initialize(
             terms: true,
             survey_planning: true,
             terrain_polygons: true,
+            terrain_squares: true,
             marker_shapes: true,
             raw_mission_numbers: true,
             ..engine.config.capabilities.clone()

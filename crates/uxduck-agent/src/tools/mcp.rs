@@ -75,6 +75,7 @@ pub fn annotations(method: &str) -> Value {
             | "terrain/check"
             | "terrain/status"
             | "terrain/vehicle"
+            | "terrain/downloaded"
             | "terrain/areas"
             | "terrain/areaSize"
             | "files/list"
@@ -240,6 +241,7 @@ pub fn output_schema(method: &str) -> Option<Value> {
         "terrain/areaSize" => schema::<dto::terrain::TerrainAreaSize>(),
         "terrain/areas" => schema::<dto::terrain::TerrainAreasResult>(),
         "terrain/at" => schema::<dto::terrain::TerrainAtResult>(),
+        "terrain/downloaded" => schema::<dto::terrain::TerrainDownloadedResult>(),
         "terrain/check" => schema::<dto::terrain::TerrainCheckResult>(),
         "terrain/status" => schema::<dto::terrain::TerrainStatusResult>(),
         "terrain/vehicle" | "terrain/putArea" => schema::<dto::terrain::VehicleTerrainResult>(),

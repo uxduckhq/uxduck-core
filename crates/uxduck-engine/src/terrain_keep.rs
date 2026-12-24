@@ -1,8 +1,9 @@
 //! Terrain kept offline, and for missions (S120, ADR-0026 T6).
 //!
 //! Areas are polygons kept in the daemon's settings (ADR-0051 A5) and, while
-//! enabled, fetched from the default dataset into the host's store (the data
-//! folder, or the browser's Origin Private File System for UXDuck Web); at
+//! enabled, fetched into the host's store (the data folder, or the browser's
+//! Origin Private File System for UXDuck Web) from the default dataset and
+//! any chosen for a vehicle, so an area works offline for each of them; at
 //! start they are checked again, which reads what is kept and fetches only
 //! what is missing. A disabled area is kept in the settings, not its terrain.
 //!
@@ -27,8 +28,9 @@ use uxduck_core::domain::mission::MissionItem;
 use uxduck_core::domain::plan::LatLon;
 use uxduck_core::domain::settings::TerrainArea;
 use uxduck_core::events::Change;
+use uxduck_terrain::cache::{JobStatus, Size};
 use uxduck_terrain::cover::{self, LEG_BUFFER_M, Polygon, PolygonProblem};
-use uxduck_terrain::{ChunkKey, Unavailable};
+use uxduck_terrain::{ChunkKey, Dataset, Unavailable};
 
 use crate::rpc::handlers::to_value;
 use crate::runtime::TransferOrder;
@@ -39,8 +41,8 @@ const TERRAIN_FRAMES: [u8; 2] = [10, 11];
 
 #[derive(Debug, Default)]
 pub(crate) struct Keeping {
-    /// Each area's job, by area id.
-    areas: BTreeMap<String, u64>,
+    /// Each area's jobs, one for each dataset it is kept in, by area id.
+    areas: BTreeMap<String, Vec<u64>>,
     /// `terrain/areaSize` requests waiting for cell indexes.
     sizes: Vec<(Reply, BTreeSet<ChunkKey>)>,
     /// Uploads waiting for their terrain.
@@ -97,6 +99,18 @@ fn area_dto(a: &TerrainArea) -> AreaDto {
             .collect(),
         enabled: a.enabled,
     }
+}
+
+/// An area's jobs as one: finished once each is, and `None` with none.
+fn together(jobs: impl Iterator<Item = JobStatus>) -> Option<JobStatus> {
+    jobs.reduce(|all, one| JobStatus {
+        total: all.total + one.total,
+        done: all.done + one.done,
+        failed: all.failed + one.failed,
+        bytes: all.bytes + one.bytes,
+        finished: all.finished && one.finished,
+        why: all.why.or(one.why),
+    })
 }
 
 fn mission_points(items: &[MissionItem]) -> Vec<(f64, f64)> {
@@ -236,31 +250,51 @@ impl Engine {
 
     /// Fetches what is missing of an area into the store.
     fn keep_area(&mut self, area: &TerrainArea) {
-        let dataset = crate::terrain::setting(self.state.settings.terrain_dataset);
+        let datasets = self.area_datasets();
         let now = self.clock.now_us();
         let Some(cache) = &mut self.terrain.cache else {
             return;
         };
-        if let Some(old) = self.terrain.keeping.areas.remove(&area.id) {
-            cache.forget_job(old);
-        }
+        let old = self.terrain.keeping.areas.remove(&area.id);
         // Areas are checked when kept, and rectangles kept before were valid.
         let keys = chunks_under(&area.points).unwrap_or_default();
-        let job = cache.keep(dataset, keys, now);
-        self.terrain.keeping.areas.insert(area.id.clone(), job);
+        let jobs = datasets
+            .into_iter()
+            .map(|dataset| cache.keep(dataset, keys.iter().copied(), now))
+            .collect();
+        for job in old.into_iter().flatten() {
+            cache.forget_job(job);
+        }
+        self.terrain.keeping.areas.insert(area.id.clone(), jobs);
+    }
+
+    /// The datasets areas are kept in: the default, and those chosen for
+    /// vehicles UXDuck has.
+    pub(crate) fn area_datasets(&self) -> BTreeSet<Dataset> {
+        let settings = &self.state.settings;
+        settings
+            .vehicle_terrain_datasets
+            .iter()
+            .filter(|(vehicle, _)| self.state.vehicles.contains_key(*vehicle))
+            .map(|(_, dataset)| *dataset)
+            .chain([settings.terrain_dataset])
+            .map(crate::terrain::setting)
+            .collect()
     }
 
     /// No longer keeps an area's terrain: what was fetched stays until it
     /// is needed no more.
     fn forget_area(&mut self, id: &str) {
-        if let Some(job) = self.terrain.keeping.areas.remove(id)
-            && let Some(cache) = &mut self.terrain.cache
-        {
-            cache.forget_job(job);
+        let jobs = self.terrain.keeping.areas.remove(id).unwrap_or_default();
+        if let Some(cache) = &mut self.terrain.cache {
+            for job in jobs {
+                cache.forget_job(job);
+            }
         }
     }
 
-    /// At start: every enabled area checked again, reading what is kept.
+    /// At start, and when the datasets areas are kept in change: every
+    /// enabled area checked again, reading what is kept.
     pub(crate) fn resume_terrain_areas(&mut self) {
         for area in self.state.settings.terrain_areas.clone() {
             if area.enabled {
@@ -269,56 +303,70 @@ impl Engine {
         }
     }
 
+    /// Tries again, as time passes, what offline areas and missions lack.
+    pub fn retry_terrain_areas(&mut self) {
+        let now = self.clock.now_us();
+        if let Some(cache) = &mut self.terrain.cache
+            && cache.retry_jobs(now)
+        {
+            self.terrain_flush();
+        }
+    }
+
     fn terrain_areas(&self) -> TerrainAreasResult {
         let cache = self.terrain.cache.as_ref();
-        let areas = self
-            .state
-            .settings
-            .terrain_areas
-            .iter()
-            .map(|area| {
-                let status = self
-                    .terrain
-                    .keeping
-                    .areas
-                    .get(&area.id)
-                    .and_then(|job| cache?.job(*job));
-                let (state, detail) = match &status {
-                    None if !area.enabled => (TerrainKeeping::Disabled, None),
-                    None => (
-                        TerrainKeeping::Incomplete,
-                        Some(crate::terrain::OFF.to_owned()),
-                    ),
-                    Some(s) if !s.finished => (TerrainKeeping::Fetching, None),
-                    Some(s) if s.failed == 0 => (TerrainKeeping::Kept, None),
-                    Some(s) => (
-                        TerrainKeeping::Incomplete,
-                        Some(match &s.why {
-                            Some(Unavailable::Offline) => {
-                                "not all of it could be fetched: there is no connection".to_owned()
-                            }
-                            Some(Unavailable::Failed(why)) => why.clone(),
-                            None => "not all of it could be fetched".to_owned(),
-                        }),
-                    ),
-                };
-                TerrainAreaStatus {
-                    area: area_dto(area),
-                    state,
-                    chunks: status
-                        .as_ref()
-                        .map_or(0, |s| u32::try_from(s.total).unwrap_or(u32::MAX)),
-                    done: status
-                        .as_ref()
-                        .map_or(0, |s| u32::try_from(s.done).unwrap_or(u32::MAX)),
-                    bytes: status.as_ref().map_or(0, |s| s.bytes),
-                    detail,
-                    vehicles: self.terrain_area_vehicles(&area.id),
-                }
-            })
-            .collect();
+        let areas =
+            self.state
+                .settings
+                .terrain_areas
+                .iter()
+                .map(|area| {
+                    let status =
+                        self.terrain.keeping.areas.get(&area.id).and_then(|jobs| {
+                            together(jobs.iter().filter_map(|job| cache?.job(*job)))
+                        });
+                    let (state, detail) = match &status {
+                        None if !area.enabled => (TerrainKeeping::Disabled, None),
+                        None => (
+                            TerrainKeeping::Incomplete,
+                            Some(crate::terrain::OFF.to_owned()),
+                        ),
+                        Some(s) if !s.finished => (TerrainKeeping::Fetching, None),
+                        Some(s) if s.failed == 0 => (TerrainKeeping::Kept, None),
+                        Some(s) => (
+                            TerrainKeeping::Incomplete,
+                            Some(match &s.why {
+                                Some(Unavailable::Offline) => {
+                                    "not all of it could be fetched: there is no connection"
+                                        .to_owned()
+                                }
+                                Some(Unavailable::Failed(why)) => why.clone(),
+                                None => "not all of it could be fetched".to_owned(),
+                            }),
+                        ),
+                    };
+                    TerrainAreaStatus {
+                        area: area_dto(area),
+                        state,
+                        chunks: status
+                            .as_ref()
+                            .map_or(0, |s| u32::try_from(s.total).unwrap_or(u32::MAX)),
+                        done: status
+                            .as_ref()
+                            .map_or(0, |s| u32::try_from(s.done).unwrap_or(u32::MAX)),
+                        bytes: status.as_ref().map_or(0, |s| s.bytes),
+                        detail,
+                        vehicles: self.terrain_area_vehicles(&area.id),
+                    }
+                })
+                .collect();
         TerrainAreasResult {
             dataset: self.state.settings.terrain_dataset.into(),
+            datasets: self
+                .area_datasets()
+                .into_iter()
+                .map(crate::terrain::wire)
+                .collect(),
             areas,
             manifest_checked_at_us: cache.and_then(uxduck_terrain::Terrain::checked_at_us),
         }
@@ -383,17 +431,21 @@ impl Engine {
         self.terrain_flush();
     }
 
-    /// Answers sizes whose cells came, sends uploads whose terrain is in,
-    /// and forgets missions' finished jobs.
-    pub(crate) fn settle_keeping(&mut self) {
-        let dataset = crate::terrain::setting(self.state.settings.terrain_dataset);
+    /// Answers the sizes whose cells came, in every dataset areas are kept in.
+    fn settle_sizes(&mut self) {
+        let datasets = self.area_datasets();
         let now = self.clock.now_us();
         let Some(cache) = &mut self.terrain.cache else {
             return;
         };
         let mut answered = Vec::new();
         self.terrain.keeping.sizes.retain_mut(|(reply, keys)| {
-            match cache.size(dataset, keys, now) {
+            // Each asked, so their cells are all on their way at once.
+            let sizes: Vec<_> = datasets
+                .iter()
+                .map(|dataset| cache.size(*dataset, keys, now))
+                .collect();
+            match sizes.into_iter().collect::<Option<Result<Vec<_>, _>>>() {
                 None if cache.loading() || cache.manifest().is_some() => true,
                 None => {
                     answered.push((
@@ -403,11 +455,51 @@ impl Engine {
                     false
                 }
                 Some(result) => {
-                    answered.push((reply.take(), result));
+                    let size = result.map(|sizes| {
+                        sizes.into_iter().fold(Size::default(), |all, one| Size {
+                            chunks: all.chunks + one.chunks,
+                            bytes: all.bytes + one.bytes,
+                            to_fetch: all.to_fetch + one.to_fetch,
+                        })
+                    });
+                    answered.push((reply.take(), size));
                     false
                 }
             }
         });
+        for (reply, result) in answered {
+            let Some((connection, request_id)) = reply else {
+                continue;
+            };
+            let size = match result {
+                Ok(size) => TerrainAreaSize {
+                    chunks: u32::try_from(size.chunks).unwrap_or(u32::MAX),
+                    bytes: size.bytes,
+                    download_bytes: Some(size.to_fetch),
+                    detail: None,
+                },
+                Err(why) => TerrainAreaSize {
+                    chunks: 0,
+                    bytes: 0,
+                    download_bytes: None,
+                    detail: Some(match why {
+                        Unavailable::Offline => "Its size is not known offline".to_owned(),
+                        Unavailable::Failed(why) => why,
+                    }),
+                },
+            };
+            let frame = serde_json::json!({ "jsonrpc": "2.0", "id": request_id, "result": size });
+            self.send(connection, &frame);
+        }
+    }
+
+    /// Answers sizes whose cells came, sends uploads whose terrain is in,
+    /// and forgets missions' finished jobs.
+    pub(crate) fn settle_keeping(&mut self) {
+        self.settle_sizes();
+        let Some(cache) = &mut self.terrain.cache else {
+            return;
+        };
         let mut ready = Vec::new();
         self.terrain.keeping.uploads.retain(|upload| {
             let done = cache.job(upload.job).is_none_or(|s| s.finished);
@@ -428,28 +520,6 @@ impl Engine {
             if let Some(job) = self.terrain.keeping.missions.remove(&vehicle) {
                 cache.forget_job(job);
             }
-        }
-        for (reply, result) in answered {
-            let Some((connection, request_id)) = reply else {
-                continue;
-            };
-            let size = match result {
-                Ok((chunks, bytes)) => TerrainAreaSize {
-                    chunks: u32::try_from(chunks).unwrap_or(u32::MAX),
-                    bytes,
-                    detail: None,
-                },
-                Err(why) => TerrainAreaSize {
-                    chunks: 0,
-                    bytes: 0,
-                    detail: Some(match why {
-                        Unavailable::Offline => "Its size is not known offline".to_owned(),
-                        Unavailable::Failed(why) => why,
-                    }),
-                },
-            };
-            let frame = serde_json::json!({ "jsonrpc": "2.0", "id": request_id, "result": size });
-            self.send(connection, &frame);
         }
         for order_id in ready {
             let Some(at) = self

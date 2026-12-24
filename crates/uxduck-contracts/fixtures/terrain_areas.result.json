@@ -1,5 +1,6 @@
 {
   "dataset": "alos",
+  "datasets": ["alos", "copernicus"],
   "areas": [
     {
       "area": {

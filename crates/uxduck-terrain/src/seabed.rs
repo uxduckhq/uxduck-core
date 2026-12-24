@@ -257,7 +257,7 @@ impl Seabed {
                 true
             }
             Arrived::Written { key, .. } => key.starts_with(PREFIX),
-            Arrived::Read { .. } => false,
+            Arrived::Read { .. } | Arrived::Listed { .. } => false,
         }
     }
 }

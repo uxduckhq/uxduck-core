@@ -4517,6 +4517,12 @@ export type ClientRequest = {
     method: 'terrain/at';
     params: TerrainAtParams;
 } | {
+    method: 'terrain/square';
+    params: TerrainSquareParams;
+} | {
+    method: 'terrain/downloaded';
+    params: TerrainDownloadedParams;
+} | {
     method: 'terrain/check';
     params: TerrainCheckParams;
 } | {
@@ -6509,6 +6515,12 @@ export type DaemonCapabilities = {
      * as false, and neither is sent to it.
      */
     terrainPolygons?: boolean;
+    /**
+     * It gives a map the terrain vehicles are sent and says what of it is
+     * on this computer: `terrain/square` and `terrain/downloaded`. An
+     * older daemon reads as false, and neither is sent to it.
+     */
+    terrainSquares?: boolean;
     /**
      * A mapping may leave roll, pitch or yaw unused (`InputMapping::unused`).
      */
@@ -20478,7 +20490,7 @@ export type TerrainArea = {
 };
 
 /**
- * What an area would take to keep, from the default dataset.
+ * What an area would take to keep, from every dataset areas are kept in.
  */
 export type TerrainAreaSize = {
     bytes: number;
@@ -20487,6 +20499,11 @@ export type TerrainAreaSize = {
      * Why the size is not known, such as being offline.
      */
     detail?: string | null;
+    /**
+     * The bytes of those not on this computer yet; absent from an older
+     * UXDuck.
+     */
+    downloadBytes?: number | null;
 };
 
 export type TerrainAreaStatus = {
@@ -20505,9 +20522,15 @@ export type TerrainAreaStatus = {
 export type TerrainAreasResult = {
     areas: Array<TerrainAreaStatus>;
     /**
-     * The dataset areas are kept from: the default.
+     * The default dataset, in which every area is kept.
      */
     dataset: TerrainDataset;
+    /**
+     * Every dataset areas are kept in: the default, and any chosen for a
+     * vehicle, so an area works offline for each of them. Empty from an
+     * older UXDuck, which keeps the default alone.
+     */
+    datasets?: Array<TerrainDataset>;
     /**
      * When the bucket's manifest last verified, microseconds since 1970.
      */
@@ -20603,6 +20626,45 @@ export type TerrainCheckResult = {
 export type TerrainDataset = 'alos' | 'copernicus';
 
 /**
+ * `terrain/downloaded`: a view of the map, in degrees. `westDeg` is more
+ * than `eastDeg` for one across the antimeridian.
+ */
+export type TerrainDownloadedParams = {
+    /**
+     * The dataset to look for; Settings › Terrain's default when absent.
+     */
+    dataset?: TerrainDataset | null;
+    eastDeg: number;
+    northDeg: number;
+    southDeg: number;
+    westDeg: number;
+};
+
+/**
+ * Which squares of a view are on this computer, named as
+ * `terrain/square` names them.
+ */
+export type TerrainDownloadedResult = {
+    dataset: TerrainDataset;
+    /**
+     * Why it is not known what is here.
+     */
+    detail?: string | null;
+    /**
+     * Squares known to have nothing to download, sea or no data, for a
+     * view of at most 2,500 squares. The rest of the view is not on this
+     * computer.
+     */
+    empty: Array<string>;
+    /**
+     * The release they are of, such as `2026-10-14`. Files of an earlier
+     * release are not used, so not counted.
+     */
+    release?: string | null;
+    squares: Array<string>;
+};
+
+/**
  * Keeps a new area, or changes one kept already by its `id`: its name,
  * corners, and whether it is enabled.
  */
@@ -20676,6 +20738,57 @@ export type TerrainPutAsk = {
  * How an area stands on a vehicle (ADR-0051 A8).
  */
 export type TerrainPutState = 'writing' | 'failed' | 'waiting' | 'written' | 'stale' | 'removing';
+
+/**
+ * `terrain/square`: one square of a dataset, for a map to draw.
+ */
+export type TerrainSquareParams = {
+    /**
+     * The dataset to read; Settings › Terrain's default when absent.
+     */
+    dataset?: TerrainDataset | null;
+    /**
+     * An eighth of a degree each way, named by its degree's south-west
+     * corner, then its row from the north and its column from the west,
+     * each 0 to 7: `N53W005/34`.
+     */
+    square: string;
+};
+
+/**
+ * A square's heights. With no `file` it is `sea`, or `missing` says why.
+ */
+export type TerrainSquareResult = {
+    dataset: TerrainDataset;
+    /**
+     * Why, in words, when there are no heights.
+     */
+    detail?: string | null;
+    /**
+     * The square's file as published, base64, checked against the signed
+     * manifest: gzip around `UXDT`, the format (1), the unit in
+     * decimetres, the rows and columns (`u16`), then the heights in that
+     * unit as `i16`, row by row from the north-west, each the difference
+     * from the one before it in its row (a row's first from the first of
+     * the row above), wrapping, all little-endian. -32768 is no data.
+     */
+    file?: string | null;
+    /**
+     * The geoid heights are above: `EGM96` (ALOS) or `EGM2008`
+     * (Copernicus).
+     */
+    geoid: string;
+    missing?: TerrainMissing | null;
+    /**
+     * The release answered from, such as `2026-10-14`.
+     */
+    release?: string | null;
+    /**
+     * Sea all over, by the tile grid: every height is 0 m.
+     */
+    sea?: boolean;
+    square: string;
+};
 
 export type TerrainStatusParams = {
     vehicleId: string;

@@ -125,6 +125,7 @@ pub mod terrain;
 mod terrain_check;
 mod terrain_keep;
 mod terrain_put;
+mod terrain_squares;
 mod terrain_vehicle;
 pub mod trace;
 pub mod traffic;

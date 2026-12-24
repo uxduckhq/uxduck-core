@@ -11,6 +11,7 @@
     "terms": true,
     "surveyPlanning": true,
     "terrainPolygons": true,
+    "terrainSquares": true,
     "markerShapes": true,
     "rawMissionNumbers": true
   },
