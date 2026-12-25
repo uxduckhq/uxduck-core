@@ -13467,10 +13467,9 @@ export type OperatorUpdateParams = {
      */
     inspectorPinned?: Array<string> | null;
     /**
-     * The language the operator reads UXDuck in, as a language tag such
-     * as `de` or `nb-NO`; `null` makes it none chosen. A tag that is not
-     * well formed is refused. One this build of the app does not have is
-     * kept, and the app says so and speaks English.
+     * The operator's display language, as a language tag such as `de` or
+     * `nb-NO`. `null` clears it. A malformed tag is refused. A tag this
+     * version has no translation for is stored, and the app is in English.
      */
     language?: string | null;
     /**

@@ -1607,11 +1607,10 @@ pub struct Operator {
     /// The marker that is them (ADR-0035 M12), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub me_marker_id: Option<String>,
-    /// The language they read UXDuck in (ADR-0071 L3), as a language tag
-    /// such as `de` or `nb-NO`. None until they choose one, when an app
-    /// speaks the first of its browser's languages that it has, else
-    /// English. Kept whether or not this build of the app has the
-    /// language: an app without it says so and speaks English.
+    /// The operator's display language (ADR-0071 L3), as a language tag such
+    /// as `de` or `nb-NO`. Without one, the app uses the first of the
+    /// browser's languages it has, else English. A tag this version has no
+    /// translation for is stored, and the app is in English.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     /// Their display settings as the app keeps them (C1): a JSON document
@@ -1714,12 +1713,12 @@ pub fn clean_language(tag: &str) -> Result<String, String> {
     let length = tag.chars().count();
     if length > MAX_LANGUAGE_TAG_CHARS {
         return Err(format!(
-            "UXDuck keeps a language tag of at most {MAX_LANGUAGE_TAG_CHARS} characters, since it goes to all of your computers, and this one is {length}"
+            "A language tag can have at most {MAX_LANGUAGE_TAG_CHARS} characters. This one has {length}"
         ));
     }
     if !is_language_tag(tag) {
         return Err(format!(
-            "“{tag}” is not a language tag. Send one such as de, uk or nb-NO, or null for none chosen"
+            "“{tag}” is not a language tag. Use one such as de, uk or nb-NO, or null to clear it"
         ));
     }
     Ok(tag.to_owned())
@@ -3059,7 +3058,7 @@ mod tests {
                 refused.contains("is not a language tag"),
                 "{tag}: {refused}"
             );
-            assert!(refused.contains("null for none chosen"), "{refused}");
+            assert!(refused.contains("null to clear it"), "{refused}");
         }
         // RFC 5646 asks for room for 35 at the least, and sets no longest.
         let long = "zh-Hant-TW-x-abcdefgh-abcdefgh-abcde";
@@ -3072,7 +3071,7 @@ mod tests {
         assert_eq!(clean_language(&longest), Ok(longest.clone()));
         assert_eq!(
             clean_language(&format!("{longest}c")).unwrap_err(),
-            "UXDuck keeps a language tag of at most 255 characters, since it goes to all of your computers, and this one is 256"
+            "A language tag can have at most 255 characters. This one has 256"
         );
     }
 
