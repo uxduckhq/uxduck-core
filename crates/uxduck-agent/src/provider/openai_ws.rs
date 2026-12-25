@@ -7,7 +7,15 @@ use futures::{
     stream::{self, BoxStream},
 };
 use serde_json::{Value, json};
-use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+use tokio_tungstenite::tungstenite::{
+    Message,
+    client::IntoClientRequest,
+    http::{HeaderValue, header::USER_AGENT},
+};
+
+/// The same User-Agent as the agent's HTTP requests, so the hosted model knows the app and version.
+const AGENT: HeaderValue =
+    HeaderValue::from_static(concat!("uxduck-agent/", env!("CARGO_PKG_VERSION")));
 
 pub fn respond(
     url: String,
@@ -24,6 +32,7 @@ pub fn respond(
                 .into_client_request()
                 .map_err(|e| ProviderError::Transport(e.to_string()))?;
             handshake.headers_mut().extend(headers.clone());
+            handshake.headers_mut().insert(USER_AGENT, AGENT);
             let (mut socket, _) = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
                 tokio_tungstenite::connect_async_with_config(
@@ -125,7 +134,8 @@ mod tests {
     async fn a_real_socket_delivers_steering_and_preserves_partial_usage() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let app=Router::new().route("/v1/responses",get(|ws:WebSocketUpgrade|async move {
+        let app=Router::new().route("/v1/responses",get(|headers:axum::http::HeaderMap,ws:WebSocketUpgrade|async move {
+            assert_eq!(headers["user-agent"],concat!("uxduck-agent/",env!("CARGO_PKG_VERSION")));
             ws.on_upgrade(|mut socket|async move {
                 let AxumMessage::Text(text)=socket.recv().await.unwrap().unwrap() else{panic!()};
                 let request:Value=serde_json::from_str(&text).unwrap();

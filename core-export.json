@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "b7067d2e5f5e152a424aea150f5436ed1f39e6aa",
+  "sourceCommit": "f86ee38e9548dc2077f45b045c124ee885744cb5",
   "licenseReady": true,
   "files": [
     {
@@ -161,7 +161,7 @@
     },
     {
       "path": "crates/uxduck-agent/src/provider/openai_ws.rs",
-      "sha256": "f2ac90150546750b1fc514e90fe603e10662c2e6a844cdbbbc3a529423e8428a",
+      "sha256": "596a51d107efdbf353cfbd7096cccdac20abc13fca30f96f047d78d4381721a2",
       "executable": false
     },
     {
