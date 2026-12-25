@@ -1,12 +1,12 @@
 ---
 title: Air traffic
-search: ADS-B air traffic near your drone
+search: ADS-B FLARM OGN air traffic near your drone
 order: 9.5
 group: Use your vehicle
-summary: See ADS-B aircraft near your vehicles, from a vehicle's receiver, a receiver on your network, or adsb.lol.
+summary: See nearby aircraft from ADS-B receivers, adsb.lol and FLARM via the Open Glider Network.
 ---
 
-Open **Airspace**, beside Telemetry. It lists every source of traffic with its switch, then aircraft near your vehicles, nearest first. Traffic helps you see; it is never complete.
+Open **Airspace**, beside Telemetry. It lists every source of traffic with its switch, then aircraft near your vehicles, nearest first. Traffic helps you see. It is never complete.
 
 To try it without a receiver, tick **Simulated aircraft nearby** in New simulation. Five made-up aircraft, named SIM…, fly around that simulated vehicle.
 
@@ -60,6 +60,18 @@ Plug an RTL-SDR stick with an antenna into the computer UXDuck Desktop runs on.
 2. In Airspace, choose **Add receiver** and **A USB receiver stick on this computer**. UXDuck starts readsb on the stick.
 
 If readsb is missing or the stick is unplugged, its row says so.
+
+## FLARM via Open Glider Network
+
+In UXDuck Desktop, open **Airspace** and turn on **FLARM via Open Glider Network**. It is off by default. You don’t need a receiver, an account or an API key.
+
+Each refresh, your computer asks `live.glidernet.org` directly for one rectangle covering the locations you selected and any vehicles covered by traffic alerts. The request reveals the approximate area to OGN, not your vehicle names. For a fixed site without a connected vehicle, add a ground location under **Traffic display and alerts**.
+
+Look for **FLARM via OGN** in Airspace and `OGN-` track numbers on the 2D map. These are temporary, not registrations. The feed does not confirm the altitude reference, so UXDuck shows the reported height as uncertain and never subtracts it from your vehicle’s altitude. Reports fade after 10 seconds and expire after 60 seconds, including the age OGN reports.
+
+This is an internet feed, not a FLARM collision warning receiver. Reports can be late or missing because of coverage, privacy choices and connectivity. An empty map never means the airspace is clear.
+
+Data: [Open Glider Network](https://www.glidernet.org/ogn-data-usage/) under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/). Respect device tracking privacy choices and do not redistribute OGN data older than 24 hours.
 
 ## adsb.lol
 

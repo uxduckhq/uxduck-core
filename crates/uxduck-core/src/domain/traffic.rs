@@ -4,8 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What kind of aircraft (ADS-B's emitter category, widened for FLARM,
-/// Remote ID and ships later).
+/// What kind of aircraft (ADS-B emitter category or equivalent).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TrafficCategory {
@@ -45,6 +44,7 @@ pub enum TrafficProtocol {
     Adsb,
     /// ADS-B on 978 MHz (UAT), in the USA.
     Uat,
+    Flarm,
 }
 
 /// Which altitude an aircraft reported.
@@ -62,7 +62,7 @@ pub enum AltitudeFrame {
 /// One aircraft as one source last heard it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrafficReport {
-    /// ICAO 24-bit address.
+    /// ICAO address for ADS-B/UAT, temporary OGN track number for FLARM.
     pub address: u32,
     pub callsign: Option<String>,
     pub squawk: Option<u16>,

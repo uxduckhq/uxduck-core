@@ -374,6 +374,58 @@ fn an_aircraft_two_vehicles_hear_is_one_aircraft_at_its_freshest() {
 }
 
 #[test]
+fn flarm_tracks_do_not_merge_with_icao_or_hide_as_our_own_aircraft() {
+    use uxduck_core::domain::parameter::ParamKind;
+    use uxduck_engine::transfers::Reported;
+
+    let (mut engine, clock) = engine();
+    let mut ui = join(&mut engine, "operator-ui");
+    two_vehicles(&mut engine, &mut ui);
+    call(
+        &mut engine,
+        &mut ui,
+        "vehicle/traffic",
+        json!({ "id": "alpha", "on": true }),
+    );
+    engine.parameter_reported(
+        "bravo",
+        Reported {
+            name: "ADSB_ICAO_ID".into(),
+            value: f64::from(0x00AB_CDEF_u32),
+            kind: ParamKind::Int32,
+        },
+        false,
+    );
+    at(&mut engine, "bravo", 51.5, -0.1, 600.0);
+    let now = clock.now();
+    engine.vehicle_traffic("alpha", aircraft(0x00AB_CDEF, 51.5, -0.1, now));
+    for address in [0x00AB_CDEF, 0xFAAB_CDEF] {
+        let mut glider = aircraft(address, 51.51, -0.1, now);
+        glider.protocol = TrafficProtocol::Flarm;
+        glider.altitude_frame = None;
+        engine.vehicle_traffic("alpha", glider);
+    }
+    let picture = status(&mut engine, &mut ui);
+    let aircraft = picture["aircraft"].as_array().unwrap();
+    assert_eq!(aircraft.len(), 3);
+    assert_eq!(aircraft[0]["own"], "address");
+    assert_eq!(aircraft[1]["address"], "OGN-00ABCDEF");
+    assert_eq!(aircraft[2]["address"], "OGN-FAABCDEF");
+    for glider in &aircraft[1..] {
+        assert_eq!(glider["protocol"], "flarm");
+        assert!(glider["own"].is_null());
+        assert!(glider["amslM"].is_null());
+        assert!(glider["ellipsoidM"].is_null());
+        assert!(
+            glider["alertVehicleIds"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("bravo"))
+        );
+    }
+}
+
+#[test]
 fn aircraft_turn_grey_after_ten_seconds_and_go_after_a_minute() {
     let (mut engine, clock) = engine();
     let mut ui = join(&mut engine, "operator-ui");

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "3400d4f3d425644528bfff0c0e4380d44c8bf8a5",
+  "sourceCommit": "b7067d2e5f5e152a424aea150f5436ed1f39e6aa",
   "licenseReady": true,
   "files": [
     {
@@ -6706,7 +6706,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/plugin.rs",
-      "sha256": "eba93fb32cd95a25265ce4c50618b74474da29dd8e78b5cd715b72ed7dc33d35",
+      "sha256": "aadb7813a5cbcbfc5291176d8c99806e09ef9d80c89585d5e9290390cd627f43",
       "executable": false
     },
     {
@@ -6801,7 +6801,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/traffic.rs",
-      "sha256": "72ac84da196d5c46d49b52ec1a35d57bd422b5a84c06009d69a0425437d51860",
+      "sha256": "bad62a9ce9ab74ca29ea4cad585caa9d557e53a691f20a7b47c0a1016d3201bd",
       "executable": false
     },
     {
@@ -7146,7 +7146,7 @@
     },
     {
       "path": "crates/uxduck-core/src/domain/traffic.rs",
-      "sha256": "17bf7a1004ebfba78c213beaafe0a082fe1b7ba43b21018813e843801eefd8f3",
+      "sha256": "73f796a659c2bce3e8f91ca5cccb31e7e67c6137b5d4d0493652b238102e8842",
       "executable": false
     },
     {
@@ -7621,7 +7621,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/plugins.rs",
-      "sha256": "8512070029eb1c8ef07bbbd5deb49bf11b125be8333e68f705a5e7cb1612c496",
+      "sha256": "b4497f98f8205d82154b163767f40fd4686da156385b7c1f3c4b62fc8483d415",
       "executable": false
     },
     {
@@ -8041,7 +8041,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/traffic.rs",
-      "sha256": "c10ece7c906fed6d04e5162cb8ad08494bc7158af0dbdd9394c2e3c56fdff6e3",
+      "sha256": "a4ba6dab491898438aec484713483b8e8645e0ce93ec9b97bc4cd01accc0c1b8",
       "executable": false
     },
     {
@@ -8216,7 +8216,7 @@
     },
     {
       "path": "crates/uxduck-engine/tests/traffic.rs",
-      "sha256": "fddc15c606cb49fa9bd6a44ac531d5b3802e24f9b66e4aeae4c2053194e2a92c",
+      "sha256": "e9b3519ab0dff97efba5ff18d142f807078505ec5f7d78f2511600ceb3c90485",
       "executable": false
     },
     {
@@ -9411,7 +9411,7 @@
     },
     {
       "path": "crates/uxduck/src/daemon/plugins.rs",
-      "sha256": "e6677cb45b5a309acbdea4545dc229895749ba0643de521c3e822a8bd8830049",
+      "sha256": "835300c47d363d630b21ae17976839a393c0158e8093b406be6d3fea99e57bf1",
       "executable": false
     },
     {
@@ -10136,7 +10136,7 @@
     },
     {
       "path": "docs/site/air-traffic.md",
-      "sha256": "1a3f8bfa4ecf794409deb97665ed183b9fb2fe608f23a697c521256c99bec49a",
+      "sha256": "e4e7862c9519574f7fab0d655a12e2a9f047e90c2092e7f6ef7fcc225916f4f7",
       "executable": false
     },
     {
@@ -10261,7 +10261,7 @@
     },
     {
       "path": "packages/protocol/src/generated/types.gen.ts",
-      "sha256": "a639f21c4dbc6b06b1903e8e2997ed2c0572d6ced4531cdf4ba8db29b8bb82c2",
+      "sha256": "0307c18e5fb4c36f74647d496463c7b90afefb816181c3b13e5b1c23daed7879",
       "executable": false
     },
     {
@@ -10321,7 +10321,7 @@
     },
     {
       "path": "plugins/README.md",
-      "sha256": "ed52c17386ec247ab7ba3abb1e7dc0308c04709b8402442bbe04b7d6cedd69d1",
+      "sha256": "8c6bba642db67a9559c066b41f1424483d6dbf465f6957082481e65864b4d3e2",
       "executable": false
     },
     {
@@ -10387,6 +10387,16 @@
     {
       "path": "plugins/home-distance/src/lib.rs",
       "sha256": "0a6b4a13e9693b5987ef4b9df5e317413f5447cc7758457ac93876583dd108d7",
+      "executable": false
+    },
+    {
+      "path": "plugins/ogn-ts/index.ts",
+      "sha256": "da6ee22d440311062126c15eb589264883df72152b3483b65c7ca799584764ed",
+      "executable": false
+    },
+    {
+      "path": "plugins/ogn-ts/plugin.json",
+      "sha256": "d0b93aa16be9680cd5406e1e817662a0eb521fd66eb952a18702e190a28eb45c",
       "executable": false
     },
     {

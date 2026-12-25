@@ -29,13 +29,14 @@ pub enum TrafficCategory {
 }
 
 /// How the aircraft's position reached its receiver: `adsb` on 1090 MHz,
-/// `uat` on 978 MHz.
+/// `uat` on 978 MHz, `flarm` from the Open Glider Network.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum TrafficProtocol {
     #[default]
     Adsb,
     Uat,
+    Flarm,
 }
 
 /// Reported height reference: pressure, GNSS above sea level (MAVLink),
@@ -52,7 +53,7 @@ pub enum TrafficAltitudeFrame {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TrafficAircraft {
-    /// Its ICAO 24-bit address, six hexadecimal digits in capitals.
+    /// Six uppercase ICAO hex digits or OGN- followed by eight temporary track ID hex digits.
     pub address: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callsign: Option<String>,
@@ -164,6 +165,7 @@ pub enum TrafficRefusalReason {
     Paused,
     /// An address that is not six hexadecimal digits (a plugin's).
     Address,
+    OgnAddress,
 }
 
 /// How many reports a source had refused, for one reason.

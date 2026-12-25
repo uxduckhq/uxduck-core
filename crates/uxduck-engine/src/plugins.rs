@@ -517,12 +517,10 @@ pub(crate) fn install_as(
     check_manifest(&manifest).map_err(|why| ApiError::new(ErrorKind::InvalidValue, why))?;
     // Installing again keeps it off if it was (S104); a plugin that starts
     // off waits for a person the first time (S171).
-    let enabled = engine
-        .state
-        .plugins
-        .get(&manifest.id)
-        .map_or(!manifest.starts_off, |p| p.enabled);
     let previous = engine.state.plugins.get(&manifest.id);
+    let enabled = previous
+        .filter(|p| !manifest.starts_off || (p.path == path && p.hosts == manifest.hosts))
+        .map_or(!manifest.starts_off, |p| p.enabled);
     let had_checks = previous.is_some_and(|p| !p.checks.is_empty());
     let checks_block = checks_block.or_else(|| {
         previous

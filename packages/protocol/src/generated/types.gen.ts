@@ -15659,7 +15659,7 @@ export type PluginTokenParams = {
  */
 export type PluginTraffic = {
     /**
-     * Its ICAO 24-bit address, six hexadecimal digits.
+     * Six hexadecimal ICAO digits for ADS-B/UAT, eight temporary OGN track ID hex digits for FLARM.
      */
     address: string;
     altitudeFrame?: TrafficAltitudeFrame | null;
@@ -21328,7 +21328,7 @@ export type TraceFrame = {
  */
 export type TrafficAircraft = {
     /**
-     * Its ICAO 24-bit address, six hexadecimal digits in capitals.
+     * Six uppercase ICAO hex digits or OGN- followed by eight temporary track ID hex digits.
      */
     address: string;
     alertVehicleIds?: Array<string>;
@@ -21438,9 +21438,9 @@ export type TrafficOwnMatch = 'address' | 'nearby';
 
 /**
  * How the aircraft's position reached its receiver: `adsb` on 1090 MHz,
- * `uat` on 978 MHz.
+ * `uat` on 978 MHz, `flarm` from the Open Glider Network.
  */
-export type TrafficProtocol = 'adsb' | 'uat';
+export type TrafficProtocol = 'adsb' | 'uat' | 'flarm';
 
 /**
  * A reference used by display filters and by the independent alert comparisons.
@@ -21466,7 +21466,7 @@ export type TrafficRefusal = {
 /**
  * Why a report was refused.
  */
-export type TrafficRefusalReason = 'position' | 'altitude' | 'jump' | 'too-many' | 'paused' | 'address';
+export type TrafficRefusalReason = 'ogn-address' | 'position' | 'altitude' | 'jump' | 'too-many' | 'paused' | 'address';
 
 export type TrafficRelative = {
     aboveM?: number | null;

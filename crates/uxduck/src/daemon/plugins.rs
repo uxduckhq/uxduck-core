@@ -221,6 +221,19 @@ const INCLUDED: &[(&str, &[(&str, &str)])] = &[
             ),
         ],
     ),
+    (
+        "ogn",
+        &[
+            (
+                "plugin.json",
+                include_str!("../../../../plugins/ogn-ts/plugin.json"),
+            ),
+            (
+                "index.ts",
+                include_str!("../../../../plugins/ogn-ts/index.ts"),
+            ),
+        ],
+    ),
 ];
 
 /// Writes UXDuck's own copy of each plugin it comes with into `into`, a
@@ -2158,6 +2171,79 @@ export function onFetched(input: { id: string; status?: number; body: string }) 
         assert_eq!(effects.traffic.len(), 1);
         assert_eq!(effects.traffic[0].address, "406bc1");
         assert_eq!(effects.traffic[0].latitude_deg, Some(51.4));
+    }
+
+    #[test]
+    fn ogn_is_opt_in_and_reads_flarm_without_disclosing_device_ids() {
+        use std::fmt::Write as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let written = write_included(dir.path());
+        let folder = written
+            .iter()
+            .find(|d| Path::new(d).ends_with("ogn"))
+            .unwrap();
+        let manifest = inspect(folder).unwrap();
+        assert!(manifest.starts_off && manifest.traffic_source);
+        assert_eq!(manifest.hosts, ["live.glidernet.org"]);
+        let (mut plugin, _) = load(&format!("{folder}/index.ts"), true).unwrap();
+        let now = wall_ms(Instant::now());
+        let started: Effects = effects(
+            &mut plugin,
+            "on_start",
+            &StartInput {
+                stored: serde_json::Map::new(),
+                now_ms: now,
+            },
+        )
+        .unwrap();
+        assert!(started.fetch.is_empty());
+        let ask: Effects = effects(&mut plugin, "on_tick", &serde_json::json!({
+            "nowMs": now,
+            "traffic": { "references": [{"latitudeDeg": 46.0, "longitudeDeg": 8.0}], "radiusM": 46300, "refreshS": 30 }
+        })).unwrap();
+        assert_eq!(ask.fetch.len(), 1);
+        let request = &ask.fetch[0];
+        assert!(
+            request
+                .url
+                .starts_with("https://live.glidernet.org/lxml.php?a=0&y=2&b=")
+        );
+        let mut markers = String::new();
+        for i in 1..=500 {
+            writeln!(
+                markers,
+                "<m a=\"46.1,8.1,A1,PRIVATE,812,14:50:00,2,42,72,0.3,1,Test,123456,{i:08x}\"/>"
+            )
+            .unwrap();
+        }
+        let answer: Effects = effects(
+            &mut plugin,
+            "on_fetched",
+            &FetchedInput {
+                id: request.id.clone(),
+                url: request.url.clone(),
+                now_ms: now + 500,
+                status: Some(200),
+                body: format!("<markers>\n{markers}</markers>"),
+                ..FetchedInput::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(answer.traffic.len(), 500);
+        let first = &answer.traffic[0];
+        assert_eq!(first.address, "00000001");
+        assert_eq!(
+            first.category,
+            uxduck_contracts::dto::traffic::TrafficCategory::Glider
+        );
+        assert_eq!(
+            first.protocol,
+            uxduck_contracts::dto::traffic::TrafficProtocol::Flarm
+        );
+        assert_eq!(first.seen_ago_s, Some(2.5));
+        assert!(first.altitude_frame.is_none() && first.callsign.is_none());
+        assert!(answer.store.is_empty());
     }
 
     /// The adsb.lol plugin UXDuck includes, loaded in the script host.

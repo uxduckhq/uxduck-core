@@ -219,7 +219,7 @@ pub struct FetchedInput {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginTraffic {
-    /// Its ICAO 24-bit address, six hexadecimal digits.
+    /// Six hexadecimal ICAO digits for ADS-B/UAT, eight temporary OGN track ID hex digits for FLARM.
     pub address: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callsign: Option<String>,

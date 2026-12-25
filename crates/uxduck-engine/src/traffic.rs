@@ -24,7 +24,9 @@ use uxduck_core::domain::link::{LinkKind, LinkStatus};
 use uxduck_core::domain::notification::{NotificationKind, NotificationState, Severity, Subject};
 use uxduck_core::domain::plugin::PluginStatus;
 use uxduck_core::domain::telemetry::AltitudeFrame as TelemetryFrame;
-use uxduck_core::domain::traffic::{AltitudeFrame, TrafficCategory, TrafficReport};
+use uxduck_core::domain::traffic::{
+    AltitudeFrame, TrafficCategory, TrafficProtocol as Protocol, TrafficReport,
+};
 
 use crate::commands::Raise;
 use crate::rpc::handlers::to_value;
@@ -89,12 +91,25 @@ struct Source {
     owner: Owner,
     /// How it says it is doing (a plugin's, S171).
     status: Option<PluginTrafficStatus>,
-    records: BTreeMap<u32, TrafficReport>,
+    records: BTreeMap<TrackId, TrafficReport>,
     last_heard_us: Option<u64>,
     refused: BTreeMap<Reason, u64>,
     window_start_us: u64,
     window_count: u32,
     paused_until_us: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum TrackId {
+    Icao(u32),
+    Ogn(u32),
+}
+
+fn track_id(report: &TrafficReport) -> TrackId {
+    match report.protocol {
+        Protocol::Adsb | Protocol::Uat => TrackId::Icao(report.address & 0x00FF_FFFF),
+        Protocol::Flarm => TrackId::Ogn(report.address),
+    }
 }
 
 fn alert_condition(vehicle_id: &str, address: &str) -> String {
@@ -160,7 +175,7 @@ impl Engine {
     }
 
     /// Aircraft a plugin reported (S170): each checked as a vehicle's are,
-    /// an address that is not six hexadecimal digits refused.
+    /// with addresses checked against their protocol.
     pub(crate) fn plugin_traffic(&mut self, plugin_id: &str, reports: Vec<PluginTraffic>) {
         if reports.is_empty() {
             return;
@@ -231,7 +246,7 @@ impl Engine {
         match checked {
             Err(reason) => *source.refused.entry(reason).or_default() += 1,
             Ok(report) => {
-                source.records.insert(report.address, report);
+                source.records.insert(track_id(&report), report);
             }
         }
         if resumed {
@@ -334,7 +349,7 @@ impl Engine {
     )]
     pub fn traffic_status(&self) -> TrafficStatus {
         let now = self.clock.now_us();
-        let mut merged: BTreeMap<u32, (&TrafficReport, Vec<String>)> = BTreeMap::new();
+        let mut merged: BTreeMap<TrackId, (&TrafficReport, Vec<String>)> = BTreeMap::new();
         for (id, source) in &self.traffic.sources {
             if source.paused_until_us.is_some() || !self.source_on(&source.owner) {
                 continue;
@@ -532,6 +547,24 @@ impl Engine {
                 });
             }
         }
+        for source in &mut sources {
+            if !source.on
+                && let Some(plugin) = source
+                    .plugin_id
+                    .as_ref()
+                    .and_then(|id| self.state.plugins.get(id))
+                && plugin.traffic_source
+            {
+                source.note.clone_from(&plugin.description);
+                source.problem = false;
+                source.credit = None;
+                source.aircraft = 0;
+                if source.state == TrafficSourceState::Hearing {
+                    source.state = TrafficSourceState::Quiet;
+                }
+            }
+        }
+        sources.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         TrafficStatus {
             aircraft,
             sources,
@@ -916,7 +949,9 @@ const NEARBY_UP_M: f64 = 15.0;
 
 /// Which of our vehicles an aircraft is, if it is one (S169, ADR-0034).
 fn own(report: &TrafficReport, ours: &[Ours]) -> Option<(String, TrafficOwnMatch)> {
-    let address = report.address & 0x00FF_FFFF;
+    let TrackId::Icao(address) = track_id(report) else {
+        return None;
+    };
     if let Some(vehicle) = ours.iter().find(|v| v.address == Some(address)) {
         return Some((vehicle.vehicle_id.clone(), TrafficOwnMatch::Address));
     }
@@ -937,10 +972,14 @@ fn own(report: &TrafficReport, ours: &[Ours]) -> Option<(String, TrafficOwnMatch
 /// A plugin's aircraft as a report (S170): heard `seenAgoS` before now.
 fn plugin_report(report: PluginTraffic, now_us: u64) -> Result<TrafficReport, Reason> {
     let hex = report.address.trim();
-    let address = (hex.len() == 6)
+    let (digits, reason) = match report.protocol {
+        TrafficProtocol::Adsb | TrafficProtocol::Uat => (6, Reason::Address),
+        TrafficProtocol::Flarm => (8, Reason::OgnAddress),
+    };
+    let address = (hex.len() == digits && hex.bytes().all(|b| b.is_ascii_hexdigit()))
         .then(|| u32::from_str_radix(hex, 16).ok())
         .flatten()
-        .ok_or(Reason::Address)?;
+        .ok_or(reason)?;
     let position = match (report.latitude_deg, report.longitude_deg) {
         (Some(lat), Some(lon)) => Some((lat, lon)),
         _ => None,
@@ -960,8 +999,9 @@ fn plugin_report(report: PluginTraffic, now_us: u64) -> Result<TrafficReport, Re
         squawk: report.squawk.as_deref().and_then(|s| s.trim().parse().ok()),
         category: core_category(report.category),
         protocol: match report.protocol {
-            TrafficProtocol::Adsb => uxduck_core::domain::traffic::TrafficProtocol::Adsb,
-            TrafficProtocol::Uat => uxduck_core::domain::traffic::TrafficProtocol::Uat,
+            TrafficProtocol::Adsb => Protocol::Adsb,
+            TrafficProtocol::Uat => Protocol::Uat,
+            TrafficProtocol::Flarm => Protocol::Flarm,
         },
         position,
         altitude_m: report.altitude_m,
@@ -1015,7 +1055,7 @@ fn refusal(source: &Source, report: &TrafficReport) -> Option<Reason> {
     {
         return Some(Reason::Altitude);
     }
-    match source.records.get(&report.address) {
+    match source.records.get(&track_id(report)) {
         Some(previous) => {
             if let (Some(from), Some(to)) = (previous.position, report.position) {
                 #[allow(
@@ -1046,13 +1086,17 @@ fn metres_between((lat1, lon1): (f64, f64), (lat2, lon2): (f64, f64)) -> f64 {
 
 fn aircraft(report: &TrafficReport, sources: Vec<String>, now_us: u64) -> TrafficAircraft {
     TrafficAircraft {
-        address: format!("{:06X}", report.address & 0x00FF_FFFF),
+        address: match track_id(report) {
+            TrackId::Icao(id) => format!("{id:06X}"),
+            TrackId::Ogn(id) => format!("OGN-{id:08X}"),
+        },
         callsign: report.callsign.clone(),
         squawk: report.squawk.map(|code| format!("{code:04}")),
         category: category(report.category),
         protocol: match report.protocol {
-            uxduck_core::domain::traffic::TrafficProtocol::Adsb => TrafficProtocol::Adsb,
-            uxduck_core::domain::traffic::TrafficProtocol::Uat => TrafficProtocol::Uat,
+            Protocol::Adsb => TrafficProtocol::Adsb,
+            Protocol::Uat => TrafficProtocol::Uat,
+            Protocol::Flarm => TrafficProtocol::Flarm,
         },
         latitude_deg: report.position.map(|(lat, _)| lat),
         longitude_deg: report.position.map(|(_, lon)| lon),
