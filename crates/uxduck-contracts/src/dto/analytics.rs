@@ -303,6 +303,14 @@ pub enum SettingName {
     Confirmations,
     /// Google's photorealistic 3D tiles in the 3D map, on or off for this browser (ADR-0014 M10).
     Photorealistic,
+    /// The language of the app (ADR-0071 L15).
+    Language,
+    /// The kind of vehicle Start flying simulates (ADR-0071 L15).
+    VehicleKind,
+    /// Where Start flying starts (ADR-0071 L15).
+    StartPlace,
+    /// How much someone has operated vehicles (ADR-0071 L15).
+    Experience,
 }
 
 /// One frame of an error's stack (ADR-0016 O13): a file within the app or

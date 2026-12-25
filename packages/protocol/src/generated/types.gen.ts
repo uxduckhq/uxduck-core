@@ -17673,7 +17673,7 @@ export type SettingLock = {
 /**
  * A setting that was changed; never its value.
  */
-export type SettingName = 'units' | 'coordinate_format' | 'basemap' | 'map_engine' | 'place_search' | 'usage_analytics' | 'conversations' | 'flight_data' | 'close_policy' | 'auto_delete' | 'altitude_frame' | 'video_recording' | 'video_reencoder' | 'agent_cameras' | 'shortcuts' | 'confirmations' | 'photorealistic';
+export type SettingName = 'units' | 'coordinate_format' | 'basemap' | 'map_engine' | 'place_search' | 'usage_analytics' | 'conversations' | 'flight_data' | 'close_policy' | 'auto_delete' | 'altitude_frame' | 'video_recording' | 'video_reencoder' | 'agent_cameras' | 'shortcuts' | 'confirmations' | 'photorealistic' | 'language' | 'vehicle_kind' | 'start_place' | 'experience';
 
 /**
  * The daemon's settings; one entity, id `daemon`.
