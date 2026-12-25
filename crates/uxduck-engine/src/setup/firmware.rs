@@ -42,11 +42,14 @@ use uxduck_core::domain::setup::{
     Setup, SetupKind, SetupRow, SetupStep, port_key, port_of,
 };
 use uxduck_core::domain::vehicle::{Presence, Vehicle};
+use uxduck_core::events::Change;
 use uxduck_mavlink::firmware::{BoardHint, Channel, FirmwareFile, Release, Releases, VehicleType};
 use uxduck_mavlink::usb_ids::{UsbKind, lookup};
 
 use super::{Order, actor, no_vehicle};
 use crate::rpc::handlers::to_value;
+use crate::rpc::vehicles::{has_default_name, serial_name};
+use crate::runtime::SerialPortInfo;
 use crate::{ConnectionId, Engine};
 
 /// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`, with 3: restart and stay in the
@@ -179,6 +182,8 @@ pub(crate) struct Install {
     /// Stopped before erasing, and why: it ends failed once the port has
     /// let go of the board.
     refused: Option<String>,
+    /// The serial ports there were as the new firmware started.
+    ports: Vec<SerialPortInfo>,
 }
 
 /// What the engine keeps about firmware beyond the journal.
@@ -911,6 +916,7 @@ pub(super) fn install(
             started_us: None,
             heard_us: None,
             refused: None,
+            ports: Vec::new(),
         },
     );
     if let Some(receipt_id) = receipt_id {
@@ -1087,6 +1093,7 @@ fn install_on_port(
             started_us: None,
             heard_us: None,
             refused: None,
+            ports: Vec::new(),
         },
     );
     engine.begin_install(&key);
@@ -1286,8 +1293,10 @@ impl Engine {
                 }
                 self.pause_link(&id, false);
                 let now = self.clock.now_us();
+                let ports = self.system.serial_ports();
                 if let Some(entry) = self.setup.firmware.installs.get_mut(&id) {
                     entry.started_us = Some(now);
+                    entry.ports = ports;
                 }
                 self.install_stage(&id, FirmwareStage::Reconnecting, 0, 0);
                 self.review_reconnect(&install.vehicle_id);
@@ -1347,6 +1356,57 @@ impl Engine {
             || now.saturating_sub(setup.updated_at_us) >= PROGRESS_EVERY_US;
         setup.updated_at_us = now;
         self.save_setup(setup, due, actor());
+    }
+
+    /// New firmware can give its board another USB identity, and a link
+    /// opens only the device it was added with. UXDuck installed this one, so
+    /// the link takes the identity of the board that came back: the one at a
+    /// port that was not there as the new firmware started.
+    fn follow_board(&mut self, vehicle_id: &str) {
+        let Some((_, install)) = self.install_of(vehicle_id) else {
+            return;
+        };
+        let Some(mut link) = self.state.links.get(&install.link_id).cloned() else {
+            return;
+        };
+        let unnamed = has_default_name(&link);
+        let LinkKind::Serial {
+            device,
+            usb: Some(own),
+            ..
+        } = &mut link.kind
+        else {
+            return;
+        };
+        let ports = self.system.serial_ports();
+        if ports
+            .iter()
+            .any(|p| p.usb.as_ref().is_some_and(|usb| own.is(usb)))
+        {
+            return;
+        }
+        let board = ports
+            .into_iter()
+            .filter(|p| !install.ports.contains(p))
+            .find_map(|p| {
+                let usb = p.usb?;
+                lookup(usb.vendor_id, usb.product_id)
+                    .is_none_or(|known| known.kind == UsbKind::FlightController)
+                    .then_some((p.device, usb))
+            });
+        let Some((at, usb)) = board else {
+            return;
+        };
+        *device = at;
+        *own = usb;
+        if unnamed {
+            link.name = serial_name(self, &link.kind, Some(&link.id));
+        }
+        link.version += 1;
+        self.commit_as(actor(), Change::LinkUpserted { link: link.clone() });
+        if !link.status.is_off() {
+            self.links.update(&link);
+        }
     }
 
     /// The vehicle was heard: an install reconnecting ends once it says
@@ -1410,6 +1470,7 @@ impl Engine {
             .map(|i| i.vehicle_id.clone())
             .collect();
         for vehicle_id in reconnecting {
+            self.follow_board(&vehicle_id);
             self.review_reconnect(&vehicle_id);
         }
         let orphaned: Vec<Setup> = self

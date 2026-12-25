@@ -39,10 +39,27 @@ pub struct Look {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Owned {
+    /// Serial devices by path: a link's with no USB identity, and one being
+    /// listened to for its baud rate.
     pub devices: Vec<String>,
-    pub usb: Vec<UsbId>,
+    /// The USB devices links were added with, and the path each had then.
+    pub usb: Vec<(UsbId, String)>,
     pub udp_ports: Vec<u16>,
     pub tcp: Vec<(String, u16)>,
+}
+
+impl Owned {
+    /// Whether the serial port `device`, with this USB identity, is a
+    /// link's or is being listened to. Another USB device where a link's
+    /// was is not: it may be another vehicle (maintainer, 2026-12-23).
+    #[must_use]
+    pub fn serial(&self, device: &str, usb: Option<&UsbId>) -> bool {
+        self.devices.iter().any(|d| d == device)
+            || self
+                .usb
+                .iter()
+                .any(|(own, path)| usb.map_or(path == device, |usb| own.is(usb)))
+    }
 }
 
 /// The daemon's probes (ADR-0015 L9, F13).
@@ -109,8 +126,8 @@ impl Engine {
         serial_device_key(&self.system.serial_device(device))
     }
 
-    /// Whether a link opens `device`, under any spelling, or the same USB
-    /// board.
+    /// Whether a link opens `device`: its own USB device, or with either
+    /// identity unknown the same path, under any spelling.
     pub(crate) fn same_device(&self, kind: &LinkKind, device: &str, usb: Option<&UsbId>) -> bool {
         let LinkKind::Serial {
             device: path,
@@ -120,13 +137,10 @@ impl Engine {
         else {
             return false;
         };
-        path == device
-            || self.device_key(path) == self.device_key(device)
-            || by.as_ref().zip(usb).is_some_and(|(by, usb)| {
-                by.vendor_id == usb.vendor_id
-                    && by.product_id == usb.product_id
-                    && (by.serial_number.is_none() || by.serial_number == usb.serial_number)
-            })
+        match by.as_ref().zip(usb) {
+            Some((by, usb)) => by.is(usb),
+            None => path == device || self.device_key(path) == self.device_key(device),
+        }
     }
 
     /// Starts listening to a serial device for its baud rate, answered
@@ -293,10 +307,10 @@ impl Engine {
         };
         for link in self.state.links.values() {
             match &link.kind {
-                LinkKind::Serial { device, usb, .. } => {
-                    owned.devices.push(device.clone());
-                    owned.usb.extend(usb.clone());
-                }
+                LinkKind::Serial { device, usb, .. } => match usb {
+                    Some(usb) => owned.usb.push((usb.clone(), device.clone())),
+                    None => owned.devices.push(device.clone()),
+                },
                 LinkKind::UdpListen { port, .. } => owned.udp_ports.push(*port),
                 LinkKind::TcpClient { host, port } => owned.tcp.push((host.clone(), *port)),
                 // Our own server: never probed as if it were SITL's.
@@ -447,13 +461,7 @@ impl Engine {
     /// A USB device appeared (F3): a known flight controller that no link
     /// owns gets "Flight controller plugged in" with Connect, once per plug.
     pub fn usb_plugged(&mut self, device: &str, usb: &UsbId, name: &str) {
-        let owned = self.owned();
-        let same = |u: &UsbId| {
-            u.vendor_id == usb.vendor_id
-                && u.product_id == usb.product_id
-                && (u.serial_number.is_none() || u.serial_number == usb.serial_number)
-        };
-        if owned.usb.iter().any(same) || owned.devices.iter().any(|d| d == device) {
+        if self.owned().serial(device, Some(usb)) {
             return;
         }
         self.raise(Raise {
@@ -472,6 +480,15 @@ impl Engine {
             condition: None,
             report: None,
         });
+    }
+
+    /// A known flight controller already plugged in when UXDuck started. It
+    /// was there to see, so nothing is said of it, unless it is where a
+    /// link's own device was: that link leaves it alone.
+    pub fn usb_there_at_start(&mut self, device: &str, usb: &UsbId, name: &str) {
+        if self.owned().usb.iter().any(|(_, path)| path == device) {
+            self.usb_plugged(device, usb, name);
+        }
     }
 
     pub(crate) fn stop_finding_for(&mut self, connection: ConnectionId) {

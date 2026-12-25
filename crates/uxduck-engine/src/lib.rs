@@ -650,6 +650,8 @@ pub struct Engine {
     /// Real vehicles first heard in this run and not identified yet: told
     /// as added once their UID shows they are new (FB-335).
     pub(crate) unidentified_new: BTreeSet<String>,
+    /// The earlier ids the data plane was last told (`LinkPort::known_ids`).
+    pub(crate) known_ids: Vec<String>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -829,6 +831,7 @@ impl Engine {
             sim_confirms: BTreeMap::new(),
             sim_battery_writes: BTreeSet::new(),
             unidentified_new: BTreeSet::new(),
+            known_ids: Vec::new(),
         };
         engine.started_us = engine.clock.now_us();
         engine
@@ -1105,6 +1108,12 @@ impl Engine {
         if endpoints_change {
             self.link_endpoints
                 .set(self.state.links.values().map(|link| &link.kind));
+        }
+        if matches!(
+            event.change,
+            Change::VehicleUpserted { .. } | Change::VehicleRemoved { .. }
+        ) {
+            self.tell_known_ids();
         }
         self.dialects_after(&event.change);
         self.gripper_after(&event.change);

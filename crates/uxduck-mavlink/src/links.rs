@@ -21,7 +21,7 @@ use tokio::sync::{mpsc, watch};
 
 mod udp;
 pub use udp::{NetworkChanges, RegistrationGate, udp_client_host};
-use uxduck_core::domain::link::UsbId;
+use uxduck_core::domain::link::{UsbId, serial_device_key};
 use uxduck_core::domain::link_failure::{LinkFailure, LinkFailureKind, LinkOperation};
 
 /// What a link reports.
@@ -497,21 +497,68 @@ fn built_in_and_empty(device: &str) -> bool {
     }
 }
 
-/// Where to open a serial link now: the port with its USB identity, wherever
-/// it enumerated, or else its configured path.
-fn resolve(device: &str, usb: Option<&UsbId>) -> String {
-    if let Some(usb) = usb
-        && let Some(found) = serial_ports().into_iter().find(|p| {
-            p.usb.as_ref().is_some_and(|id| {
-                id.vendor_id == usb.vendor_id
-                    && id.product_id == usb.product_id
-                    && (usb.serial_number.is_none() || id.serial_number == usb.serial_number)
-            })
-        })
+/// The device a serial path names, its file-system links followed: Linux's
+/// `/dev/serial/by-id/…` is `/dev/ttyACM0`.
+#[must_use]
+pub fn serial_device(device: &str) -> String {
+    if cfg!(unix)
+        && let Ok(path) = std::fs::canonicalize(device)
     {
-        return found.device;
+        return path.to_string_lossy().into_owned();
     }
     device.to_owned()
+}
+
+/// Where to open a serial link now: the port with its USB identity, wherever
+/// it enumerated, or else its configured path. Nowhere while another USB
+/// device has that path, such as another vehicle's flight controller on the
+/// same cable: a link opens only the device it was added with (ADR-0004,
+/// maintainer, 2026-12-23).
+fn resolve(device: &str, usb: Option<&UsbId>, ports: &[SerialPortInfo]) -> Option<String> {
+    let Some(own) = usb else {
+        return Some(device.to_owned());
+    };
+    let is_own = |port: &&SerialPortInfo| port.usb.as_ref().is_some_and(|usb| own.is(usb));
+    if let Some(found) = ports.iter().find(is_own) {
+        return Some(found.device.clone());
+    }
+    let key = serial_device_key(&serial_device(device));
+    let another = ports
+        .iter()
+        .any(|port| port.usb.is_some() && serial_device_key(&port.device) == key);
+    (!another).then(|| device.to_owned())
+}
+
+/// How long another USB device has a link's path before the link says so: a
+/// flight controller is its bootloader, another device, for a few seconds as
+/// it starts.
+const STARTING: Duration = Duration::from_secs(10);
+
+/// What a link says while its own USB device isn't connected and another has
+/// had its path for this long.
+fn another_device(device: &str, there_for: Duration) -> (String, LinkFailure) {
+    let failure = LinkFailure::device(
+        LinkFailureKind::DeviceMissing,
+        format!("another USB device is at {device}"),
+    );
+    let words = if there_for < STARTING {
+        failure.device_words(device)
+    } else {
+        format!(
+            "This link's USB device isn't connected. A different one is at {device} now, and each device needs its own link."
+        )
+    };
+    (words, failure)
+}
+
+/// What happened to a link's serial device. One added with its USB identity
+/// is found on any port, so when it is missing no other port is suggested:
+/// what is there is another device.
+fn device_words(failure: &LinkFailure, path: &str, usb: Option<&UsbId>) -> String {
+    if usb.is_some() && failure.kind == LinkFailureKind::DeviceMissing {
+        return failure.device_words(path);
+    }
+    crate::serial_access::words(failure, path)
 }
 
 /// Opens a serial device. A pseudo-terminal has no line speed, and macOS
@@ -617,8 +664,23 @@ pub fn serial(device: String, baud: u32, usb: Option<UsbId>, events: Events) -> 
         .spawn(move || {
             // Reported once per reason, not once a second while unplugged.
             let mut last_down: Option<String> = None;
+            // Since when another USB device has had the link's path.
+            let mut another: Option<std::time::Instant> = None;
             while !stopped.load(Ordering::Relaxed) {
-                let path = resolve(&device, usb.as_ref());
+                let ports = if usb.is_some() {
+                    serial_ports()
+                } else {
+                    Vec::new()
+                };
+                let Some(path) = resolve(&device, usb.as_ref(), &ports) else {
+                    let since = another.get_or_insert_with(std::time::Instant::now);
+                    let (words, failure) = another_device(&device, since.elapsed());
+                    report_down(&events, &mut last_down, words, Some(failure), &stopped);
+                    while outgoing.try_recv().is_ok() {}
+                    std::thread::sleep(SERIAL_RETRY);
+                    continue;
+                };
+                another = None;
                 match open_serial(&path, baud) {
                     Ok(mut port) => {
                         last_down = None;
@@ -636,10 +698,7 @@ pub fn serial(device: String, baud: u32, usb: Option<UsbId>, events: Events) -> 
                                 }
                             }
                             if let Some(failure) = failed {
-                                break (
-                                    crate::serial_access::words(&failure, &path),
-                                    Some(failure),
-                                );
+                                break (device_words(&failure, &path, usb.as_ref()), Some(failure));
                             }
                             if let Some(event) = pending.take() {
                                 match events.0.try_send(event) {
@@ -668,7 +727,7 @@ pub fn serial(device: String, baud: u32, usb: Option<UsbId>, events: Events) -> 
                                 Err(error) => {
                                     let failure = io_failure(&error);
                                     break (
-                                        crate::serial_access::words(&failure, &path),
+                                        device_words(&failure, &path, usb.as_ref()),
                                         Some(failure),
                                     );
                                 }
@@ -682,7 +741,7 @@ pub fn serial(device: String, baud: u32, usb: Option<UsbId>, events: Events) -> 
                         report_down(
                             &events,
                             &mut last_down,
-                            crate::serial_access::words(&failure, &path),
+                            device_words(&failure, &path, usb.as_ref()),
                             Some(failure),
                             &stopped,
                         );
@@ -715,6 +774,74 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use super::*;
+
+    fn flight_controller(device: &str, serial_number: &str) -> SerialPortInfo {
+        SerialPortInfo {
+            device: device.into(),
+            usb: Some(UsbId {
+                vendor_id: 0x1209,
+                product_id: 0x5740,
+                serial_number: Some(serial_number.into()),
+            }),
+            description: None,
+        }
+    }
+
+    /// Another vehicle's flight controller on the same cable gets the port
+    /// name the last one had, and a link opened it as its own (maintainer,
+    /// 2026-12-23).
+    #[test]
+    fn a_serial_link_opens_only_the_usb_device_it_was_added_with() {
+        let own = flight_controller("/dev/ttyACM0", "A").usb;
+        let at = |device: &str, ports: &[SerialPortInfo]| resolve(device, own.as_ref(), ports);
+        let a = flight_controller("/dev/ttyACM0", "A");
+        let b = flight_controller("/dev/ttyACM0", "B");
+        assert_eq!(
+            at("/dev/ttyACM0", std::slice::from_ref(&a)).as_deref(),
+            Some("/dev/ttyACM0")
+        );
+        assert_eq!(
+            at(
+                "/dev/ttyACM0",
+                &[b.clone(), flight_controller("/dev/ttyACM1", "A")]
+            )
+            .as_deref(),
+            Some("/dev/ttyACM1"),
+            "its own, wherever it is now"
+        );
+        assert_eq!(at("/dev/ttyACM0", std::slice::from_ref(&b)), None);
+        assert_eq!(
+            at(
+                "/dev/tty.usbmodem1101",
+                &[flight_controller("/dev/cu.usbmodem1101", "B")]
+            ),
+            None,
+            "macOS's other name for the same port"
+        );
+
+        // Gone, or a port the system says nothing of, the path is opened,
+        // which says why when it can't be.
+        assert_eq!(at("/dev/ttyACM0", &[]).as_deref(), Some("/dev/ttyACM0"));
+        let unknown = SerialPortInfo {
+            usb: None,
+            ..a.clone()
+        };
+        assert_eq!(
+            at("/dev/ttyACM0", &[unknown]).as_deref(),
+            Some("/dev/ttyACM0")
+        );
+        // A link given only a path opens what is there.
+        assert_eq!(
+            resolve("/dev/ttyACM0", None, &[b]).as_deref(),
+            Some("/dev/ttyACM0")
+        );
+        let (starting, failure) = another_device("/dev/ttyACM0", Duration::from_secs(1));
+        assert_eq!(starting, failure.device_words("/dev/ttyACM0"));
+        assert_eq!(
+            another_device("/dev/ttyACM0", STARTING).0,
+            "This link's USB device isn't connected. A different one is at /dev/ttyACM0 now, and each device needs its own link."
+        );
+    }
 
     /// FB-267: the serial library's `NoDevice` drops the system's code,
     /// so on Windows the words cover a port that isn't there, one another

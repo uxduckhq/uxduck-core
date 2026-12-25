@@ -233,20 +233,10 @@ fn serial_round(look: &Look) -> Vec<Find> {
     let mut finds = Vec::new();
     let mut probes = Vec::new();
     for port in uxduck_mavlink::links::serial_ports() {
-        if look.owned.devices.contains(&port.device) {
+        if look.owned.serial(&port.device, port.usb.as_ref()) {
             continue;
         }
         let usb = port.usb.clone();
-        let owned_usb = usb.as_ref().is_some_and(|u| {
-            look.owned.usb.iter().any(|o| {
-                o.vendor_id == u.vendor_id
-                    && o.product_id == u.product_id
-                    && (o.serial_number.is_none() || o.serial_number == u.serial_number)
-            })
-        });
-        if owned_usb {
-            continue;
-        }
         let known = usb.as_ref().and_then(|u| lookup(u.vendor_id, u.product_id));
         let id = format!("serial:{}", port.device);
         let mut base = find(
@@ -519,7 +509,7 @@ fn sweep(gcs: u8) -> Vec<Find> {
 
 /// Watches USB serial devices come and go (F2, F3): a known flight
 /// controller plugged in is announced; devices already there at start are
-/// not.
+/// not, but for one where a link's own device was.
 pub fn watch_usb(engine: EngineHandle) {
     let spawned = std::thread::Builder::new()
         .name("usb-watch".into())
@@ -530,15 +520,23 @@ pub fn watch_usb(engine: EngineHandle) {
                     .filter_map(|p| Some((p.device, p.usb?)))
                     .collect()
             };
+            let board = |usb: &UsbId| {
+                lookup(usb.vendor_id, usb.product_id)
+                    .filter(|k| k.kind == UsbKind::FlightController)
+                    .map(|k| k.name)
+            };
             let mut known = devices();
+            for (device, usb) in known.clone() {
+                if let Some(name) = board(&usb) {
+                    engine.post(move |e| e.usb_there_at_start(&device, &usb, name));
+                }
+            }
             loop {
                 std::thread::sleep(Duration::from_secs(2));
                 let now = devices();
                 for (device, usb) in now.iter().filter(|d| !known.contains(d)) {
-                    if let Some(board) = lookup(usb.vendor_id, usb.product_id)
-                        .filter(|k| k.kind == UsbKind::FlightController)
-                    {
-                        let (device, usb, name) = (device.clone(), usb.clone(), board.name);
+                    if let Some(name) = board(usb) {
+                        let (device, usb) = (device.clone(), usb.clone());
                         engine.post(move |e| e.usb_plugged(&device, &usb, name));
                     }
                 }

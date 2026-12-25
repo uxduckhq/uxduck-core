@@ -49,6 +49,8 @@ enum Command {
     Route(String, Option<ControlRoute>),
     /// UXDuck's ground station heartbeat to a vehicle, on or withheld (S81).
     GroundHeartbeat(String, bool),
+    /// The ids identified vehicles went by before their UID came.
+    KnownIds(Vec<String>),
     /// The system id UXDuck sends as, from its settings.
     GcsSystemId(u8),
     /// `SETUP_SIGNING` to a vehicle (ADR-0004 G5, G7): the key it signs
@@ -118,6 +120,9 @@ impl LinkPort for LinkChannel {
     }
     fn route_controller(&mut self, controller_id: &str, route: Option<ControlRoute>) {
         let _ = self.0.send(Command::Route(controller_id.to_owned(), route));
+    }
+    fn known_ids(&mut self, ids: &[String]) {
+        let _ = self.0.send(Command::KnownIds(ids.to_vec()));
     }
     fn connection_order(&mut self, order: &[String]) {
         let _ = self.0.send(Command::ConnectionOrder(order.to_vec()));
@@ -630,7 +635,7 @@ pub fn start(
                     Some(Command::Open(link)) => plane.open(link, &events).await,
                     Some(Command::Close(link_id)) => {
                         plane.close(&link_id).await;
-                        plane.session.remove_link(&link_id);
+                        plane.session.close_link(&link_id);
                     }
                     Some(Command::Update(link)) => plane.update(link, &events).await,
                     Some(Command::Order(order)) => {
@@ -681,6 +686,7 @@ pub fn start(
                         }
                         plane.refresh_registration();
                     }
+                    Some(Command::KnownIds(ids)) => plane.session.set_known(ids),
                     Some(Command::ConnectionOrder(order)) => {
                         plane.session.set_connection_order(order);
                         let effects = plane.session.tick(SystemClock.now_us());

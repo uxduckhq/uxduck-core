@@ -972,12 +972,7 @@ impl System for Host {
     }
 
     fn serial_device(&self, device: &str) -> String {
-        if cfg!(unix)
-            && let Ok(path) = std::fs::canonicalize(device)
-        {
-            return path.to_string_lossy().into_owned();
-        }
-        device.to_owned()
+        uxduck_mavlink::links::serial_device(device)
     }
 
     fn power_saving(&self) -> Option<PowerSaving> {

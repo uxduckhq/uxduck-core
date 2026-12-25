@@ -24,7 +24,8 @@ pub enum LinkKind {
     /// Listens on a UDP port; every source address is a peer.
     UdpListen { host: String, port: u16 },
     /// A serial device, such as an autopilot on USB or a telemetry radio.
-    /// With `usb`, it is found by that identity rather than by path.
+    /// With `usb`, it is found by that identity rather than by path, and
+    /// another USB device at that path is left alone.
     Serial {
         device: String,
         baud: u32,
@@ -558,7 +559,9 @@ pub enum LaunchStage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkAddParams {
-    /// Defaults to a description of the kind, such as "UDP 15010".
+    /// The link's own name, never a vehicle's: `vehicle/save` names a
+    /// vehicle once it is heard. Defaults to a description of the kind, such
+    /// as "UDP 15010".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub kind: LinkKind,
@@ -610,7 +613,8 @@ pub struct LinkAddParams {
 #[serde(rename_all = "camelCase")]
 pub struct LinkUpdateParams {
     pub id: String,
-    /// Empty for the default name of its kind, such as "UDP 15010".
+    /// The link's own name, never a vehicle's (`vehicle/save`). Empty for
+    /// the default name of its kind, such as "UDP 15010".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

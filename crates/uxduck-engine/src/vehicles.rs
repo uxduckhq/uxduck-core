@@ -309,7 +309,7 @@ impl Engine {
     /// and whether it was saved or dismissed.
     #[allow(clippy::too_many_lines, reason = "a new record is one line per field")]
     pub fn vehicle_observed(&mut self, seen: Observation) {
-        if self.closed_before(&seen.link_id) {
+        if self.closed_before(&seen.link_id) || self.may_be_another(&seen) {
             return;
         }
         if seen.presence != Presence::Offline {
@@ -638,6 +638,37 @@ impl Engine {
         }
     }
 
+    /// Whether what is heard has only the earlier id of a vehicle whose UID
+    /// is known: that of the address it was heard at, where another may be
+    /// plugged in now (maintainer, 2026-12-23). The data plane tells of one
+    /// once it knows which it is, so this is a report from before it was told
+    /// the id (`LinkPort::known_ids`). A simulation's link runs one vehicle,
+    /// which is itself.
+    fn may_be_another(&self, seen: &Observation) -> bool {
+        seen.uid.is_none()
+            && self
+                .state
+                .links
+                .get(&seen.link_id)
+                .is_none_or(|link| !link.kind.is_simulator())
+            && self.known_ids.contains(&seen.id)
+    }
+
+    /// Keeps the data plane told of the ids identified vehicles went by.
+    pub(crate) fn tell_known_ids(&mut self) {
+        let ids: Vec<String> = self
+            .state
+            .vehicles
+            .values()
+            .filter(|v| v.uid.is_some() && !v.replay)
+            .flat_map(|v| v.aliases.iter().cloned())
+            .collect();
+        if ids != self.known_ids {
+            self.links.known_ids(&ids);
+            self.known_ids = ids;
+        }
+    }
+
     /// The lasting record that already knows `id` as an earlier one, noted
     /// as heard provisionally (`heard_provisionally`) until heard by its
     /// lasting id.
@@ -918,6 +949,7 @@ impl Engine {
         }
         self.cameras_unheard();
         self.gimbals_unheard();
+        self.tell_known_ids();
         // Who UXDuck is on MAVLink, before anything is sent.
         self.links.gcs_system_id(self.state.settings.gcs_system_id);
         self.links

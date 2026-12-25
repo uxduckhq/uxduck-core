@@ -3,7 +3,7 @@ use super::{
     REORDERING_MS, Session, files, part_effect, presence_at,
 };
 use std::collections::BTreeSet;
-use uxduck_core::domain::link::{Link, LinkPolicy};
+use uxduck_core::domain::link::{Link, LinkKind, LinkPolicy};
 use uxduck_core::domain::vehicle::{RouteHold, VehicleConnections, VehicleRoute};
 
 use crate::link_health::Uplink;
@@ -26,6 +26,9 @@ pub(super) struct Routing {
     health: BTreeMap<Address, uxduck_core::domain::telemetry::LinkHealth>,
     uplink: BTreeMap<Address, Uplink>,
     published: BTreeMap<String, Observation>,
+    /// What is said of a vehicle taken off its address, before what is
+    /// heard there now.
+    pub parted: Vec<Effect>,
     epochs: BTreeMap<String, u64>,
     reasons: BTreeMap<String, String>,
     /// Per-vehicle timestamps, never sequence numbers from different channels.
@@ -109,12 +112,27 @@ impl Session {
         if link.status.is_off() || link.kind.is_forward() {
             self.routing.unavailable.insert(link.id.clone());
         }
+        if matches!(link.kind, LinkKind::Serial { .. }) {
+            self.serial.insert(link.id.clone());
+        } else {
+            self.serial.remove(&link.id);
+        }
     }
 
     /// Invalidate the old socket's evidence, without forgetting the vehicle
     /// or its unavailable alternatives. A new generation needs fresh traffic.
     pub fn transport_lost(&mut self, link_id: &str, now_us: u64) -> Vec<Effect> {
         self.routing.unavailable.insert(link_id.to_owned());
+        // One that never said which vehicle it is was never told of.
+        let unsaid: Vec<Address> = self
+            .vehicles
+            .iter()
+            .filter(|(key, v)| key.0 == link_id && v.unplaced.is_some())
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in unsaid {
+            self.leave(&key);
+        }
         for (key, vehicle) in &mut self.vehicles {
             if key.0 == link_id {
                 vehicle.observation.last_heartbeat_us = 0;
@@ -213,13 +231,15 @@ impl Session {
     /// Where a command goes: the selected route, else, for a vehicle no
     /// route reaches now, the usable address it was last heard on, so a
     /// command sent without a recent heartbeat, such as RTL, still goes out.
+    /// Nothing goes to one that has still to say which vehicle it is.
     pub(super) fn command_address(&self, vehicle_id: &str) -> Option<Address> {
         self.find(vehicle_id).or_else(|| {
             self.vehicles
                 .iter()
                 .filter(|(_, v)| {
-                    v.observation.id == vehicle_id
-                        || v.observation.aliases.iter().any(|a| a == vehicle_id)
+                    v.unplaced.is_none()
+                        && (v.observation.id == vehicle_id
+                            || v.observation.aliases.iter().any(|a| a == vehicle_id))
                 })
                 .max_by_key(|(key, v)| {
                     (
@@ -331,12 +351,15 @@ impl Session {
             })
             .collect::<BTreeSet<_>>();
         effects.retain(|effect| !matches!(effect, Effect::Vehicle(_)));
+        effects.splice(0..0, std::mem::take(&mut self.routing.parted));
         let mut grouped: BTreeMap<String, Vec<Address>> = BTreeMap::new();
         for (key, vehicle) in &self.vehicles {
-            grouped
-                .entry(vehicle.observation.id.clone())
-                .or_default()
-                .push(key.clone());
+            if vehicle.unplaced.is_none() {
+                grouped
+                    .entry(vehicle.observation.id.clone())
+                    .or_default()
+                    .push(key.clone());
+            }
         }
         self.routing
             .command

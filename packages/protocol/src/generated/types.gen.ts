@@ -11395,7 +11395,9 @@ export type LinkAddParams = {
     keepAlive?: boolean;
     kind: LinkKind;
     /**
-     * Defaults to a description of the kind, such as "UDP 15010".
+     * The link's own name, never a vehicle's: `vehicle/save` names a
+     * vehicle once it is heard. Defaults to a description of the kind, such
+     * as "UDP 15010".
      */
     name?: string | null;
     policy?: LinkPolicy | null;
@@ -11700,7 +11702,8 @@ export type LinkUpdateParams = {
     keepAlive?: boolean | null;
     kind?: LinkKind | null;
     /**
-     * Empty for the default name of its kind, such as "UDP 15010".
+     * The link's own name, never a vehicle's (`vehicle/save`). Empty for
+     * the default name of its kind, such as "UDP 15010".
      */
     name?: string | null;
     policy?: LinkPolicy | null;
@@ -22916,6 +22919,9 @@ export type VehicleSaveParams = {
      * Keep it out of the account's library, or put it back (S16).
      */
     localOnly?: boolean | null;
+    /**
+     * The vehicle's own name, whichever link it is heard on.
+     */
     name?: string | null;
 };
 

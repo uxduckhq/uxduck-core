@@ -30,6 +30,17 @@ pub const PARAM_FILE_WRITES: usize = 8;
 /// link delay and clock drift stay well inside it.
 const REBOOT_TOLERANCE_US: u64 = 5_000_000;
 
+/// How often a vehicle that has not said its UID is still asked after the
+/// first few times: one on a poor radio is told from the others once an
+/// answer gets through.
+const VERSION_STILL_ASKED_US: u64 = 30_000_000;
+
+/// How long a vehicle heard where another is known is waited for to say
+/// which it is before it is taken for one of its own, and how often it is
+/// asked meanwhile.
+const UNPLACED_US: u64 = 5_000_000;
+const UNPLACED_ASKED_US: u64 = 1_000_000;
+
 /// How far a vehicle's time since boot may move on across a silence for it
 /// to count as paused rather than restarted.
 const PAUSE_SLACK_MS: u32 = 5_000;
@@ -591,6 +602,14 @@ impl<T> PendingTransfer<T> {
     }
 }
 
+/// A vehicle heard where one with a known UID was, and what is to be said
+/// of it once it is known which vehicle it is.
+#[derive(Clone, Debug)]
+struct Unplaced {
+    since_us: u64,
+    said: Vec<Effect>,
+}
+
 #[derive(Clone, Debug)]
 struct Vehicle {
     observation: Observation,
@@ -606,6 +625,11 @@ struct Vehicle {
     px4_metadata: crate::px4_metadata::Metadata,
     version_requests: u8,
     last_request_us: u64,
+    /// While another vehicle may be at its address, and until it says its
+    /// UID again: what it was when it was last surely itself.
+    doubted: Option<Box<Observation>>,
+    /// Until it is known which vehicle it is, nothing is said of it.
+    unplaced: Option<Unplaced>,
     /// Produced since the last tick; sent and cleared on the next.
     pending: Produced,
     /// When it last came online, for the stream settle window.
@@ -713,6 +737,8 @@ impl Vehicle {
             px4_metadata: crate::px4_metadata::Metadata::default(),
             version_requests: 0,
             last_request_us: 0,
+            doubted: None,
+            unplaced: None,
             pending: Produced::default(),
             online_since_us: now_us,
             streams: stream_rates(autopilot, mav_type)
@@ -744,6 +770,32 @@ impl Vehicle {
             after_upload: AfterUpload::Watching,
             tuning: crate::tuning::Feed::default(),
         }
+    }
+
+    /// It restarted, or was lost and is heard again, so another vehicle may
+    /// be at its address now: it is asked for its UID again (ADR-0004).
+    fn doubt(&mut self) {
+        if self.observation.uid.is_some() && self.doubted.is_none() {
+            self.doubted = Some(Box::new(self.observation.clone()));
+            self.version_requests = 0;
+        }
+    }
+
+    /// It is heard where `known` was before the link was turned off, so it is
+    /// that vehicle until it says otherwise: it is asked for its UID again.
+    fn again(&mut self, known: Observation) {
+        let seen = &mut self.observation;
+        seen.id.clone_from(&known.id);
+        seen.aliases.clone_from(&known.aliases);
+        seen.uid.clone_from(&known.uid);
+        seen.firmware.clone_from(&known.firmware);
+        seen.firmware_commit.clone_from(&known.firmware_commit);
+        self.doubted = Some(Box::new(known));
+    }
+
+    /// Whether it has still to say which vehicle it is.
+    const fn unidentified(&self) -> bool {
+        self.observation.uid.is_none() || self.doubted.is_some()
     }
 
     fn tuning_samples(&mut self) -> Option<Effect> {
@@ -1125,6 +1177,17 @@ pub struct Session {
     stations: BTreeMap<(String, String, u8), u64>,
     /// Simulator links, whose vehicles take their ids from the link.
     simulated: std::collections::BTreeSet<String>,
+    /// Serial links, where another vehicle is plugged in or switched on at
+    /// the radio's other end with the same link, peer and system id.
+    serial: std::collections::BTreeSet<String>,
+    /// The vehicle lost at each serial address, or at any whose link was
+    /// turned off, until the one heard there next is known.
+    lost: BTreeMap<(String, String, u8), Vehicle>,
+    /// The provisional ids of vehicles whose UID is known: another heard
+    /// under one, at the same address, is not said to be that vehicle.
+    known: std::collections::BTreeSet<String>,
+    /// What waited for a vehicle now known (`Unplaced`), to be said next.
+    placed: Vec<Effect>,
     /// Simulators' links that are paused (`sim/pause`).
     paused: std::collections::BTreeSet<String>,
     /// Terrain answers waiting to go, paced per vehicle (S118).
@@ -1216,6 +1279,15 @@ impl Session {
     /// whatever another simulation of the same build was.
     pub fn simulated(&mut self, link_id: &str) {
         self.simulated.insert(link_id.to_owned());
+    }
+
+    /// The earlier ids of the vehicles whose UID is known. One heard under
+    /// such an id is at an address where that vehicle was, on the same port
+    /// or radio with the same system id, and may be another: nothing is said
+    /// of it until its UID or its time since boot shows which it is
+    /// (maintainer, 2026-12-23).
+    pub fn set_known(&mut self, ids: Vec<String>) {
+        self.known = ids.into_iter().collect();
     }
 
     /// Pauses a simulator's link or lets it run again (`sim/pause`). A
@@ -1486,9 +1558,9 @@ impl Session {
                     flight_custom_version,
                 } => effects.extend(self.version(
                     key,
-                    uid,
-                    uid2,
+                    (uid, uid2),
                     (flight_sw_version, flight_custom_version),
+                    processed_us,
                 )),
                 message @ (Message::ParamValue { .. }
                 | Message::Ftp { .. }
@@ -1844,7 +1916,30 @@ impl Session {
         effects.extend(self.camera_states());
         effects.extend(self.camera_settings_said());
         effects.extend(self.gimbals_changed());
-        effects
+        self.known_only(effects)
+    }
+
+    /// What is said of a vehicle that has still to say which it is waits
+    /// with it. What waited for one now known goes after the rest.
+    fn known_only(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
+        if self.placed.is_empty() && self.vehicles.values().all(|v| v.unplaced.is_none()) {
+            return effects;
+        }
+        let mut ready = Vec::with_capacity(effects.len());
+        for mut effect in effects {
+            let waiting = said_of(&mut effect).and_then(|id| {
+                self.vehicles
+                    .values_mut()
+                    .find(|v| v.observation.id == *id)
+                    .and_then(|v| v.unplaced.as_mut())
+            });
+            match waiting {
+                Some(unplaced) => unplaced.said.push(effect),
+                None => ready.push(effect),
+            }
+        }
+        ready.append(&mut self.placed);
+        ready
     }
 
     /// Says what each camera now is, where that or its vehicle's id
@@ -2385,6 +2480,146 @@ impl Session {
         // route never grants another retry budget.
     }
 
+    /// Takes the vehicle at `key` off its address, where another may be now:
+    /// what was in progress with it ends, and it is offline there, with its
+    /// cameras and gimbals, as it was when it was last surely itself.
+    fn part(&mut self, key: &(String, String, u8), now_us: u64) -> Option<Vehicle> {
+        let mut said = self.interrupt_route(key);
+        let vehicle = self.vehicles.get_mut(key)?;
+        if let Some(before) = vehicle.doubted.take() {
+            vehicle.observation = *before;
+        }
+        let id = vehicle.observation.id.clone();
+        let last_heard_us = std::mem::take(&mut vehicle.observation.last_heartbeat_us);
+        vehicle.observation.presence = Presence::Offline;
+        self.cameras.touch();
+        self.gimbals.touch();
+        said.extend(self.reconcile(Vec::new(), now_us));
+        for effect in &mut said {
+            if let Effect::Vehicle(seen) = effect
+                && seen.id == id
+            {
+                seen.last_heartbeat_us = seen.last_heartbeat_us.max(last_heard_us);
+            }
+        }
+        said.extend(self.cameras_changed());
+        said.extend(self.gimbals_changed());
+        self.routing.parted.extend(said);
+        self.leave(key)
+    }
+
+    /// Forgets the vehicle at `key`, with its cameras and gimbals and the
+    /// modes it was asked for.
+    fn leave(&mut self, key: &(String, String, u8)) -> Option<Vehicle> {
+        let here = |heard: &(String, String, u8, u8)| {
+            (&heard.0, &heard.1, heard.2) == (&key.0, &key.1, key.2)
+        };
+        self.cameras.forget(here);
+        self.forget_camera_settings(here);
+        self.gimbals.forget(here);
+        let checks = std::mem::take(&mut self.mode_checks);
+        for check in checks {
+            if check.key == *key {
+                self.routing.parted.push(Effect::CommandDone {
+                    receipt_id: check.receipt_id,
+                    outcome: CommandOutcome::Timeout,
+                    attempts: check.attempts,
+                });
+            } else {
+                self.mode_checks.push(check);
+            }
+        }
+        self.refusals.remove(key);
+        self.vehicles.remove(key)
+    }
+
+    /// Another vehicle may be at `key` now, as the one there was lost or
+    /// its time since boot is not its own. It is asked for its UID again. On
+    /// a serial link, where another is plugged in or switched on at the
+    /// radio's other end, it is no longer said to be the one known there,
+    /// until what is heard shows that it is (maintainer, 2026-12-23).
+    fn question(&mut self, key: &(String, String, u8), now_us: u64) {
+        if self.serial.contains(&key.0) && self.shared(key) {
+            if self.vehicles.get(key).is_some_and(|v| v.unplaced.is_none())
+                && let Some(vehicle) = self.part(key, now_us)
+            {
+                self.lost.insert(key.clone(), vehicle);
+            }
+        } else if let Some(vehicle) = self.vehicles.get_mut(key) {
+            vehicle.doubt();
+        }
+    }
+
+    /// What is heard at `key` has the boot of the vehicle lost there, so it
+    /// is that vehicle again, as it was: one in flight is back at once, even
+    /// where a radio hardly carries what UXDuck asks. It is asked for its
+    /// UID all the same.
+    fn heard_again(&mut self, key: &(String, String, u8), now_us: u64) -> Vec<Effect> {
+        let (Some(mut vehicle), Some(met)) = (self.lost.remove(key), self.vehicles.remove(key))
+        else {
+            return Vec::new();
+        };
+        let id = met.observation.id.clone();
+        if met.unplaced.is_none()
+            && id != vehicle.observation.id
+            && !vehicle.observation.aliases.contains(&id)
+        {
+            vehicle.observation.aliases.push(id);
+        }
+        vehicle.unplaced = met.unplaced;
+        vehicle.doubt();
+        vehicle.version_requests = met.version_requests;
+        vehicle.last_request_us = met.last_request_us;
+        vehicle.online_since_us = now_us;
+        vehicle.autopilot_component = met.autopilot_component;
+        vehicle.custom_mode = met.custom_mode;
+        let (seen, heard) = (&mut vehicle.observation, met.observation);
+        seen.presence = heard.presence;
+        seen.last_heartbeat_us = heard.last_heartbeat_us;
+        seen.vehicle_type = heard.vehicle_type;
+        seen.autopilot = heard.autopilot;
+        seen.armed = heard.armed;
+        seen.mode = heard.mode;
+        self.vehicles.insert(key.clone(), vehicle);
+        self.place(key)
+    }
+
+    /// Whether the address `key` is one where a vehicle with a UID is
+    /// known, so that what is heard there may be that one or another.
+    fn shared(&self, key: &(String, String, u8)) -> bool {
+        !self.routing.replay
+            && !self.simulated.contains(&key.0)
+            && self.known.contains(&provisional_vid(&key.0, &key.1, key.2))
+    }
+
+    /// Which vehicle is at `key` is known now, so it is told, and its
+    /// cameras again under the id it may have just taken, and then what was
+    /// said of it meanwhile.
+    fn place(&mut self, key: &(String, String, u8)) -> Vec<Effect> {
+        self.cameras.touch();
+        self.gimbals.touch();
+        let Some(vehicle) = self.vehicles.get_mut(key) else {
+            return Vec::new();
+        };
+        for mut effect in vehicle.unplaced.take().map_or_default(|u| u.said) {
+            if let Some(id) = said_of(&mut effect) {
+                id.clone_from(&vehicle.observation.id);
+            }
+            self.placed.push(effect);
+        }
+        vec![Effect::Vehicle(Box::new(vehicle.observation.clone()))]
+    }
+
+    /// The vehicle at `key` has not said that it is the one known there, so
+    /// it is one of its own, under an id no vehicle with a UID has gone by:
+    /// the same id each time, so its record is kept.
+    fn set_apart(&mut self, key: &(String, String, u8)) -> Vec<Effect> {
+        if let Some(vehicle) = self.vehicles.get_mut(key) {
+            vehicle.observation.id = apart(&self.known, &vehicle.observation.id);
+        }
+        self.place(key)
+    }
+
     /// An autopilot heard again at another address on the same link under
     /// the same vehicle id, such as a simulator restarted behind a new UDP
     /// port, leaves its old address silent. That address is let go once it
@@ -2617,29 +2852,51 @@ impl Session {
     fn version(
         &mut self,
         key: &(String, String, u8),
-        uid: u64,
-        uid2: [u8; 18],
+        uids: (u64, [u8; 18]),
         versions: (u32, [u8; 8]),
+        now_us: u64,
     ) -> Vec<Effect> {
         let simulation = self.simulated.contains(&key.0).then_some(key.0.as_str());
         let Some(vehicle) = self.vehicles.get_mut(key) else {
             return Vec::new();
         };
-        if !identify(vehicle, uid, uid2, versions, simulation) {
+        if simulation.is_none() && another(vehicle.observation.uid.as_deref(), uids) {
+            // Another vehicle than the one known here (ADR-0004: identity
+            // is the UID first). It is met as itself at its next heartbeat.
+            self.part(key, now_us);
+            self.lost.remove(key);
             return Vec::new();
         }
-        // Its cameras are told again, under the id it may have just taken.
-        self.cameras.touch();
-        self.gimbals.touch();
+        vehicle.doubted = None;
+        self.lost.remove(key);
+        let earlier = vehicle.observation.id.clone();
+        if !identify(vehicle, uids, versions, simulation) {
+            return Vec::new();
+        }
+        if vehicle.unplaced.is_some() {
+            if vehicle.observation.uid.is_none() {
+                // It has none, which the one known here has.
+                return self.set_apart(key);
+            }
+            // Nothing was said of it under its provisional id, which is
+            // another's.
+            vehicle.observation.aliases.clear();
+        }
+        if vehicle.observation.id != earlier {
+            // Its boot is announced for its lasting id, even where it was
+            // already announced for one that took long to say its UID.
+            vehicle.boot_announced = false;
+        }
         self.moved(key);
         let Some(vehicle) = self.vehicles.get_mut(key) else {
             return Vec::new();
         };
         // PX4's arming report again, for the id it may have just taken.
         vehicle.arming_said = None;
-        std::iter::once(Effect::Vehicle(Box::new(vehicle.observation.clone())))
-            .chain(arming_said(vehicle))
-            .collect()
+        let arming = arming_said(vehicle);
+        let mut effects = self.place(key);
+        effects.extend(arming);
+        effects
     }
 
     /// A heartbeat from something that is not a vehicle: ourselves looped
@@ -3236,6 +3493,46 @@ impl Session {
         }]
     }
 
+    /// Which vehicle a flight controller's heartbeat from `key` is of. One
+    /// lost and heard again may be another (`question`). One first heard may
+    /// be another than the vehicle known at that address (`shared`), unless
+    /// it was there in this run, before its link was turned off: then only a
+    /// serial link's may be, as after a silence. Returns whether it is new.
+    fn meet(
+        &mut self,
+        key: &(String, String, u8),
+        component_id: u8,
+        beat: &Beat,
+        now_us: u64,
+        processed_us: u64,
+    ) -> bool {
+        if let Some(vehicle) = self.vehicles.get(key) {
+            if vehicle.observation.presence != Presence::Offline
+                || presence_at(self.config, now_us, processed_us) == Presence::Offline
+            {
+                return false;
+            }
+            self.question(key, processed_us);
+            if self.vehicles.contains_key(key) {
+                return false;
+            }
+        }
+        let mut met = Vehicle::new(key, component_id, &beat.autopilot, &beat.mav_type, now_us);
+        let before = (!self.serial.contains(&key.0))
+            .then(|| self.lost.remove(key))
+            .flatten();
+        if let Some(before) = before {
+            met.again(before.observation);
+        } else if self.shared(key) {
+            met.unplaced = Some(Unplaced {
+                since_us: processed_us,
+                said: Vec::new(),
+            });
+        }
+        self.vehicles.insert(key.clone(), met);
+        true
+    }
+
     fn heartbeat(
         &mut self,
         key: &(String, String, u8),
@@ -3257,11 +3554,15 @@ impl Session {
             .map(str::to_owned);
         let mut effects = Vec::new();
         let sequence = self.next_sequence();
-        let new = !self.vehicles.contains_key(key);
-        let vehicle = self
-            .vehicles
-            .entry(key.clone())
-            .or_insert_with(|| Vehicle::new(key, component_id, &autopilot, &mav_type, now_us));
+        let new = self.meet(key, component_id, beat, now_us, processed_us);
+        let Some(vehicle) = self.vehicles.get_mut(key) else {
+            return effects;
+        };
+        if vehicle.observation.vehicle_type != mav_type
+            || vehicle.observation.autopilot != autopilot
+        {
+            vehicle.doubt();
+        }
         // The table's name, else the vehicle's own for a mode it listed (a
         // scripted one).
         let mode = table_mode.or_else(|| {
@@ -3317,7 +3618,9 @@ impl Session {
             true,
             now_us,
         );
-        if vehicle.observation.uid.is_none() && vehicle.version_requests == 0 {
+        let asked_lately = vehicle.doubted.is_some()
+            && now_us.saturating_sub(vehicle.last_request_us) < self.config.version_retry_us;
+        if vehicle.unidentified() && vehicle.version_requests == 0 && !asked_lately {
             vehicle.version_requests = 1;
             vehicle.last_request_us = now_us;
             effects.push(Effect::Send {
@@ -3354,6 +3657,19 @@ impl Session {
             .retain(|_, last| now_us.saturating_sub(*last) <= config.peer_expiry_us);
         self.let_go_of_silent_addresses(now_us);
         let mut effects = Vec::new();
+        let unsaid: Vec<_> = self
+            .vehicles
+            .iter()
+            .filter(|(_, v)| {
+                v.unplaced
+                    .as_ref()
+                    .is_some_and(|u| now_us.saturating_sub(u.since_us) >= UNPLACED_US)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in unsaid {
+            effects.extend(self.set_apart(&key));
+        }
         let paused = &self.paused;
         self.cameras
             .silent(now_us, config.offline_after_us, |link| {
@@ -3405,13 +3721,19 @@ impl Session {
                 effects.push(Effect::Telemetry(telemetry));
             }
             effects.extend(vehicle.tuning_samples());
-            let retry = vehicle.observation.uid.is_none()
+            let every_us = if vehicle.unplaced.is_some() {
+                UNPLACED_ASKED_US
+            } else if vehicle.version_requests < config.version_attempts {
+                config.version_retry_us
+            } else {
+                VERSION_STILL_ASKED_US
+            };
+            let retry = vehicle.unidentified()
                 && !paused
                 && presence == Presence::Online
-                && vehicle.version_requests < config.version_attempts
-                && now_us.saturating_sub(vehicle.last_request_us) >= config.version_retry_us;
+                && now_us.saturating_sub(vehicle.last_request_us) >= every_us;
             if retry {
-                vehicle.version_requests += 1;
+                vehicle.version_requests = vehicle.version_requests.saturating_add(1);
                 vehicle.last_request_us = now_us;
                 sends.push((
                     vehicle.observation.link_id.clone(),
@@ -3472,7 +3794,7 @@ impl Session {
         effects.extend(self.cameras_changed());
         effects.extend(self.tick_camera_settings(now_us));
         effects.extend(self.gimbals_changed());
-        effects
+        self.known_only(effects)
     }
 
     /// Asks a vehicle for its own terrain height at a point
@@ -5048,11 +5370,20 @@ impl Session {
         time_boot_ms: u32,
         now_us: u64,
     ) -> Vec<Effect> {
-        let gcs = self.config.gcs_system_id;
         let Some(vehicle) = self.vehicles.get_mut(key) else {
             return Vec::new();
         };
         let estimate = now_us.saturating_sub(u64::from(time_boot_ms) * 1000);
+        if vehicle.observation.uid.is_none()
+            && self.lost.get(key).is_some_and(|lost| {
+                time_boot_ms.saturating_add(REORDERING_MS) >= lost.last_time_boot_ms
+                    && lost
+                        .boot_instant_us
+                        .is_some_and(|known| estimate.abs_diff(known) <= REBOOT_TOLERANCE_US)
+            })
+        {
+            return self.heard_again(key, now_us);
+        }
         // Back by more than reordering explains: it restarted, however soon
         // after its last boot.
         let went_back = time_boot_ms.saturating_add(REORDERING_MS) < vehicle.last_time_boot_ms;
@@ -5064,10 +5395,20 @@ impl Session {
         // within seconds of its old time since boot is taken for one too.
         let carried_on =
             !went_back && time_boot_ms.saturating_sub(vehicle.last_time_boot_ms) < PAUSE_SLACK_MS;
-        vehicle.last_time_boot_ms = time_boot_ms;
         let restarted = vehicle.boot_instant_us.is_some_and(|known| {
             went_back || (estimate > known + REBOOT_TOLERANCE_US && !carried_on)
         });
+        // On for longer than delay explains: it is not the one known here.
+        let longer_on = vehicle
+            .boot_instant_us
+            .is_some_and(|known| estimate + REBOOT_TOLERANCE_US < known);
+        if restarted || longer_on {
+            self.question(key, now_us);
+        }
+        let Some(vehicle) = self.vehicles.get_mut(key) else {
+            return Vec::new();
+        };
+        vehicle.last_time_boot_ms = time_boot_ms;
         match vehicle.boot_instant_us {
             None => {
                 vehicle.boot_instant_us = Some(estimate);
@@ -5131,30 +5472,42 @@ impl Session {
                         restarted: true,
                     });
                 }
-                let (link_id, peer, system_id) = key.clone();
-                let component = vehicle.autopilot_component;
-                for (message_id, interval_us) in stream_rates(
-                    &vehicle.observation.autopilot,
-                    &vehicle.observation.vehicle_type,
-                ) {
-                    let sequence = self.next_sequence();
-                    effects.push(Effect::Send {
-                        link_id: link_id.clone(),
-                        peer: peer.clone(),
-                        bytes: set_message_interval_frame(
-                            gcs,
-                            system_id,
-                            component,
-                            sequence,
-                            message_id,
-                            interval_us,
-                        ),
-                    });
-                }
+                effects.extend(self.ask_streams(key));
                 effects
             }
             Some(_) => Vec::new(),
         }
+    }
+
+    /// Asks the vehicle at `key` for its whole stream table, which it
+    /// forgot as it restarted.
+    fn ask_streams(&mut self, key: &(String, String, u8)) -> Vec<Effect> {
+        let gcs = self.config.gcs_system_id;
+        let Some(vehicle) = self.vehicles.get(key) else {
+            return Vec::new();
+        };
+        let (link_id, peer, system_id) = key;
+        let component = vehicle.autopilot_component;
+        let rates: Vec<_> = stream_rates(
+            &vehicle.observation.autopilot,
+            &vehicle.observation.vehicle_type,
+        )
+        .collect();
+        rates
+            .into_iter()
+            .map(|(message_id, interval_us)| Effect::Send {
+                link_id: link_id.clone(),
+                peer: peer.clone(),
+                bytes: set_message_interval_frame(
+                    gcs,
+                    *system_id,
+                    component,
+                    self.next_sequence(),
+                    message_id,
+                    interval_us,
+                ),
+            })
+            .collect()
     }
 
     /// The protocols' timeouts, and the first announcement of each
@@ -5471,11 +5824,13 @@ impl Session {
         }]
     }
 
-    /// The VID of the vehicle at this address, if one is known.
+    /// The VID of the vehicle at this address, if one is known. One that has
+    /// still to say which it is, where another was, is not.
     #[must_use]
     pub fn vehicle_at(&self, link_id: &str, peer: &str, system_id: u8) -> Option<&str> {
         self.vehicles
             .get(&(link_id.to_owned(), peer.to_owned(), system_id))
+            .filter(|v| v.unplaced.is_none())
             .map(|v| v.observation.id.as_str())
     }
 
@@ -5495,6 +5850,7 @@ impl Session {
         let at_vehicle = self.companion_address(&address, component_id);
         self.vehicles
             .get(at_vehicle.as_ref().unwrap_or(&address))
+            .filter(|v| v.unplaced.is_none())
             .map(|v| v.observation.id.as_str())
     }
 
@@ -5507,13 +5863,15 @@ impl Session {
         let (link_id, peer) = (link_id.to_owned(), peer.to_owned());
         self.vehicles
             .range((link_id.clone(), peer.clone(), 0)..=(link_id, peer, u8::MAX))
+            .filter(|(_, v)| v.unplaced.is_none())
             .map(|((_, _, system_id), v)| (*system_id, v.observation.id.as_str()))
     }
 
-    /// Each vehicle's address (link, peer and system id) and its VID.
+    /// Each known vehicle's address (link, peer and system id) and its VID.
     pub fn addresses(&self) -> impl Iterator<Item = (&(String, String, u8), &str)> {
         self.vehicles
             .iter()
+            .filter(|(_, v)| v.unplaced.is_none())
             .map(|(address, v)| (address, v.observation.id.as_str()))
     }
 
@@ -5580,6 +5938,26 @@ impl Session {
             .any(|v| v.observation.presence == Presence::Online)
     }
 
+    /// Forgets every vehicle on a link that closed, but for which identified
+    /// one was at which address: the link may only be turned off, and the
+    /// vehicle heard on it again. A simulator's starts afresh.
+    pub fn close_link(&mut self, link_id: &str) {
+        let mut lost = std::mem::take(&mut self.lost);
+        if !self.simulated.contains(link_id) {
+            for (key, vehicle) in &self.vehicles {
+                if key.0 == link_id && vehicle.observation.uid.is_some() {
+                    let mut vehicle = vehicle.clone();
+                    if let Some(before) = vehicle.doubted.take() {
+                        vehicle.observation = *before;
+                    }
+                    lost.insert(key.clone(), vehicle);
+                }
+            }
+        }
+        self.remove_link(link_id);
+        self.lost = lost;
+    }
+
     /// Forgets every vehicle on a link, as removing the link does.
     pub fn remove_link(&mut self, link_id: &str) -> Vec<String> {
         let gone: Vec<(String, String, u8)> = self
@@ -5607,6 +5985,8 @@ impl Session {
         self.peers.retain(|(link, _), _| link != link_id);
         self.stations.retain(|(link, _, _), _| link != link_id);
         self.simulated.remove(link_id);
+        self.serial.remove(link_id);
+        self.lost.retain(|key, _| key.0 != link_id);
         self.paused.remove(link_id);
         self.routing.command.retain(|_, key| key.0 != link_id);
         self.routing.telemetry.retain(|_, key| key.0 != link_id);
@@ -5805,13 +6185,77 @@ fn missing_streams(vehicle: &mut Vehicle, config: &Config, now_us: u64) -> Vec<(
     missing
 }
 
+/// Whether an `AUTOPILOT_VERSION` is of another autopilot than the one with
+/// this UID. One that now says its longer UID as well, as newer firmware
+/// may, is still the same by its short one.
+fn another(known: Option<&str>, (uid, uid2): (u64, [u8; 18])) -> bool {
+    known.is_some_and(|known| {
+        uid_text(uid, uid2).as_deref() != Some(known)
+            && uid_text(uid, [0; 18]).as_deref() != Some(known)
+    })
+}
+
+/// An id for a vehicle heard under `provisional` that is not the one known
+/// by it, which no vehicle with a UID has gone by either.
+fn apart(known: &std::collections::BTreeSet<String>, provisional: &str) -> String {
+    let mut id = crate::identity::apart_vid(provisional);
+    while known.contains(&id) {
+        id = crate::identity::apart_vid(&id);
+    }
+    id
+}
+
+/// The id of the vehicle an effect says something of, but for the vehicle
+/// itself, which `reconcile` tells.
+fn said_of(effect: &mut Effect) -> Option<&mut String> {
+    match effect {
+        Effect::Telemetry(update) => Some(&mut update.vehicle_id),
+        Effect::Camera(seen) => Some(&mut seen.vehicle_id),
+        Effect::Gimbal(seen) => Some(&mut seen.vehicle_id),
+        Effect::TerrainRequest { vehicle_id, .. }
+        | Effect::TerrainSent { vehicle_id, .. }
+        | Effect::TerrainChecked { vehicle_id, .. }
+        | Effect::LogsListed { vehicle_id, .. }
+        | Effect::Modes { vehicle_id, .. }
+        | Effect::TuningSamples { vehicle_id, .. }
+        | Effect::Traffic { vehicle_id, .. }
+        | Effect::Booted { vehicle_id, .. }
+        | Effect::AutopilotChanged { vehicle_id }
+        | Effect::MissionChanged { vehicle_id }
+        | Effect::Parameters { vehicle_id, .. }
+        | Effect::RcCalibration { vehicle_id, .. }
+        | Effect::ParamValue { vehicle_id, .. }
+        | Effect::File { vehicle_id, .. }
+        | Effect::Mission { vehicle_id, .. }
+        | Effect::MissionPart { vehicle_id, .. }
+        | Effect::Progress { vehicle_id, .. }
+        | Effect::StatusText { vehicle_id, .. }
+        | Effect::ParameterMetadata { vehicle_id, .. }
+        | Effect::ArmingChecks { vehicle_id, .. }
+        | Effect::MagCal { vehicle_id, .. }
+        | Effect::AccelCalPosition { vehicle_id, .. }
+        | Effect::VideoStream { vehicle_id, .. }
+        | Effect::CameraRemoved { vehicle_id, .. }
+        | Effect::GimbalRemoved { vehicle_id, .. }
+        | Effect::CameraState { vehicle_id, .. }
+        | Effect::CameraImage { vehicle_id, .. }
+        | Effect::CameraDefinition { vehicle_id, .. }
+        | Effect::CameraSettings { vehicle_id, .. } => Some(vehicle_id),
+        Effect::Vehicle(_)
+        | Effect::Send { .. }
+        | Effect::CommandDone { .. }
+        | Effect::CommandProgress { .. }
+        | Effect::ParamWritten { .. }
+        | Effect::MissionUploaded { .. } => None,
+    }
+}
+
 /// Applies an `AUTOPILOT_VERSION`: the UID gives the vehicle its lasting id,
 /// within its simulation for a simulated one, and the provisional id
 /// becomes an alias. True if anything changed.
 fn identify(
     vehicle: &mut Vehicle,
-    uid: u64,
-    uid2: [u8; 18],
+    (uid, uid2): (u64, [u8; 18]),
     version: (u32, [u8; 8]),
     simulation: Option<&str>,
 ) -> bool {
@@ -9730,6 +10174,426 @@ mod tests {
                 .cancel_transfer(&vid, TransferKind::Parameters)
                 .is_empty()
         );
+    }
+
+    /// A vehicle on since `on`, heard once a second: its heartbeat, its
+    /// telemetry and its answers. Returns what was said.
+    fn heard_for(
+        session: &mut Session,
+        fake: &mut FakeVehicle,
+        seconds: std::ops::Range<u32>,
+        on: u32,
+    ) -> Vec<Effect> {
+        fake.streams_on_request = false;
+        let mut said = Vec::new();
+        for second in seconds {
+            let now = u64::from(second) * 1_000_000;
+            let telemetry = fake.telemetry(f64::from(second - on)).concat();
+            let mut heard = session.ingest("l1", PEER, &fake.heartbeat(), now);
+            heard.extend(session.ingest("l1", PEER, &telemetry, now));
+            heard.extend(session.tick(now));
+            said.extend(converse(session, fake, heard, now));
+        }
+        said
+    }
+
+    /// A vehicle identified on a serial link, as UXDuck then knows it.
+    fn on_serial(fake: &mut FakeVehicle) -> (Session, String) {
+        let (mut session, id) = identified(fake);
+        session.serial.insert("l1".into());
+        session.set_known(vec![provisional_vid("l1", PEER, 1)]);
+        (session, id)
+    }
+
+    /// The vehicles anything was said of, but that one is offline.
+    fn told_of(said: &[Effect]) -> BTreeSet<String> {
+        said.iter()
+            .cloned()
+            .filter_map(|mut effect| match &mut effect {
+                Effect::Vehicle(v) => (v.presence != Presence::Offline).then(|| v.id.clone()),
+                effect => said_of(effect).cloned(),
+            })
+            .collect()
+    }
+
+    /// How each vehicle was last said to be.
+    fn left(said: &[Effect]) -> BTreeMap<String, Presence> {
+        vehicles(said)
+            .into_iter()
+            .map(|v| (v.id.clone(), v.presence))
+            .collect()
+    }
+
+    fn vid(uid: u64) -> String {
+        vid_from_uid(uid, [0; 18]).unwrap()
+    }
+
+    /// Another vehicle plugged in where one was, with the same system id,
+    /// without UXDuck restarting: the port closes and opens again, and the
+    /// one heard there now is asked who it is (maintainer, 2026-12-23).
+    #[test]
+    fn another_vehicle_on_a_reopened_link_is_heard_as_itself() {
+        let (mut session, a) = identified(&mut FakeVehicle::new(1, 0xAAAA));
+        session.transport_lost("l1", 10_000_000);
+        session.transport_restored("l1");
+        let said = heard_for(&mut session, &mut FakeVehicle::new(1, 0xBBBB), 20..23, 15);
+        let b = vid(0xBBBB);
+        assert_eq!(session.vehicle_at("l1", PEER, 1), Some(b.as_str()));
+        let left = left(&said);
+        assert_eq!(left.get(&b), Some(&Presence::Online));
+        assert_eq!(left.get(&a), Some(&Presence::Offline), "not left online");
+    }
+
+    /// The same over a radio, whose port stays open: the first vehicle is
+    /// switched off and the second on, seen in its time since boot.
+    #[test]
+    fn another_vehicle_on_the_same_radio_is_heard_as_itself() {
+        let mut first = FakeVehicle::new(1, 0xAAAA);
+        let (mut session, a) = identified(&mut first);
+        heard_for(&mut session, &mut first, 1..60, 0);
+        let said = heard_for(&mut session, &mut FakeVehicle::new(1, 0xBBBB), 65..68, 64);
+        let b = vid(0xBBBB);
+        assert_eq!(session.vehicle_at("l1", PEER, 1), Some(b.as_str()));
+        let left = left(&said);
+        assert_eq!(left.get(&b), Some(&Presence::Online));
+        assert_eq!(left.get(&a), Some(&Presence::Offline));
+    }
+
+    /// On a serial link nothing the second vehicle sends is said of the
+    /// first, however it was swapped: the port reopened, the first lost for
+    /// long, or the second switched on within seconds, on for less time or
+    /// for longer.
+    #[test]
+    fn another_vehicle_on_a_serial_link_is_never_said_to_be_the_first() {
+        for (from, on, reopened) in [
+            (65, 60, true),
+            (90, 85, false),
+            (62, 61, false),
+            (62, 0, false),
+        ] {
+            let mut first = FakeVehicle::new(1, 0xAAAA);
+            let (mut session, a) = on_serial(&mut first);
+            heard_for(&mut session, &mut first, 30..60, 25);
+            let mut before = Vec::new();
+            for second in 60..from {
+                before.extend(session.tick(u64::from(second) * 1_000_000));
+            }
+            if reopened {
+                before.extend(session.transport_lost("l1", 64_000_000));
+                session.transport_restored("l1");
+            }
+            let mut other = FakeVehicle::new(1, 0xBBBB);
+            let said = heard_for(&mut session, &mut other, from..from + 3, on);
+            let b = vid(0xBBBB);
+            let case = format!("heard from {from} s, on since {on} s: {said:?}");
+            assert_eq!(told_of(&said), BTreeSet::from([b.clone()]), "{case}");
+            before.extend(said.iter().cloned());
+            assert_eq!(
+                left(&before),
+                BTreeMap::from([
+                    (a.clone(), Presence::Offline),
+                    (b.clone(), Presence::Online)
+                ]),
+                "{case}"
+            );
+            assert!(
+                vehicles(&said)
+                    .iter()
+                    .all(|v| v.id != b || v.aliases.is_empty()),
+                "nor does it take the first one's earlier id: {case}"
+            );
+            // The first, plugged in again, is itself.
+            session.transport_lost("l1", 100_000_000);
+            session.transport_restored("l1");
+            let said = heard_for(&mut session, &mut first, 110..113, 25);
+            assert_eq!(told_of(&said), BTreeSet::from([a]), "{case}");
+        }
+    }
+
+    /// A vehicle in flight, lost over a serial radio and heard again, is
+    /// back by its time since boot alone: what UXDuck asks it may not get
+    /// through.
+    #[test]
+    fn a_vehicle_lost_on_a_serial_link_is_back_by_its_time_since_boot() {
+        let mut fake = FakeVehicle::new(1, 0xAAAA);
+        let (mut session, a) = on_serial(&mut fake);
+        heard_for(&mut session, &mut fake, 1..60, 0);
+        let lost = session.tick(90_000_000);
+        assert_eq!(left(&lost).get(&a), Some(&Presence::Offline));
+        fake.answers_version = false;
+        let back = heard_for(&mut session, &mut fake, 100..102, 0);
+        assert_eq!(told_of(&back), BTreeSet::from([a.clone()]));
+        assert_eq!(left(&back).get(&a), Some(&Presence::Online));
+        assert!(
+            !back.iter().any(|e| matches!(e, Effect::Booted { .. })),
+            "it has not restarted: {back:?}"
+        );
+    }
+
+    /// One that restarts on a serial radio is itself again once its UID
+    /// says so, with its new boot.
+    #[test]
+    fn a_vehicle_that_restarts_on_a_serial_link_is_itself_again() {
+        let mut fake = FakeVehicle::new(1, 0xAAAA);
+        let (mut session, a) = on_serial(&mut fake);
+        heard_for(&mut session, &mut fake, 1..60, 0);
+        let said = heard_for(&mut session, &mut fake, 66..70, 64);
+        assert_eq!(told_of(&said), BTreeSet::from([a.clone()]));
+        assert_eq!(left(&said).get(&a), Some(&Presence::Online));
+        let boots: Vec<u64> = said
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Booted {
+                    boot_instant_us, ..
+                } => Some(*boot_instant_us),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(boots, [64_000_000], "{said:?}");
+    }
+
+    /// UXDuck started again, and heard at the address of a vehicle it knows
+    /// is one that has not said its UID yet: nothing is said of it until it
+    /// does, and then all of it, as itself.
+    #[test]
+    fn a_vehicle_at_a_known_ones_address_is_told_of_once_its_uid_arrives() {
+        let provisional = provisional_vid("l1", PEER, 1);
+        for uid in [0xAAAA, 0xBBBB] {
+            let mut session = Session::new(Config::default());
+            session.set_known(vec![provisional.clone()]);
+            let mut fake = FakeVehicle::new(1, uid);
+            let mut heard = session.ingest("l1", PEER, &fake.heartbeat(), 0);
+            let text = status_text_frame(1, 7, 4, "EKF3 is using GPS", (0, 0));
+            heard.extend(session.ingest("l1", PEER, &text, 0));
+            assert_eq!(told_of(&heard), BTreeSet::new(), "{heard:?}");
+            assert_eq!(session.vehicle_at("l1", PEER, 1), None);
+            let said = converse(&mut session, &mut fake, heard, 0);
+            assert_eq!(told_of(&said), BTreeSet::from([vid(uid)]));
+            assert!(vehicles(&said).iter().all(|v| v.aliases.is_empty()));
+            let at = |wanted: fn(&Effect) -> bool| said.iter().position(wanted);
+            let vehicle = at(|e| matches!(e, Effect::Vehicle(_)));
+            let text =
+                at(|e| matches!(e, Effect::StatusText { text, .. } if text == "EKF3 is using GPS"));
+            assert!(
+                vehicle.is_some() && vehicle < text,
+                "the vehicle, then what it said before: {said:?}"
+            );
+        }
+    }
+
+    /// One that never says its UID is not the vehicle known there. It is
+    /// told of after a few seconds under an id of its own, the same each
+    /// time, and is asked again now and then: an answer may get through
+    /// later. The known one, plugged in again, does not take its record.
+    #[test]
+    fn a_vehicle_that_never_says_its_uid_is_one_of_its_own() {
+        let provisional = provisional_vid("l1", PEER, 1);
+        let own = crate::identity::apart_vid(&provisional);
+        assert_ne!(own, provisional);
+        let mut session = Session::new(Config::default());
+        session.serial.insert("l1".into());
+        session.set_known(vec![provisional]);
+        let (mut asked, mut told) = (Vec::new(), None);
+        for second in 0..70_u64 {
+            let now = second * 1_000_000;
+            let mut heard = session.ingest("l1", PEER, &heartbeat_frame(1, 1, 0), now);
+            heard.extend(session.tick(now));
+            if version_requests(&heard) > 0 {
+                asked.push(second);
+            }
+            if let Some(seen) = vehicles(&heard).first() {
+                assert_eq!((&seen.id, &seen.uid), (&own, &None));
+                assert!(seen.aliases.is_empty());
+                told.get_or_insert(second);
+            }
+        }
+        assert_eq!(told, Some(5));
+        assert_eq!(asked, [0, 1, 2, 3, 4, 34, 64]);
+
+        session.transport_lost("l1", 80_000_000);
+        session.transport_restored("l1");
+        let said = heard_for(&mut session, &mut FakeVehicle::new(1, 0xAAAA), 90..93, 85);
+        assert_eq!(told_of(&said), BTreeSet::from([vid(0xAAAA)]));
+        assert!(vehicles(&said).iter().all(|v| v.aliases.is_empty()));
+    }
+
+    /// One that answers without a UID is told of at once: the vehicle known
+    /// there has one.
+    #[test]
+    fn a_vehicle_that_answers_without_a_uid_is_one_of_its_own() {
+        let provisional = provisional_vid("l1", PEER, 1);
+        let mut session = Session::new(Config::default());
+        session.set_known(vec![provisional.clone()]);
+        let said = heard_for(&mut session, &mut FakeVehicle::new(1, 0), 0..1, 0);
+        assert_eq!(
+            told_of(&said),
+            BTreeSet::from([crate::identity::apart_vid(&provisional)])
+        );
+    }
+
+    /// One slow to say its UID was told of under an id of its own by then,
+    /// which goes with it, and is not given to another after it.
+    #[test]
+    fn a_vehicle_slow_to_say_its_uid_takes_the_id_it_had_until_then() {
+        let provisional = provisional_vid("l1", PEER, 1);
+        let own = crate::identity::apart_vid(&provisional);
+        let mut session = Session::new(Config::default());
+        session.serial.insert("l1".into());
+        session.set_known(vec![provisional.clone()]);
+        let mut fake = FakeVehicle::new(1, 0xAAAA);
+        fake.answers_version = false;
+        let said = heard_for(&mut session, &mut fake, 0..10, 0);
+        assert_eq!(told_of(&said), BTreeSet::from([own.clone()]));
+        fake.answers_version = true;
+        let said = heard_for(&mut session, &mut fake, 10..40, 0);
+        let last = vehicles(&said)
+            .last()
+            .map(|v| (v.id.clone(), v.aliases.clone()));
+        assert_eq!(last, Some((vid(0xAAAA), vec![own.clone()])));
+        assert!(
+            said.iter().any(
+                |e| matches!(e, Effect::Booted { vehicle_id, .. } if *vehicle_id == vid(0xAAAA))
+            ),
+            "its boot is announced for its lasting id"
+        );
+
+        session.set_known(vec![provisional, own.clone()]);
+        session.transport_lost("l1", 50_000_000);
+        session.transport_restored("l1");
+        let mut other = FakeVehicle::new(1, 0xBBBB);
+        other.answers_version = false;
+        let said = heard_for(&mut session, &mut other, 60..70, 58);
+        assert_eq!(
+            told_of(&said),
+            BTreeSet::from([crate::identity::apart_vid(&own)])
+        );
+    }
+
+    /// Turns the link off and on again.
+    fn turn_off_and_on(session: &mut Session, at_s: u64) {
+        let serial = session.serial.contains("l1");
+        session.transport_lost("l1", at_s * 1_000_000);
+        session.close_link("l1");
+        assert_eq!(session.vehicle_at("l1", PEER, 1), None);
+        if serial {
+            session.serial.insert("l1".into());
+        }
+        session.transport_restored("l1");
+    }
+
+    /// A link turned off and on again is as one gone silent: its vehicle is
+    /// itself at its first heartbeat, even where UXDuck may not ask, and
+    /// another there is itself once it says so.
+    #[test]
+    fn a_vehicle_on_a_link_turned_off_and_on_is_itself() {
+        let mut fake = FakeVehicle::new(1, 0xAAAA);
+        let (mut session, a) = identified(&mut fake);
+        session.set_known(vec![provisional_vid("l1", PEER, 1)]);
+        turn_off_and_on(&mut session, 10);
+        let heard = session.ingest("l1", PEER, &fake.heartbeat(), 60_000_000);
+        assert_eq!(told_of(&heard), BTreeSet::from([a.clone()]));
+        assert_eq!(left(&heard).get(&a), Some(&Presence::Online));
+        assert_eq!(version_requests(&heard), 1, "asked all the same");
+
+        turn_off_and_on(&mut session, 70);
+        let said = heard_for(&mut session, &mut FakeVehicle::new(1, 0xBBBB), 80..83, 75);
+        assert_eq!(
+            left(&said),
+            BTreeMap::from([(a, Presence::Offline), (vid(0xBBBB), Presence::Online)])
+        );
+    }
+
+    /// On a serial link it has to show that it is that vehicle, which its
+    /// time since boot does where UXDuck may not ask, and nothing another
+    /// sends is said of it.
+    #[test]
+    fn a_vehicle_on_a_serial_link_turned_off_and_on_shows_which_it_is() {
+        let mut fake = FakeVehicle::new(1, 0xAAAA);
+        let (mut session, a) = on_serial(&mut fake);
+        heard_for(&mut session, &mut fake, 1..60, 0);
+        turn_off_and_on(&mut session, 60);
+        fake.answers_version = false;
+        let heard = session.ingest("l1", PEER, &fake.heartbeat(), 90_000_000);
+        assert_eq!(told_of(&heard), BTreeSet::new(), "{heard:?}");
+        let said = heard_for(&mut session, &mut fake, 90..92, 0);
+        assert_eq!(told_of(&said), BTreeSet::from([a]));
+
+        turn_off_and_on(&mut session, 100);
+        let said = heard_for(
+            &mut session,
+            &mut FakeVehicle::new(1, 0xBBBB),
+            110..113,
+            108,
+        );
+        assert_eq!(told_of(&said), BTreeSet::from([vid(0xBBBB)]));
+    }
+
+    /// What a person sends a vehicle that has gone silent goes to where it
+    /// was last heard, but never to another heard there since, by any id the
+    /// first has had, and what still waited for an answer is not tried again.
+    #[test]
+    fn a_command_for_the_vehicle_that_was_there_is_not_sent_to_another() {
+        let mut fake = FakeVehicle::new(1, 0xAAAA);
+        let (mut session, a) = on_serial(&mut fake);
+        let provisional = provisional_vid("l1", PEER, 1);
+        let own = crate::identity::apart_vid(&provisional);
+        let rtl = |vehicle_id: &str| CommandOrder {
+            receipt_id: "r1".into(),
+            vehicle_id: vehicle_id.to_owned(),
+            command: Command::Rtl,
+            force: false,
+        };
+        let returns = |effects: &[Effect]| {
+            let sent = commands(effects);
+            sent.iter().filter(|(command, _)| *command == 20).count()
+        };
+        session.tick(60_000_000);
+        assert_eq!(returns(&session.command(rtl(&a), 60_000_000)), 1);
+
+        let mut after_a_restart = Session::new(Config::default());
+        after_a_restart.set_known(vec![provisional.clone()]);
+        for (mut session, waiting) in [(session, 1), (after_a_restart, 0)] {
+            let mut heard = Vec::new();
+            for second in 61..70 {
+                let now = second * 1_000_000;
+                heard.extend(session.ingest("l1", PEER, &heartbeat_frame(1, 1, 0), now));
+                heard.extend(session.tick(now));
+                for id in [&a, &provisional] {
+                    let refused = session.command(rtl(id), now);
+                    assert!(
+                        matches!(
+                            refused.as_slice(),
+                            [Effect::CommandDone {
+                                outcome: CommandOutcome::NotSent(_),
+                                ..
+                            }]
+                        ),
+                        "{id} at {second} s: {refused:?}"
+                    );
+                }
+            }
+            assert_eq!(returns(&heard), 0, "{heard:?}");
+            assert_eq!(commands_done(&heard).len(), waiting, "{heard:?}");
+            assert_eq!(returns(&session.command(rtl(&own), 70_000_000)), 1);
+        }
+    }
+
+    /// A simulator's link runs one vehicle, which is itself at once, and
+    /// another once it is started again.
+    #[test]
+    fn a_simulated_vehicle_is_not_waited_for() {
+        let provisional = provisional_vid("l1", PEER, 1);
+        let mut fake = FakeVehicle::new(1, 1);
+        let mut session = Session::new(Config::default());
+        session.set_known(vec![provisional.clone()]);
+        for start in [0, 60_000_000] {
+            session.simulated("l1");
+            let heard = session.ingest("l1", PEER, &fake.heartbeat(), start);
+            assert!(vehicles(&heard).iter().any(|v| v.id == provisional));
+            converse(&mut session, &mut fake, heard, start);
+            assert_ne!(session.vehicle_at("l1", PEER, 1), Some(&*provisional));
+            session.close_link("l1");
+        }
     }
 
     #[test]

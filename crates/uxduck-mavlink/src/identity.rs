@@ -54,6 +54,14 @@ pub fn provisional_vid(link: &str, peer: &str, system_id: u8) -> String {
     .to_string()
 }
 
+/// The id of a vehicle that never says its UID, heard at an address whose
+/// provisional id is another vehicle's: from that id, so it keeps its own
+/// record from one start to the next.
+#[must_use]
+pub fn apart_vid(provisional: &str) -> String {
+    Uuid::new_v5(&NAMESPACE, format!("apart:{provisional}").as_bytes()).to_string()
+}
+
 /// A replay vehicle's id (ADR-0039 R3): from the id it had live, so the
 /// same flight opened again gives the same vehicle and tabs pinned to it
 /// stay.

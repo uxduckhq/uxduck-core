@@ -174,6 +174,7 @@ pub struct VehicleListResult {
 #[serde(rename_all = "camelCase")]
 pub struct VehicleSaveParams {
     pub id: String,
+    /// The vehicle's own name, whichever link it is heard on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Keep it out of the account's library, or put it back (S16).

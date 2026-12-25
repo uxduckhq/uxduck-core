@@ -296,6 +296,14 @@ pub trait LinkPort: Send {
     fn ground_heartbeat(&mut self, vehicle_id: &str, on: bool) {
         let _ = (vehicle_id, on);
     }
+    /// The ids vehicles whose UID is known went by before it came, each made
+    /// from the link, peer and system id it was heard at: told before any
+    /// link opens, and again when they change. Another vehicle plugged in
+    /// there is heard under the same id, so the data plane says nothing of
+    /// one until it knows which vehicle it is.
+    fn known_ids(&mut self, ids: &[String]) {
+        let _ = ids;
+    }
     /// The MAVLink system id UXDuck sends as and takes replies for, from
     /// its settings: told before any link opens, and again when it changes.
     fn connection_order(&mut self, order: &[String]) {

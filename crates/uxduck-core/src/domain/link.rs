@@ -14,6 +14,17 @@ pub struct UsbId {
     pub serial_number: Option<String>,
 }
 
+impl UsbId {
+    /// Whether `port` is the device a link was added with: the same vendor
+    /// and product, and the same serial number where the link's has one.
+    #[must_use]
+    pub fn is(&self, port: &Self) -> bool {
+        self.vendor_id == port.vendor_id
+            && self.product_id == port.product_id
+            && (self.serial_number.is_none() || self.serial_number == port.serial_number)
+    }
+}
+
 /// One spelling for each serial device, so two spellings of the same one
 /// match: macOS's `/dev/tty.X` is its `/dev/cu.X`, and Windows' `com3` and
 /// `\\.\COM3` are `COM3`. A path through a link, such as Linux's
@@ -42,7 +53,8 @@ pub fn serial_device_key(device: &str) -> String {
 pub enum LinkKind {
     /// Listens on a UDP port; each source address is a peer.
     UdpListen { host: String, port: u16 },
-    /// A serial device. With a USB identity it is found by that, not by path.
+    /// A serial device. With a USB identity it is found by that, not by path,
+    /// and another USB device at that path is left alone.
     Serial {
         device: String,
         baud: u32,

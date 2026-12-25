@@ -40,6 +40,20 @@ From a terminal instead:
 uxduck rpc call link/add --json '{"kind":{"type":"udp-listen","host":"0.0.0.0","port":15010}}'
 ```
 
+## Name the link and the vehicle
+
+They have separate names. **Link name** is what the connection is called, such as Field radio. Left empty, it is the port or address.
+
+UXDuck names a new vehicle after its type, such as Copter, and a notice offers **Rename**. To change it later, open the vehicle's page and edit **Vehicle name** under **Setup**.
+
+## Connect another vehicle
+
+UXDuck tells vehicles apart by the hardware ID in their flight controllers, not by the cable or radio they are on. Plug one in where another was and it shows up as itself, after up to 5 seconds, with its own name, settings and flights.
+
+A link to a USB device opens only that device, on whichever port you plug it into. When you plug in another flight controller, a notice says **Flight controller plugged in**. Choose **Connect** to give it a link of its own. A different telemetry radio needs its own link too. To move a link to another device instead, choose it under **Device** in the link's settings.
+
+Some flight controllers never send a hardware ID, and UXDuck can't tell two of those apart on one radio. On a **Read only** link UXDuck can't ask for the ID, so after it restarts, a vehicle there can show up as a new one.
+
 ## Forward to another ground station
 
 Add a **Forward to a program** link, such as Mission Planner on `127.0.0.1:14550`.
@@ -78,7 +92,7 @@ A computer whose clock nothing keeps, such as a Raspberry Pi with no clock batte
 
 ## Change or turn off a link
 
-On **Fleet**, each link has a switch and a pencil. The switch turns a link off or on without removing it. The pencil opens the link's settings in place: change its port, device, access or name and choose **Save**. **Remove** is in the settings.
+On **Fleet**, each link has a switch and a pencil. The switch turns a link off or on without removing it. The pencil opens the link's settings in place: change its port, device, access or **Link name** and choose **Save**. **Remove** is in the settings.
 
 From a terminal:
 

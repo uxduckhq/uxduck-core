@@ -315,8 +315,8 @@ pub(crate) fn saved_at_same_address(engine: &Engine, params: &LinkAddParams) -> 
         .values()
         .filter(|l| l.carries == carries && l.from_link.is_none())
         .filter(|l| match (&kind, &l.kind) {
-            (LinkKind::Serial { device, .. }, LinkKind::Serial { device: other, .. }) => {
-                device.trim() == other.trim()
+            (LinkKind::Serial { device, usb, .. }, LinkKind::Serial { .. }) => {
+                engine.same_device(&l.kind, device.trim(), usb.as_ref())
             }
             // A TCP server here serves its port on every address it listens
             // on, so the port is the place.
@@ -660,6 +660,40 @@ pub(crate) fn default_name(kind: &LinkKind) -> Option<String> {
     }
 }
 
+/// The default name of a serial link among the others: two can have had one
+/// path, each for its own USB device, so the later is "Serial ttyACM0 (2)".
+pub(crate) fn serial_name(engine: &Engine, kind: &LinkKind, except: Option<&str>) -> String {
+    let name = default_name(kind).unwrap_or_default();
+    let taken = |name: &str| {
+        engine
+            .state
+            .links
+            .values()
+            .any(|l| Some(l.id.as_str()) != except && l.name == name)
+    };
+    let mut free = name.clone();
+    let mut n = 1;
+    while taken(&free) {
+        n += 1;
+        free = format!("{name} ({n})");
+    }
+    free
+}
+
+/// Whether a link still has its default name, numbered or not, so nobody
+/// named it.
+pub(crate) fn has_default_name(link: &Link) -> bool {
+    default_name(&link.kind).is_some_and(|name| {
+        link.name.strip_prefix(&name).is_some_and(|rest| {
+            rest.is_empty()
+                || rest
+                    .strip_prefix(" (")
+                    .and_then(|rest| rest.strip_suffix(')'))
+                    .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n >= 2))
+        })
+    })
+}
+
 /// Checks a link's kind against the others and the host (ADR-0004 port
 /// ownership and routing rules), leaving out the link being changed
 /// (`except`). Returns the default name.
@@ -696,21 +730,16 @@ pub(crate) fn check_kind(
             if device.trim().is_empty() || *baud == 0 {
                 return Err(invalid("a serial link needs a device and a baud rate"));
             }
-            let taken = links.iter().find(|l| match &l.kind {
-                LinkKind::Serial {
-                    device: other,
-                    usb: other_usb,
-                    ..
-                } => other == device || (usb.is_some() && other_usb == usb),
-                _ => false,
-            });
+            let taken = links
+                .iter()
+                .find(|l| engine.same_device(&l.kind, device, usb.as_ref()));
             if let Some(other) = taken {
                 return Err(link_conflict(
                     other,
                     format!("\"{}\" already uses {device}", other.name),
                 ));
             }
-            Ok(default_name(kind).unwrap_or_default())
+            Ok(serial_name(engine, kind, except))
         }
         // One stick at a time (S173): the decoder takes the first it finds.
         LinkKind::UsbReceiver {} => {
@@ -1076,7 +1105,7 @@ fn update_link(
         if kind != before.kind {
             let name = check_kind(engine, &kind, Some(&before.id))?;
             // A link still called what its kind made it follows the new kind.
-            if Some(&link.name) == default_name(&before.kind).as_ref() {
+            if has_default_name(&before) {
                 link.name = name;
             }
             link.kind = kind;
@@ -1089,6 +1118,8 @@ fn update_link(
         }
         if !name.is_empty() {
             name.clone_into(&mut link.name);
+        } else if matches!(link.kind, LinkKind::Serial { .. }) {
+            link.name = serial_name(engine, &link.kind, Some(&link.id));
         } else if let Some(name) = default_name(&link.kind) {
             link.name = name;
         }
