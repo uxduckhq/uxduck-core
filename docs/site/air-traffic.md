@@ -13,7 +13,7 @@ To try it without a receiver, tick **Simulated aircraft nearby** in New simulati
 ## Traffic on the map
 
 Traffic starts with saved limits of **10 km horizontally** and **1 km above or
-below** your selected locations. The 3D map uses small neutral dots; hover or tap
+below** your selected locations. The 3D map uses small neutral dots. Hover or tap
 for callsign and altitude details. You can choose to keep labels visible.
 
 Open the map's **Traffic** dropdown or **Airspace → Traffic display and alerts**
@@ -24,11 +24,11 @@ range and solid amber rings show alert range, with altitude bands in the legend.
 
 **Nearby**, **All received**, and **Off** in Layers and On-screen display are
 shortcuts to these same choices for both maps. Nearby restores the saved numeric
-limits; All received disables both limits; Off hides the map traffic. There is
-no additional fixed 3D cutoff. Airspace still lists received aircraft with reasons
-when they are filtered from the map. An aircraft with an unknown altitude shows
+limits. All received turns both limits off. Off hides traffic on the map. The 3D map
+has no other distance limit. Airspace still lists aircraft that are filtered from the map,
+with the reason. An aircraft with an unknown altitude shows
 on the 2D map and in Airspace, but the 3D map leaves it out unless it sets off an
-alert; unavailable locations are explained rather than hiding everything.
+alert. If a location is unavailable, UXDuck says so and still shows the other traffic.
 
 Alerts are independently configurable, enabled by default within **2 km** and
 **300 m above or below** every vehicle with a current position. Neither arming
@@ -36,7 +36,7 @@ nor disarming changes your filters, alert settings or refresh interval.
 
 ## A vehicle's ADS-B receiver
 
-A vehicle with a receiver (ArduPilot `ADSB_TYPE` set) appears under its name as soon as it reports aircraft. Turn its switch on to use them. Each vehicle is off until you do.
+A vehicle with a receiver (ArduPilot `ADSB_TYPE` set) appears under its name as soon as it reports aircraft. Turn its switch on to use them. It is off until you do.
 
 ## A receiver on your network
 

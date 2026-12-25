@@ -74,7 +74,7 @@ When the Pi is on the vehicle, add `--onboard`:
 uxduck forward --in serial:/dev/ttyAMA0@57600 --out udp:192.168.1.20:15010 --onboard
 ```
 
-Once a second it sends its CPU temperature, CPU use, memory, storage and uptime over MAVLink with the vehicle's telemetry, so no SSH is needed. The vehicle's page lists it under **Companion computers**; a computer that stops answering is greyed. Temperatures follow your units in Settings.
+Once a second it sends its CPU temperature, CPU use, memory, storage and uptime over MAVLink with the vehicle's telemetry, so no SSH is needed. The vehicle's page lists it under **Companion computers**. A computer that stops answering is shown in grey. Temperatures follow your units in Settings.
 
 A second computer that carries no vehicle traffic, such as a Pi for vision, only reports:
 
@@ -82,17 +82,17 @@ A second computer that carries no vehicle traffic, such as a Pi for vision, only
 uxduck companion --to udp:192.168.1.20:15010 --computer-id 192
 ```
 
-Each computer on a vehicle needs its own number from 191 to 194. The forwarding Pi takes 191 unless you give it `--computer-id`; give each companion the next one. Add `--system-id` when the vehicle's system id is not 1.
+Each computer on a vehicle needs its own number from 191 to 194. The forwarding Pi takes 191 unless you give it `--computer-id`. Give each companion the next number. Add `--system-id` when the vehicle's system id is not 1.
 
-When a computer is added on the vehicle's page, its check reads the number its `uxduck companion` or `uxduck forward --onboard` was given. Its card then shows the readings sent under that number, whatever order the computers were added in.
+When you add a computer on the vehicle's page, UXDuck checks the number you gave its `uxduck companion` or `uxduck forward --onboard`. Its card then shows the readings sent under that number. The order in which you add computers does not matter.
 
-Each computer's **Clock** shows how far its clock is from this computer's, such as "8 days 6 h behind this computer", and how UXDuck measured it. UXDuck asks each computer for its time over MAVLink, and the answer is good to within half the time the question took there and back, usually under a millisecond on a LAN. A computer that does not answer, such as one running an older UXDuck, is read from the time on its status messages. That is said to be one way, because the delay on the way is not known.
+Each computer's **Clock** shows how far its clock is from this computer's, such as "8 days 6 h behind this computer", and how UXDuck measured it. UXDuck asks each computer for its time over MAVLink. The answer is accurate to half the round-trip time, usually under a millisecond on a LAN. If a computer does not answer, such as one running an older UXDuck, UXDuck uses the time on its status messages. That measurement is marked as one way, because the delay is not known.
 
-A computer whose clock nothing keeps, such as a Raspberry Pi with no clock battery and no time server it can reach, starts from the last time it saved each time it is switched on. It falls behind by every hour it was off. UXDuck on it then asks this computer for its time the same way and sets its own clock to it. After that it corrects the drift once a minute by running its clock a little faster or slower, so the clock never jumps back. This computer answers while UXDuck sends the vehicle its heartbeat, so while a UXDuck window is open or someone is in control remotely. Setting the clock needs the `CAP_SYS_TIME` capability: when UXDuck runs as a systemd service under its own user, add `AmbientCapabilities=CAP_SYS_TIME` to the service's `[Service]` section. A clock that systemd-timesyncd, chrony or another time service keeps is never changed.
+Some computers cannot keep the time while they are off, such as a Raspberry Pi with no clock battery and no time server. When switched on, such a computer starts from the last time it saved, so it is behind by the time it was off. UXDuck on that computer asks this computer for the time and sets its clock to it. After that it corrects the drift once a minute by running its clock a little faster or slower. The clock never jumps back. This computer answers only while UXDuck sends the vehicle its heartbeat. That is while a UXDuck window is open or someone is in control remotely. Setting the clock needs the `CAP_SYS_TIME` capability: when UXDuck runs as a systemd service under its own user, add `AmbientCapabilities=CAP_SYS_TIME` to the service's `[Service]` section. UXDuck never changes a clock that systemd-timesyncd, chrony or another time service sets.
 
 ## Change or turn off a link
 
-On **Fleet**, each link has a switch and a pencil. The switch turns a link off or on without removing it. The pencil opens the link's settings in place: change its port, device, access or **Link name** and choose **Save**. **Remove** is in the settings.
+On **Fleet**, each link has a switch and a pencil. The switch turns a link off or on without removing it. The pencil opens the link's settings. Change its port, device, access or **Link name** and choose **Save**. **Remove** is in the settings.
 
 From a terminal:
 

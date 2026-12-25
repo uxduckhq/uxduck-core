@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "0bf75b4b899fc5910756a9fd71c7381d88692106",
+  "sourceCommit": "848835f4241de58e489b79ce4ada34b9a1967d55",
   "licenseReady": true,
   "files": [
     {
@@ -10141,37 +10141,37 @@
     },
     {
       "path": "docs/site/air-traffic.md",
-      "sha256": "5fc2eed510baa27f7c7a99b4d0a56b46b666cc030fe2b651c274b7c17fb2a74c",
+      "sha256": "240470decbdd33a1e1777afdcfe98eac3301d5a56b74555142480c6fc2837eb8",
       "executable": false
     },
     {
       "path": "docs/site/ask-about-a-value.md",
-      "sha256": "be4fcba1ffdcfd7b5658c8979f97a0fc0bc5568447e7db2cba0b019029811e85",
+      "sha256": "b7c9d610d3aba0507f53eb0a7b1af9ee611258574de0b84189b8d6c2cbd35873",
       "executable": false
     },
     {
       "path": "docs/site/camera-video.md",
-      "sha256": "bfe94974a0bee8ce3888bea53a2981c2f4bdcb11db263c31a5625acb3b678a3e",
+      "sha256": "f827df7e7fdcb5093d6522165a1e6ac5e2b6cf096ca9e95d81daa42c4b2c29ed",
       "executable": false
     },
     {
       "path": "docs/site/cli.md",
-      "sha256": "ab5c67a2149ebf0bc2488097d725af0a3af641c69003a011c45102d0a51ad743",
+      "sha256": "59a340d8d7ac97546556203b64774d8674b24f914a176be4b0d25392f87a1ff5",
       "executable": false
     },
     {
       "path": "docs/site/confirmations.md",
-      "sha256": "e7f1d60867bfbf0451fbc8c4f588501c23bd82b10c0719f883086f313c76f52b",
+      "sha256": "45cabe256e63aa3b1ed8ef32fdcf2f2a35c1d55ca3118898f21f6e4127bf2d06",
       "executable": false
     },
     {
       "path": "docs/site/connect-a-vehicle.md",
-      "sha256": "76ba2cbe459ef1850883dca829c4944fc44095abbbbee91f903b72d67e11fb98",
+      "sha256": "d2b266ab8caabc92a454481aa0eef49f38a08a15f2a7a53504c70f9439c01238",
       "executable": false
     },
     {
       "path": "docs/site/controllers.md",
-      "sha256": "422d58906b766302b5509f763e4ef1b4e96eab480936511fa2106cd8cdfd93d4",
+      "sha256": "8f7c74a801df8bec41a80b0ecb6a20430ee3c8a2588f6393276317175a6facdd",
       "executable": false
     },
     {
@@ -10181,82 +10181,82 @@
     },
     {
       "path": "docs/site/install.md",
-      "sha256": "89b0c18517c0a7c39aedb98af593714395045b6bb4009ab6d41c772310460dcb",
+      "sha256": "f36b50814197f62100e735bd86b9e465cd7fe06e69a3ef7100ef4dc1fec2149e",
       "executable": false
     },
     {
       "path": "docs/site/keyboard-shortcuts.md",
-      "sha256": "921a53da6c2ffdda93883ab5ebd7facb5304279c4b952167586127fc87c13c75",
+      "sha256": "f63918674251a5569f9107dc9a97519ffb11de7149eb4dff555d06604df52501",
       "executable": false
     },
     {
       "path": "docs/site/managing-uxduck.md",
-      "sha256": "00ecf180d56389b7b30fb2a0b8f48a416168c90b0a874c71244b1955378ed9b4",
+      "sha256": "de463718f2169a381352717c686096fe1bf9175e8df5ae8b1c8198511aea09ef",
       "executable": false
     },
     {
       "path": "docs/site/mcp.md",
-      "sha256": "104ad04071619bca1e21ce57c3349f4dd116eeffa841efa363bda9b67cbca9b4",
+      "sha256": "be95b1f96584dde85071a332831a7024f6001e7c4fd74c961bf61c5eb329b5d7",
       "executable": false
     },
     {
       "path": "docs/site/parameters.md",
-      "sha256": "cfb10bbeadb80d88ea81a46c052c46c67e483216f452d0cdd54a84dd875ac262",
+      "sha256": "25bad1fb229552a01c69cd61210f584468ab75ca5dde550deed0fbdb787dca2f",
       "executable": false
     },
     {
       "path": "docs/site/practice.md",
-      "sha256": "f884ef09ae6393c1374f40c5e2741011c0c59f69279ed9a3a303930497d8bd22",
+      "sha256": "ddde813939fdc2b297776990c8cbfed8f566361bbaed6302cc26ce015b93a73f",
       "executable": false
     },
     {
       "path": "docs/site/replay.md",
-      "sha256": "b382cec345a206c33497692d2cc262d3d43daa38426024c3c8ec6dd964657525",
+      "sha256": "001766058c28dfa1a32fe358bd8e79b73d94e6b3deb7e29f773d4bda51871e0d",
       "executable": false
     },
     {
       "path": "docs/site/shared-computers.md",
-      "sha256": "4e85a8cca409baed4671b38f20a045321ec287b8ca189e0f4731989148c58aa3",
+      "sha256": "da638470a1c94911783bc468cbc7b21dce0d46d53cd10112801168d2de344026",
       "executable": false
     },
     {
       "path": "docs/site/suggest-a-feature.md",
-      "sha256": "f1b2862bb080e04f0f062a98405b6af3bd7b3d140c6b73e364a221e32f3aa0bc",
+      "sha256": "0a3a1bd913aca8033d8b4c0079367e7aabf5a3ffde6868b61cb42a17c7b353e8",
       "executable": false
     },
     {
       "path": "docs/site/telemetry-and-control.md",
-      "sha256": "2f9413fa3f9fdb122837f81692bb86ebf26eba7485e3f0ad6e3b64990ba55503",
+      "sha256": "3853a57cbd9519cbd92c329802f33f54d897282bd6389f41038fbd770033b6a2",
       "executable": false
     },
     {
       "path": "docs/site/troubleshooting.md",
-      "sha256": "dfa1d2ff7de8d86c967898e74188dc9422615ba4303db4296b6869122c98e1ef",
+      "sha256": "580193b48fe89c6f028451382213e230bb66bcf5163d4a120fd6475f4d160be2",
       "executable": false
     },
     {
       "path": "docs/site/try-in-the-browser.md",
-      "sha256": "aa704761599767915104b1ce693a7b785aa93449ffac24e67f09f698e7025174",
+      "sha256": "c03534aac0aaa01512d009612cd27f3360b24a4ddf601810a5356887f9e95fd1",
       "executable": false
     },
     {
       "path": "docs/site/tuning.md",
-      "sha256": "f314b98ba880b6e223b943cd2f29e090f680b6a3ec4f4538f82c4a4394f17dab",
+      "sha256": "2d2f5a5bb2fe169edaecf69c93f6026cc66b139e8069ef3ee9ad1864e0b47d61",
       "executable": false
     },
     {
       "path": "docs/site/watch-links.md",
-      "sha256": "8c626484f2c6710f8b86a731f2c0456fdec42560c1c819ea4c4e4924126eb0ae",
+      "sha256": "200e99a1dcd17bf1359441008e0e8ac2950ba6381de8225ed33eeb312419be49",
       "executable": false
     },
     {
       "path": "docs/site/write-a-plugin.md",
-      "sha256": "349bf4f2d25f707c381f9a094e7bcde30dd78be536541cff90e52e9372582e5e",
+      "sha256": "985b8ad2cc1e0c09c555be501ce72fd91b5047aabfb683d9a670ea2787c72f24",
       "executable": false
     },
     {
       "path": "docs/site/your-own-simulator.md",
-      "sha256": "0471ba164fea28e803261b95406a62d8813661ffd518ef8639a7302abd5bd853",
+      "sha256": "6ff8afdb8354cf6868d09007fb10cb047b801fb245693370905addb27b522baf",
       "executable": false
     },
     {

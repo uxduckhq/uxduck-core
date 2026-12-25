@@ -10,11 +10,11 @@ See, search and change a vehicle's parameters, with a history of every change.
 
 ## Download
 
-A vehicle's parameters download when it is first heard and after each restart. A dot marks a value changed from its default, and **Changed from default** shows only those.
+A vehicle's parameters download when it first connects and after each restart. A dot marks a value changed from its default, and **Changed from default** shows only those.
 
 ## Find one
 
-Parameters group by name: `BATT_FS_LOW_ACT` sits under `BATT_`, then `BATT_FS_`. To group parameters your own way, open one and add it to a group, such as "Hover tuning"; your groups come first. They are kept in this browser.
+Parameters group by name: `BATT_FS_LOW_ACT` sits under `BATT_`, then `BATT_FS_`. To group parameters your own way, open one and add it to a group, such as "Hover tuning". Your groups come first. They are saved in this browser.
 
 ## Change several at once
 
@@ -26,15 +26,15 @@ Every change of value goes in the vehicle's **History** with who made it and why
 
 ## Saved parameters
 
-**Save these…** keeps every value as it is now under a name, such as "Field tune", as a `.param` file in the vehicle's Files on this computer. **Saved parameters** lists them newest first, with how many values differ from the vehicle now. Open one to compare it, then hold **Apply** to write every value that differs: the values before are saved first as "Before Field tune", so switching back is one more apply. **Import .param…** keeps a file as a saved set and compares it before anything is written. **Export .param** saves the vehicle's values in Mission Planner's `NAME,value` format. From the command line: `uxduck params sets`, `save`, `apply` and `export`.
+**Save these…** saves every current value under a name, such as "Field tune". The set is a `.param` file in the vehicle's Files on this computer. **Saved parameters** lists them newest first, with how many values differ from the vehicle now. Open one to compare it, then hold **Apply** to write every value that differs. UXDuck first saves the current values as "Before Field tune". Apply that set to switch back. **Import .param…** adds a file as a saved set and compares it before anything is written. **Export .param** saves the vehicle's values in Mission Planner's `NAME,value` format. From the command line: `uxduck params sets`, `save`, `apply` and `export`.
 
 ## Restart
 
-Some values take effect only once the vehicle restarts. UXDuck says so where you wrote them; **Restart…** opens the Restart row in the vehicle's setup, which lists what is waiting and restarts it with a hold.
+Some values take effect only once the vehicle restarts. UXDuck says so where you wrote them. **Restart…** opens the Restart row in the vehicle's setup. It lists the values that need a restart. Press and hold to restart the vehicle.
 
 ## Your own descriptions
 
-In **Settings › Custom firmware › Parameter descriptions**, add the descriptions of your own firmware from a file, or from the URL your CI publishes them at; a set from a URL goes to your other computers with sync. From the command line: `uxduck params definitions add <file or URL>`.
+In **Settings › Custom firmware › Parameter descriptions**, add the descriptions of your own firmware from a file, or from the URL where your CI publishes them. A set from a URL syncs to your other computers. From the command line: `uxduck params definitions add <file or URL>`.
 
 With the ArduPilot source checkout that built your firmware, generate and add its descriptions:
 
@@ -42,7 +42,7 @@ With the ArduPilot source checkout that built your firmware, generate and add it
 uxduck params definitions generate path/to/ardupilot --vehicle Plane
 ```
 
-Use `Copter`, `Plane`, `Rover`, `Sub`, `Tracker` or `Blimp` for `--vehicle`. Python 3 with `lxml` is required; `PYTHON` can point to an existing virtual environment's interpreter. The generated set records the checkout's commit and is used only for firmware with that commit. Keep a clean checkout so the descriptions match its recorded source. Remove one with `uxduck params definitions remove <set-id>`.
+Use `Copter`, `Plane`, `Rover`, `Sub`, `Tracker` or `Blimp` for `--vehicle`. Python 3 with `lxml` is required. `PYTHON` can point to an existing virtual environment's interpreter. The generated set records the checkout's commit and is used only for firmware with that commit. Keep a clean checkout so the descriptions match its recorded source. Remove one with `uxduck params definitions remove <set-id>`.
 
 A PX4 vehicle describes its own parameters. UXDuck reads PX4's parameter metadata from the vehicle when it connects, so the descriptions match the firmware it runs. If the vehicle doesn't carry them, its parameters show names and values only, and its setup's **Definitions** says why.
 
@@ -59,7 +59,7 @@ uxduck mavlink dialects add acme.xml --commit 2a3dc4b7 --commit 9f00aa12
 uxduck mavlink dialects use Alpha --dialect "Acme fork"
 ```
 
-With the ArduPilot checkout that built your firmware, add its messages for builds of its commit in one step: `uxduck mavlink dialects generate path/to/ardupilot` reads its `ardupilotmega.xml` and the files that includes. Only the messages your fork adds or changes are kept; a standard message that only lacks fields newer MAVLink added still decodes with UXDuck's own.
+With the ArduPilot checkout that built your firmware, add its messages for builds of its commit in one step: `uxduck mavlink dialects generate path/to/ardupilot` reads its `ardupilotmega.xml` and the files that includes. Only the messages your fork adds or changes are saved. A standard message that only lacks fields newer MAVLink added still decodes with UXDuck's own.
 
 ## Missing descriptions
 

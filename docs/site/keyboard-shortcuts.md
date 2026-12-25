@@ -35,7 +35,7 @@ Type `>` in the input to list every action with its shortcut. Keep typing to nar
 
 The Cockpit shows each of its parts' keys beside their names. Leaving Guide turns Go to off.
 
-Shortcuts with ⌥ (Alt) follow the key's place on the keyboard, whatever character it types. Most actions leave text fields alone; Settings, the command palette, the sidebar, Home, Fleet and Places also work while typing. There are none on touch screens; use `>` in the input instead.
+Shortcuts with ⌥ (Alt) follow the key's place on the keyboard, whatever character it types. Most shortcuts do nothing while you type in a text field. Settings, the command palette, the sidebar, Home, Fleet and Places also work while typing. There are no shortcuts on touch screens. Use `>` in the input instead.
 
 ## Replay shortcuts
 
@@ -43,10 +43,10 @@ While a replay is open and no text field has the cursor:
 
 | Action                        | Key             |
 | ----------------------------- | --------------- |
-| Play or pause; restart at end | Space           |
-| Back or on 5 seconds          | ← →             |
-| Back or on 10 seconds         | J L             |
-| Back or on 30 seconds         | Shift+← Shift+→ |
+| Play, pause or restart at end | Space           |
+| Back or forward 5 seconds     | ← →             |
+| Back or forward 10 seconds    | J L             |
+| Back or forward 30 seconds    | Shift+← Shift+→ |
 | Step a frame                  | , .             |
 | Slower or faster              | Shift+< Shift+> |
 | Start or end                  | Home End        |
@@ -63,7 +63,7 @@ While a map has the focus, the arrows pan it instead.
 | Quit UXDuck  | ⌘Q    | Ctrl+Q            |
 | Full screen  | ⌃⌘F   | F11               |
 
-Settings is also in the **UXDuck** menu on macOS and **File** on Windows and Linux. Opening Settings keeps your workspace behind it; pressing its shortcut again leaves Settings open. Its native menu follows changes you make to the shortcut. **File › New Window** opens another view of the same UXDuck. Closing a window leaves UXDuck running. The quit shortcut asks first only when a vehicle, simulation, forward link or recording would stop.
+Settings is also in the **UXDuck** menu on macOS and **File** on Windows and Linux. Settings opens over your workspace. Pressing its shortcut again leaves Settings open. If you change the shortcut, the menu shows the new one. **File › New Window** opens another view of the same UXDuck. Closing a window leaves UXDuck running. The quit shortcut asks first only when a vehicle, simulation, forward link or recording would stop.
 
 The desktop app's Edit, View and Window menus provide the standard editing, zoom and window controls for your platform.
 
@@ -73,4 +73,4 @@ The desktop app's Edit, View and Window menus provide the standard editing, zoom
 2. Choose an action's shortcut, then press the new keys. Hold ⌘, ⌃ or ⌥ (Ctrl or Alt) with the key.
 3. **Clear** removes it, **Reset** puts it back, and **Reset all shortcuts** puts them all back.
 
-Your shortcuts work in every window. Where two actions share a key, Settings says which one runs; UXDuck's own shortcut wins.
+Your shortcuts work in every window. Where two actions share a key, Settings says which one runs. UXDuck's own shortcut takes priority.

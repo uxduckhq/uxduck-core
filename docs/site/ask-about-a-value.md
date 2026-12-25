@@ -2,10 +2,10 @@
 title: Ask about a value
 order: 9
 group: Use your vehicle
-summary: Read a value’s units and source; ask about it in AI preview builds.
+summary: Read a value’s units and source, or ask about it in AI preview builds.
 ---
 
-Find out what a value means, or hand it to the agent and ask about it.
+Find out what a value means, or ask the agent about it.
 
 ## Read what a value is
 

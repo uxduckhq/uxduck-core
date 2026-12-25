@@ -6,7 +6,7 @@ group: Debug and integrate
 summary: Diagnose missing vehicles, stale telemetry, ArduPilot pre-arm failures and missing parameter descriptions.
 ---
 
-Start with the connection, then the age of the evidence, then the vehicle's messages. These checks read state without changing flight settings.
+Check the connection first, then how old the values are, then the vehicle's messages. These checks read state without changing flight settings.
 
 ## The vehicle is missing
 
@@ -21,9 +21,9 @@ Use the Telemetry value's information button to check its source and unit. In MC
 
 - An old heartbeat and old sensor messages suggest a connection or sender problem.
 - A fresh heartbeat with old sensor messages points to a particular stream or sensor. Check whether that message type is actually arriving before changing stream rates.
-- A missing value or a dash is missing evidence, not a reading of zero. Above-terrain altitude needs terrain data; above-home and sea-level altitude use different reference frames.
+- A missing value or a dash means there is no reading. It does not mean zero. Above-terrain altitude needs terrain data. Above-home and sea-level altitude use different reference frames.
 
-Repeat the read while reproducing the symptom, or use [telemetry over time](mcp.md#compare-telemetry-over-time). Check the reported coverage and limits; recent history starts when UXDuck starts capturing it.
+Repeat the read while reproducing the symptom, or use [telemetry over time](mcp.md#compare-telemetry-over-time). Check the reported coverage and limits. Recent history starts when UXDuck starts capturing it.
 
 ## Arming or a command is refused
 
@@ -35,11 +35,11 @@ For intermittent GPS, EKF, vibration or battery problems, correlate messages wit
 
 ## Parameter descriptions are missing
 
-Run `uxduck params definitions list` and follow [Missing descriptions](parameters.md#missing-descriptions). Values and descriptions are separate downloads. The public key that checks the catalogue is built into UXDuck, including a build from source, so there is nothing to supply. Custom firmware needs descriptions from its matching commit.
+Run `uxduck params definitions list` and follow [Missing descriptions](parameters.md#missing-descriptions). Values and descriptions are separate downloads. The public key that checks the catalogue is built into UXDuck, including a build from source, so you don't need to provide it. Custom firmware needs descriptions from its matching commit.
 
 ## Camera video is blank
 
-Run `uxduck video list`. Use `uxduck video probe --port 5600` to inspect the arriving stream, replacing `5600` with its port; `uxduck video probe --help` lists the options. Check its transport and codec against [Camera video](camera-video.md). QGroundControl and UXDuck cannot both listen on the same UDP port on this computer.
+Run `uxduck video list`. Use `uxduck video probe --port 5600` to inspect the arriving stream, replacing `5600` with its port. `uxduck video probe --help` lists the options. Check its transport and codec against [Camera video](camera-video.md). QGroundControl and UXDuck cannot both listen on the same UDP port on this computer.
 
 ## A controller input is missing or shared
 
@@ -47,7 +47,7 @@ Check the active radio model's channel monitor and USB joystick mode, then compa
 
 ## Show your location on Linux
 
-UXDuck reads a GPS receiver plugged into this computer first, through gpsd. Without one, it asks GeoClue, Linux's location service, where this computer is, and GeoClue asks you through an agent on your desktop the first time. If **Show your location** says this computer has no location service, install GeoClue:
+UXDuck reads a GPS receiver plugged into this computer first, through gpsd. Without one, it asks GeoClue, Linux's location service, where this computer is. The first time, GeoClue asks for your permission through an agent on your desktop. If **Show your location** says this computer has no location service, install GeoClue:
 
 | Distribution                    | Command                                    |
 | ------------------------------- | ------------------------------------------ |
@@ -55,9 +55,9 @@ UXDuck reads a GPS receiver plugged into this computer first, through gpsd. With
 | Fedora                          | `sudo dnf install geoclue2 geoclue2-demos` |
 | Arch Linux                      | `sudo pacman -S geoclue`                   |
 
-Each package includes GeoClue's agent, which starts when you sign in; GNOME has its own. Sign out and back in, then press **Show your location** again.
+Each package includes GeoClue's agent, which starts when you sign in. GNOME has its own. Sign out and back in, then press **Show your location** again.
 
-GeoClue finds the computer from nearby Wi-Fi networks through an online service. Debian 12, Raspberry Pi OS and Arch use beaconDB. Ubuntu 24.04's GeoClue still asks Mozilla Location Service, which closed in 2024, so UXDuck keeps saying it couldn't find where this computer is. Point it at beaconDB:
+GeoClue finds the computer from nearby Wi-Fi networks through an online service. Debian 12, Raspberry Pi OS and Arch use beaconDB. Ubuntu 24.04's GeoClue still asks Mozilla Location Service, which closed in 2024. UXDuck then says it couldn't find where this computer is. To fix this, use beaconDB:
 
 ```
 sudo mkdir -p /etc/geoclue/conf.d
@@ -75,4 +75,4 @@ UXDuck doesn't guess where you are. Until gpsd or GeoClue works, use **Search pl
 
 Include the running version and release stage from `uxduck rpc call daemon/about`, the vehicle's firmware version, the link type, the exact symptom and when it happened. Add the recent message or command receipt and whether telemetry was fresh. For an MCP investigation, include the requested interval, actual coverage, missing keys and truncation flags.
 
-Review screenshots and command output before sharing: they can contain vehicle locations, network addresses and other details of your setup. Onboard DataFlash and ULog analysis is not available through these MCP tools yet.
+Review screenshots and command output before sharing. They can contain vehicle locations, network addresses and other details of your setup. Onboard DataFlash and ULog analysis is not available through these MCP tools yet.

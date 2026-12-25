@@ -37,7 +37,7 @@ uxduck open --print
 
 `--print` prints the browser address without opening it. `uxduck daemon start`
 starts UXDuck in the background without a window. `uxduck mcp` only connects to
-an already running UXDuck; start it yourself before connecting an AI agent.
+an already running UXDuck. Start it yourself before connecting an AI agent.
 
 ## Read one vehicle
 
@@ -69,13 +69,13 @@ uxduck rpc call place/locate --json '{"key":"CHOSEN_KEY","text":"CHOSEN_TEXT"}'
 
 The result's `place` contains `latitudeDeg` and `longitudeDeg`. Read `terrain/at`
 at those coordinates for the ground elevation, then use them and that height with
-`sim/start`. Searching and locating read data only; they never start a simulation
+`sim/start`. Searching and locating only read data. They never start a simulation
 or save a place. Both respect the selected operator's place-name search setting.
 See [Use with AI agents](mcp.md#choose-a-simulation-s-starting-place) for MCP.
 
 ## Send a command
 
-Choose the target explicitly when more than one vehicle is connected. Read the command's receipt to see whether UXDuck refused it, the vehicle rejected it, or the vehicle accepted it. Acceptance does not prove the action has finished: check the resulting telemetry and messages.
+Choose the target explicitly when more than one vehicle is connected. Read the command's receipt to see whether UXDuck refused it, the vehicle rejected it, or the vehicle accepted it. Acceptance does not prove the action has finished. Check the resulting telemetry and messages.
 
 ```sh
 uxduck command --vehicle VEHICLE_ID arm
@@ -95,7 +95,7 @@ uxduck replay --restart
 uxduck replay --close
 ```
 
-Without a source it shows the replay open now, or opens the last flight when none is open. `--speed` takes 0.1 to 16. `--at` goes to seconds into the flight.
+Without a source, it shows the open replay. If no replay is open, it opens the last flight. `--speed` takes 0.1 to 16. `--at` goes to a time in the flight, in seconds.
 
 ## Find the remaining commands
 

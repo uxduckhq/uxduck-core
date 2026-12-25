@@ -6,17 +6,17 @@ group: Get started
 summary: Install the UXDuck ground control station on macOS, Windows, Linux or Raspberry Pi and check that it is running.
 ---
 
-Install UXDuck to connect real vehicles over USB, radio or your network, and to keep things running without a browser tab.
+Install UXDuck to connect real vehicles over USB, radio or your network. The installed app also keeps running without a browser tab.
 
 Download for your computer from [uxduck.com/download](https://uxduck.com/download). Then:
 
 ## macOS
 
-Open the `.dmg` and drag **UXDuck** onto **Applications**. Wait for copying to finish, then open the installed app. If reinstalling, quit UXDuck from its menu bar before replacing it; closing its window leaves it running.
+Open the `.dmg` and drag **UXDuck** onto **Applications**. Wait for copying to finish, then open the installed app. If you are reinstalling, quit UXDuck from its menu bar before replacing it. Closing its window leaves it running.
 
 Without administrator access, copy the same app to the **Applications** folder inside your home folder (`~/Applications`). Create that folder if needed. Finder can open it with **Go › Go to Folder** and `~/Applications`. No administrator password is needed for that folder.
 
-Existing 0.3.0 settings and data are preserved. If the old copy is in `/Applications` and you cannot replace it, copy UXDuck into your home Applications folder instead and open it from `~/Applications`.
+Existing 0.3.0 settings and data are not changed. If the old copy is in `/Applications` and you cannot replace it, copy UXDuck into your home Applications folder instead and open it from `~/Applications`.
 
 The command-line tool is inside the app: use `~/Applications/UXDuck.app/Contents/MacOS/uxduck` in place of `uxduck` in the commands below.
 
@@ -70,7 +70,7 @@ While UXDuck runs, its icon is in the menu bar on a Mac, the notification area o
 
 ## Updates
 
-UXDuck checks for new app versions even with its window closed and asks before installing. Open **About › App updates** to check, install, or see what is waiting. Installing closes and reopens UXDuck; your computer doesn't restart. On macOS, downloading starts after approval and safe shutdown; updates to your own `~/Applications/UXDuck.app` need no administrator password. Replacing a protected system installation may require administrator permission. Windows and Linux download updates in the background and may ask for authorization to install.
+UXDuck checks for new app versions even with its window closed and asks before installing. Open **About › App updates** to check, install, or see what is ready to install. Installing closes and reopens UXDuck. Your computer doesn't restart. On macOS, downloading starts after approval and safe shutdown. Updates to your own `~/Applications/UXDuck.app` need no administrator password. Replacing a protected system installation may require administrator permission. Windows and Linux download updates in the background and may ask for authorization to install.
 
 If vehicles, recordings, simulations or other work are active, About lists them. Finish that work to install, or choose **Install anyway**, which asks before interrupting it. A disconnected real vehicle last seen armed counts as active until it reconnects and confirms it is disarmed. Updates never restart your computer.
 

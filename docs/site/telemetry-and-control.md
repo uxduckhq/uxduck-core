@@ -14,17 +14,17 @@ When the first vehicle connects, the flight layout replaces **Home**, once: the 
 
 ## Telemetry
 
-One tile per value, in your units. A tile fills red, amber or green by its colour rules, such as the battery under 20 % in red. Tiles of a vehicle no longer heard turn grey with when it was last seen. Search highlights matching tiles; **Enter** steps between them. Drag a tile to move it.
+One tile per value, in your units. A tile fills red, amber or green by its colour rules, such as the battery under 20 % in red. Tiles of a vehicle no longer heard turn grey with when it was last seen. Search highlights matching tiles. **Enter** steps between them. Drag a tile to move it.
 
-Every type's defaults end with the vehicle's health: RC RSSI, Telemetry radio, EKF, vibration and battery used. RC RSSI uses the autopilot's configured RSSI source, usually the receiver. For ArduPilot and PX4 it shows as 0 to 100 %, from each one's own scale. Other autopilots show a dash. **RC RSSI (raw)** in **Add tile** keeps the reading as the vehicle sent it. RC RSSI has no generic warning thresholds. Telemetry radio uses the radio's own status report; availability depends on the hardware, firmware and connection. A dash means no reading is available, rather than a modem fault. The desktop header uses RC RSSI by default. EKF turns amber at 0.5 and red at 0.8, and vibration at 30 and 60 m/s². Planes add wind, multicopters the rangefinder's height, and submarines leaks and water temperature. A value the vehicle never sends is left out.
+Every type's defaults end with the vehicle's health: RC RSSI, Telemetry radio, EKF, vibration and battery used. RC RSSI uses the autopilot's configured RSSI source, usually the receiver. For ArduPilot and PX4 it shows as 0 to 100 %, from each one's own scale. Other autopilots show a dash. **RC RSSI (raw)** in **Add tile** keeps the reading as the vehicle sent it. RC RSSI has no generic warning thresholds. Telemetry radio uses the radio's own status report. Availability depends on the hardware, firmware and connection. A dash means no reading is available, rather than a modem fault. The desktop header uses RC RSSI by default. EKF turns amber at 0.5 and red at 0.8, and vibration at 30 and 60 m/s². Planes add wind, multicopters the rangefinder's height, and submarines leaks and water temperature. A value the vehicle never sends is left out.
 
 Altitude is three tiles: **Altitude above home** in every flying type's defaults, and **Altitude above sea level** and **Altitude above terrain** from **Edit layout…**. Above terrain comes from the terrain data the vehicle holds, so it shows a dash until the vehicle has data for where it is. Give an altitude tile a name of your own and its frame moves beside the number.
 
-**Edit layout…** changes them, their order and their colour rules; editing UXDuck's default saves it as your own. Layouts follow you to your other computers with sync.
+**Edit layout…** changes the tiles, their order and their colour rules. If you edit UXDuck's default, it is saved as your own layout. Layouts sync to your other computers.
 
 ## Cockpit
 
-Everything that acts on the vehicle: its mode, arming, take-off, landing, return and the rest, each with its receipt, and, in preview builds, plugins' buttons. A simulated vehicle also has **Pause**, **Save snapshot** and **Stop simulation**. **Pause** freezes it where it is until you choose **Resume**. **Shift+P** does the same. An ArduPilot simulation also has **Speed**, how much faster than real time it flies. A PX4 simulation keeps the speed chosen in **New simulation** until it stops, and PX4's simulator has no wind. A stopped simulation stays in the sidebar as Stopped, with its name, history and tabs, also after UXDuck restarts; **Start simulation** starts it again from where it first started. In its **…** menu, **Simulation › Stop and hide** hides it until you start it again, and **Delete simulation…** removes it with its history after asking. A real vehicle can't pause, so the Cockpit says what holds one in place instead. A practice exercise can't be paused. The **…** beside its name is the same menu as in the sidebar.
+The Cockpit has the vehicle's commands, such as mode, arming, take-off, landing and return. Each command shows a receipt. In preview builds, plugins can add buttons here. A simulated vehicle also has **Pause**, **Save snapshot** and **Stop simulation**. **Pause** freezes it where it is until you choose **Resume**. **Shift+P** does the same. An ArduPilot simulation also has **Speed**, how much faster than real time it flies. A PX4 simulation keeps the speed chosen in **New simulation** until it stops, and PX4's simulator has no wind. A stopped simulation stays in the sidebar as Stopped, with its name, history and tabs, also after UXDuck restarts. **Start simulation** starts it again from where it first started. In its **…** menu, **Simulation › Stop and hide** hides it until you start it again, and **Delete simulation…** removes it with its history after asking. A real vehicle can't pause, so the Cockpit says what holds one in place instead. A practice exercise can't be paused. The **…** beside its name is the same menu as in the sidebar.
 
 While the vehicle holds a mission, the Cockpit's **Mission** subtab (**Shift+M**) shows how far through it the vehicle is, and while it runs, what's left: "Running step 3 of 6 · 1.2 km, about 4 min left", at the plan's speeds. Under that, **Step** lists the mission's steps by number and command, such as "4 · Waypoint", with the current one marked. Choose one and press **Go to step**: in AUTO the vehicle goes on to it at once, and in any other mode it is where the mission goes on from once it is in AUTO. **Restart mission** sends it back to step 1 and resets its repeats, so a finished mission can fly again. In flight it is held, because the steps already flown are flown again. On ArduPilot, **AUTO** under the steps says what switching to AUTO does: it goes on from the current step, or starts again from step 1 (`MIS_RESTART`), and the Cockpit says so when you choose a later step. **Clear it when it restarts** sets whether the vehicle forgets its mission at each boot (`MIS_OPTIONS`). The palette has **Restart Alpha's mission** and **Go to a step of Alpha's mission** too. On the Missions page, each step of the vehicle's mission has **Go to**, and right-clicking one of its waypoints on the map offers **Go to step 3 · Waypoint**.
 
@@ -42,13 +42,13 @@ For sticks, switches and gamepad buttons, follow [Controllers and radio transmit
 
 ## Messages
 
-Everything the vehicle says, such as `PreArm: Throttle below failsafe`, in the order it came. Filter by severity, or search.
+This tab lists every message from the vehicle, such as `PreArm: Throttle below failsafe`, in the order they arrived. Filter by severity, or search.
 
-Only warnings and worse become notifications; **Vehicle messages that notify** in **Settings › UXDuck on this computer** changes that. The newest message shows briefly at the foot of the sidebar; choose it to see it in Messages.
+Only warnings and more severe messages become notifications. **Vehicle messages that notify** in **Settings › UXDuck on this computer** changes that. The newest message shows briefly at the foot of the sidebar. Choose it to see it in Messages.
 
 ## Instruments
 
-Speed, altitude and heading as large numbers, each with a thin rail showing where it will be in about five seconds, over a quiet horizon. The altitude is the one chosen in **Settings › Altitude**, above home unless you change it, with its frame named beside it. A ring with wings shows where the vehicle is going, so drift in the wind or a boat's slip shows at once. A chip appears only when the battery, GPS, EKF, vibration or radio is past its threshold, the worst first. Rovers and boats leave out the climb and show the next waypoint, and submarines show depth.
+This tab shows speed, altitude and heading as large numbers over a horizon. A thin rail beside each shows its expected value in about five seconds. The altitude is the one chosen in **Settings › Altitude**, above home unless you change it, with its frame named beside it. A ring with wings shows where the vehicle is going, so drift in the wind or a boat's slip shows at once. A chip appears only when the battery, GPS, EKF, vibration or radio is past its threshold, the worst first. Rovers and boats leave out the climb and show the next waypoint, and submarines show depth.
 
 ## Instruments (classic)
 
@@ -56,7 +56,7 @@ Open it from **+** or the input, or, in a build with AI chat enabled, ask the ag
 
 If UXDuck loses contact with the vehicle, the instruments grey out and say so.
 
-The on-screen displays over a camera and over the 3D map show altitude in the frame **Settings › Altitude reference** chooses. To show them another way, open the display's menu (the gauge button) and pick under **Altitude**: above home, above mean sea level, or above terrain. The choice holds for every on-screen display, and **As in Settings** follows Settings again. Above terrain needs the vehicle's terrain data; until it has some, the display falls back to another frame and names it.
+The on-screen displays over a camera and over the 3D map show altitude in the frame **Settings › Altitude reference** chooses. To show them another way, open the display's menu (the gauge button) and pick under **Altitude**: above home, above mean sea level, or above terrain. The choice holds for every on-screen display, and **As in Settings** follows Settings again. Above terrain needs the vehicle's terrain data. Until it has some, the display uses another frame and names it.
 
 ### Camera behind the instruments
 
@@ -64,6 +64,6 @@ Either instruments tab can show the vehicle's camera behind it, as an FPV goggle
 
 ## Check freshness before diagnosing
 
-A colour threshold is a display rule, not a diagnosis. Check the value’s unit, source and timestamp, and compare it with the vehicle’s messages. A dash means no value is available; it does not mean zero. A recent heartbeat does not prove every sensor value is fresh.
+A colour threshold is a display rule, not a diagnosis. Check the value’s unit, source and timestamp, and compare it with the vehicle’s messages. A dash means no value is available. It does not mean zero. A recent heartbeat does not prove every sensor value is fresh.
 
 For stale values, connection problems or rejected commands, follow [Troubleshooting](troubleshooting.md). To compare a voltage dip or a GPS change over time, use the [MCP telemetry window](mcp.md#compare-telemetry-over-time).

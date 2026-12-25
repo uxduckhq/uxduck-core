@@ -2,15 +2,15 @@
 title: Write a plugin
 order: 11
 group: Preview features
-summary: Develop and test a plugin; the Plugins page is hidden in production.
+summary: Develop and test a plugin. The Plugins page is hidden in production.
 availability: Preview guide. The Plugins page and in-app AI chat are currently hidden in production builds. These instructions apply to development and staging builds.
 ---
 
 Plugins add your own values, panels, map features and commands to UXDuck.
 
 The **native daemon** runs plugins, including when its UI is open in Chrome.
-Browser-only UXDuck has no plugin host. Develop against a local native daemon;
-the folder you install must be readable on that daemon's computer.
+Browser-only UXDuck has no plugin host. Develop against a local native daemon.
+The folder you install must be readable on that daemon's computer.
 
 ## Three ways to write one
 
@@ -29,11 +29,11 @@ The first writes `plugin.json`, `index.ts` and a test: `test.tlog`, a short synt
 
 Install with `uxduck plugin install battery-watch`, or **Install from a folder** on
 the **Plugins** page. The daemon must be running. Edit the source, test again, and
-install the same folder again to reload it; there is no file watcher.
+install the same folder again to reload it. There is no file watcher.
 
 ## A first useful change
 
-The manifest selects inputs; the script returns outputs. Keep both in step:
+The manifest selects inputs and the script returns outputs. Update both together:
 
 ```json
 {
@@ -81,7 +81,7 @@ export function onItems(batch: ItemBatch): Effects {
 Change `test.json` to `{"expect":{"items":["battery_watch.remaining_pct"]}}` when
 changing the output key. Open the tab from **+** › **Plugins** › **Battery watch**.
 Before using other telemetry keys, inspect `uxduck rpc call telemetry/get --json '{"id":"…"}'`.
-Subscriptions deliver updates rather than a complete snapshot; retain earlier
+Subscriptions deliver updates rather than a complete snapshot. Store earlier
 values per vehicle when a calculation needs several keys across batches.
 
 ## Test another idea
@@ -97,7 +97,7 @@ uxduck plugin test plugins/home-distance-ts --tlog battery-watch/test.tlog --com
 ```
 
 `test.json` has the exact shape `{"expect":{"items":["group.key"]}}`, with at least one key. Every listed
-key must be produced; malformed expectations fail. Without that optional file,
+key must be produced. Malformed expectations fail. Without that optional file,
 the command reports **replay only**, with no assertions. Key presence does not
 assert a numeric value, a warning threshold, a map shape or a command's outcome.
 The generated 29-second recording cannot verify a low-battery warning or a
@@ -120,7 +120,7 @@ A script exports any of these, each taking its input and returning effects:
 - `onStart`: once, after `describe`, with what it kept.
 - `describe`: its panels.
 
-Effects are commands, messages by name (only those in `sends`), items with a unit, notifications, map features, log lines and `store`. An item's key ends in its unit, such as `home.distance_m`, `stopwatch.elapsed_s` for seconds or `clock.now_at` for a moment. An item with no vehicle is the plugin's own, shown in its tab; give it `ratePerS` (1 for a running stopwatch) and the app counts on between updates. Helpers come from `@uxduck/sdk`; nothing else can be imported.
+Effects are commands, messages by name (only those in `sends`), items with a unit, notifications, map features, log lines and `store`. An item's key ends in its unit, such as `home.distance_m`, `stopwatch.elapsed_s` for seconds or `clock.now_at` for a moment. An item with no vehicle belongs to the plugin and is shown in its tab. Give it `ratePerS` (1 for a running stopwatch) and the app keeps counting between updates. Helpers come from `@uxduck/sdk`. Nothing else can be imported.
 
 Handlers are synchronous. There is no DOM, Node runtime, filesystem, fetch or
 package loader. The SDK exposes `value`, `text`, `table`, `latest`, `notify`,
@@ -135,23 +135,23 @@ import without package installation.
 An item key is `group.name`, lower case with underscores. Units require their
 suffix: meter `_m`, meter-per-second `_mps`, percent `_pct`, volt `_v`, ampere
 `_a`, degree `_deg`, second `_s`, time `_at`. Unitless text and counts have no
-unit suffix. `timeUs` is microseconds; `nowMs` and `Date.now()` are milliseconds;
-an item's `time` unit is **Unix seconds**. During replay, handler clocks advance
+unit suffix. `timeUs` is microseconds. `nowMs` and `Date.now()` are milliseconds.
+An item's `time` unit is **Unix seconds**. During replay, handler clocks advance
 with the recording rather than the time taken to run it.
 
 ## Keeping state
 
-`store` keeps keys across restarts of the plugin and of UXDuck: `{ store: { timer: { endsAt } } }` sets one, `null` removes one. A plugin keeps at most 64 KB, on this computer only, and gets it back in `onStart`.
+`store` keeps keys across restarts of the plugin and of UXDuck: `{ store: { timer: { endsAt } } }` sets one, `null` removes one. A plugin can store at most 64 KB, on this computer only. It gets the data back in `onStart`.
 
 ## Your vendor's messages
 
-A plugin can bring its vendor's MAVLink messages as a dialect file: MAVLink's XML, beside `plugin.json`, named in `"dialect": "acme.xml"`. While the plugin runs, its messages are decoded for it and sent by name like the ArduPilot dialect's; list them in `subscribe.messages` and `sends` as usual. Only `<messages>` is read, so `<include>` and enums may stay. A message whose id or name the ArduPilot dialect or another plugin already uses is refused at install.
+A plugin can bring its vendor's MAVLink messages as a dialect file: MAVLink's XML, beside `plugin.json`, named in `"dialect": "acme.xml"`. While the plugin runs, its messages are decoded for it and sent by name like the ArduPilot dialect's. List them in `subscribe.messages` and `sends` as usual. Only `<messages>` is read, so `<include>` and enums may stay. A message whose id or name the ArduPilot dialect or another plugin already uses is refused at install.
 
 `uxduck dev decode flight.tlog --plugin <folder>` prints a tlog's messages by name with that dialect.
 
 ## Commands
 
-Each command in `plugin.json` has a `name`, a `title`, a `description`, its `parameters` as JSON Schema and a `risk` (`none`, `confirm` or `dangerous`). A `none` command may suggest a `shortcut`, such as `Alt+C`; it is left unbound when it clashes with one of UXDuck's own. Commands appear in the input (type `>` and their title) and the agent runs them after an operator allows it.
+Each command in `plugin.json` has a `name`, a `title`, a `description`, its `parameters` as JSON Schema and a `risk` (`none`, `confirm` or `dangerous`). A `none` command may suggest a `shortcut`, such as `Alt+C`. The shortcut is not set if it clashes with one of UXDuck's own. Commands appear in the input (type `>` and their title) and the agent runs them after an operator allows it.
 
 ## Preflight checks
 
@@ -165,9 +165,9 @@ Ask in a chat for a value or a panel UXDuck does not have, such as "show the dis
 
 ## On your other computers, and shared
 
-With sync on, a plugin you install follows you to your other computers. There it reads only: anything more it asks for, such as commanding vehicles, waits for you on that computer's **Plugins** page until you choose **Allow**. Each new version waits again. Removing it where you installed it removes it everywhere.
+With sync on, a plugin you install is also installed on your other computers. There it can only read. Anything else it asks for, such as commanding vehicles, needs you to choose **Allow** on that computer's **Plugins** page. Each new version needs this again. Removing it where you installed it removes it everywhere.
 
-**Share link**, under a plugin's **What it may do and uses** on the **Plugins** page, makes a link anyone signed in to UXDuck can install from. They see who shared it and what it asks for, and decide themselves. Shared plugins are not reviewed by UXDuck. **Stop sharing** turns the link off; copies already installed stay.
+**Share link**, under a plugin's **What it may do and uses** on the **Plugins** page, makes a link anyone signed in to UXDuck can install from. They see who shared it and what it asks for, and decide themselves. Shared plugins are not reviewed by UXDuck. **Stop sharing** turns the link off. Copies already installed are not removed.
 
 ## Panels and the map
 
@@ -178,27 +178,27 @@ A panel with `"tab": true` is a tab of its own instead. A plugin's tab panels sh
 Add `"vehicle": true` to a tab panel to follow the selected vehicle and allow
 pinning it. Its widgets can read vehicle telemetry as well as plugin items.
 Independent tabs omit this flag and produce items with `value(null, …)`. Their
-button handlers receive no `vehicleId`; check it before commanding a vehicle.
+button handlers receive no `vehicleId`. Check it before commanding a vehicle.
 
-Map features are GeoJSON geometries with an id; sending the same id again moves it. They are drawn in the plugin's own layer, which **Layers** above the map hides.
+Map features are GeoJSON geometries with an id. Sending the same id again moves it. They are drawn in the plugin's own layer, which **Layers** above the map hides.
 
 Include the vehicle id in feature ids for a fleet, so one vehicle cannot overwrite
-another's marker. GeoJSON coordinates are `[longitude, latitude]`; the SDK's
+another's marker. GeoJSON coordinates are `[longitude, latitude]`. The SDK's
 `point(id, latitude, longitude)` and `circle` helpers take latitude first.
 
 ## When nothing appears
 
 | Symptom                        | Check                                                                                         |
 | ------------------------------ | --------------------------------------------------------------------------------------------- |
-| Missing test.tlog              | Run the scaffold, or pass `--tlog <recording>`; no live vehicle is recorded automatically     |
+| Missing test.tlog              | Run the scaffold, or pass `--tlog <recording>`. No live vehicle is recorded automatically     |
 | No handler calls or values     | Verify keys/message names in the manifest and whether the recording contains those inputs     |
-| Value discarded or a dash      | Match the key's unit suffix, widget item key and vehicle; guard absent values                 |
+| Value discarded or a dash      | Match the key's unit suffix, widget item key and vehicle. Handle missing values               |
 | No plugin tab                  | Add `tab: true`, reinstall, then open it from **+** › **Plugins**                             |
 | Map markers replace each other | Give every vehicle a distinct feature id                                                      |
-| State disappears on restart    | Return `store` and restore it in onStart; module variables alone are temporary                |
-| Import fails                   | Use only `@uxduck/sdk`; local files and npm dependencies are unavailable                      |
-| Plugin stopped                 | Read its status detail on Plugins; test again for syntax, memory, execution or storage errors |
-| Agent test returns no data     | Inspect error, flightS and calls; zero flightS does not verify a telemetry calculation        |
+| State disappears on restart    | Return `store` and restore it in onStart. Module variables alone are temporary                |
+| Import fails                   | Use only `@uxduck/sdk`. Local files and npm dependencies are unavailable                      |
+| Plugin stopped                 | Read its status detail on Plugins. Test again for syntax, memory, execution or storage errors |
+| Agent test returns no data     | Inspect error, flightS and calls. Zero flightS does not verify a telemetry calculation        |
 
 ## Limits
 
