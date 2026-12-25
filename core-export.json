@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "6dbca800ad1e890b3a5a728818bca9243d2b3c13",
+  "sourceCommit": "c52667e18f7f9ff14678a1f6e6f72a31cc61461d",
   "licenseReady": true,
   "files": [
     {
@@ -10261,7 +10261,7 @@
     },
     {
       "path": "docs/site/telemetry-and-control.md",
-      "sha256": "3853a57cbd9519cbd92c329802f33f54d897282bd6389f41038fbd770033b6a2",
+      "sha256": "07f7c49251fcc7fc7bcc735a5cca76dcf9ad5184085d8a360be238300b513b33",
       "executable": false
     },
     {
