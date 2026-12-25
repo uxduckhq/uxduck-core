@@ -13324,6 +13324,20 @@ export type Operator = {
      * `received:HEARTBEAT` or `sent:COMMAND_LONG`.
      */
     inspectorPinned?: Array<string>;
+    /**
+     * The language the operator reads UXDuck in (ADR-0071 L3): a language
+     * tag such as `de` or `nb-NO`. `null` until they choose one, when an
+     * app speaks the first of its browser's languages that it has, else
+     * English. An app that does not have the language says so and speaks
+     * English. What UXDuck sends over the API stays English.
+     *
+     * Always sent, `null` included, so an app knows that none is chosen
+     * from a UXDuck that predates languages, which sends nothing and
+     * leaves the app's own display document to say. It has no default in
+     * the schema for the same reason: a client must not read none chosen
+     * into an operator that said nothing.
+     */
+    language?: string | null;
     layout: Layout;
     /**
      * The marker that is this operator (ADR-0035 M12): "Distance from
@@ -13448,6 +13462,13 @@ export type OperatorUpdateParams = {
      * `received:` or `sent:` and a message name.
      */
     inspectorPinned?: Array<string> | null;
+    /**
+     * The language the operator reads UXDuck in, as a language tag such
+     * as `de` or `nb-NO`; `null` makes it none chosen. A tag that is not
+     * well formed is refused. One this build of the app does not have is
+     * kept, and the app says so and speaks English.
+     */
+    language?: string | null;
     /**
      * The whole layout; panels change together.
      */

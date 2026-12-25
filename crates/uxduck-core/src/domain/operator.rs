@@ -1607,6 +1607,13 @@ pub struct Operator {
     /// The marker that is them (ADR-0035 M12), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub me_marker_id: Option<String>,
+    /// The language they read UXDuck in (ADR-0071 L3), as a language tag
+    /// such as `de` or `nb-NO`. None until they choose one, when an app
+    /// speaks the first of its browser's languages that it has, else
+    /// English. Kept whether or not this build of the app has the
+    /// language: an app without it says so and speaks English.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     /// Their display settings as the app keeps them (C1): a JSON document
     /// with their display preferences and saved layouts, written by the
     /// app and synced with the operator so it reaches their other
@@ -1685,6 +1692,83 @@ pub const MAX_NAME_CHARS: usize = 64;
 pub fn clean_name(name: &str) -> Option<String> {
     let name = name.trim();
     (!name.is_empty() && name.chars().count() <= MAX_NAME_CHARS).then(|| name.to_owned())
+}
+
+/// The longest language tag kept, in characters. RFC 5646 sets no longest
+/// one: its 35 (section 4.4.1) is the least a program should have room for.
+/// This bounds input UXDuck does not control, since any client may send a
+/// tag and it goes to all of the operator's computers. The web app holds a
+/// tag to the same bound and form (`apps/web/src/lib/languageTag.ts`).
+pub const MAX_LANGUAGE_TAG_CHARS: usize = 255;
+
+/// A language tag as it is kept (ADR-0071 L3), or why it is refused, in
+/// words for the person or program that sent it. Its form is RFC 5646's
+/// `langtag` (section 2.1): a language, then a script, a region, variants,
+/// extensions and private use, each where it may stand. Whether the
+/// language exists, or this build of the app has it, is not checked here.
+///
+/// # Errors
+/// When the tag is not of that form, with what was wrong.
+pub fn clean_language(tag: &str) -> Result<String, String> {
+    let tag = tag.trim();
+    let length = tag.chars().count();
+    if length > MAX_LANGUAGE_TAG_CHARS {
+        return Err(format!(
+            "UXDuck keeps a language tag of at most {MAX_LANGUAGE_TAG_CHARS} characters, since it goes to all of your computers, and this one is {length}"
+        ));
+    }
+    if !is_language_tag(tag) {
+        return Err(format!(
+            "“{tag}” is not a language tag. Send one such as de, uk or nb-NO, or null for none chosen"
+        ));
+    }
+    Ok(tag.to_owned())
+}
+
+/// Whether a tag has the form of RFC 5646's `langtag`.
+fn is_language_tag(tag: &str) -> bool {
+    let letters = |s: &str| s.bytes().all(|b| b.is_ascii_alphabetic());
+    let mixed = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric());
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let mut rest = tag.split('-').peekable();
+    let language = rest.next().unwrap_or_default();
+    if !(2..=8).contains(&language.len()) || !letters(language) {
+        return false;
+    }
+    if language.len() <= 3 {
+        for _ in 0..3 {
+            if rest.next_if(|s| s.len() == 3 && letters(s)).is_none() {
+                break;
+            }
+        }
+    }
+    rest.next_if(|s| s.len() == 4 && letters(s));
+    rest.next_if(|s| (s.len() == 2 && letters(s)) || (s.len() == 3 && digits(s)));
+    let variant = |s: &str| {
+        mixed(s)
+            && ((5..=8).contains(&s.len()) || (s.len() == 4 && s.as_bytes()[0].is_ascii_digit()))
+    };
+    while rest.next_if(|s| variant(s)).is_some() {}
+    // Extensions, each a letter or digit of its own and what it introduces,
+    // then private use, which `x` introduces and which takes all that is left.
+    while let Some(singleton) = rest.next() {
+        if singleton.len() != 1 || !mixed(singleton) {
+            return false;
+        }
+        let private = singleton.eq_ignore_ascii_case("x");
+        let shortest = if private { 1 } else { 2 };
+        let mut parts = 0;
+        while rest
+            .next_if(|s| (shortest..=8).contains(&s.len()) && mixed(s))
+            .is_some()
+        {
+            parts += 1;
+        }
+        if parts == 0 || (private && rest.peek().is_some()) {
+            return false;
+        }
+    }
+    true
 }
 
 /// A group of parameters the operator tunes together, such as Hover tuning
@@ -2942,6 +3026,76 @@ mod tests {
     }
 
     #[test]
+    fn a_language_tag_is_kept_as_sent_or_refused_with_the_reason() {
+        for tag in [
+            "de",
+            "uk",
+            "nb-NO",
+            "zh-Hant-TW",
+            "es-419",
+            "pseudo",
+            "sr-Latn-RS-x-own",
+        ] {
+            assert_eq!(clean_language(tag), Ok(tag.to_owned()), "{tag}");
+        }
+        assert_eq!(clean_language("  pt-BR "), Ok("pt-BR".into()));
+        // Kept as sent: UXDuck does not decide the case of someone's tag.
+        assert_eq!(clean_language("EN-gb"), Ok("EN-gb".into()));
+        for tag in [
+            "",
+            " ",
+            "d",
+            "1de",
+            "de_DE",
+            "de-",
+            "-de",
+            "de--AT",
+            "deutschland",
+            "de-österreich",
+            "de; rm",
+        ] {
+            let refused = clean_language(tag).unwrap_err();
+            assert!(
+                refused.contains("is not a language tag"),
+                "{tag}: {refused}"
+            );
+            assert!(refused.contains("null for none chosen"), "{refused}");
+        }
+        // RFC 5646 asks for room for 35 at the least, and sets no longest.
+        let long = "zh-Hant-TW-x-abcdefgh-abcdefgh-abcde";
+        assert_eq!(long.len(), 36);
+        assert_eq!(clean_language(long), Ok(long.to_owned()));
+        let longest = format!("de-x{}", "-abcdefg".repeat(31));
+        assert_eq!(longest.len(), 252);
+        let longest = format!("{longest}-ab");
+        assert_eq!(longest.len(), MAX_LANGUAGE_TAG_CHARS);
+        assert_eq!(clean_language(&longest), Ok(longest.clone()));
+        assert_eq!(
+            clean_language(&format!("{longest}c")).unwrap_err(),
+            "UXDuck keeps a language tag of at most 255 characters, since it goes to all of your computers, and this one is 256"
+        );
+    }
+
+    /// The same cases hold the web app (`apps/web/src/lib/languageTag.test.ts`).
+    #[test]
+    fn a_language_tag_has_the_form_the_web_app_holds_it_to() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Cases {
+            well_formed: Vec<String>,
+            malformed: Vec<String>,
+        }
+        let cases: Cases =
+            serde_json::from_str(include_str!("language-tags.json")).expect("the cases");
+        for tag in cases.well_formed {
+            assert_eq!(clean_language(&tag), Ok(tag.clone()), "{tag}");
+        }
+        for tag in cases.malformed {
+            assert!(clean_language(&tag).is_err(), "{tag}");
+        }
+    }
+
+    #[test]
     fn a_vehicle_tab_becomes_telemetry_with_control_beside_it() {
         let layout: Layout = serde_json::from_value(serde_json::json!({
             "paneOpen": true,
@@ -3574,6 +3728,7 @@ mod tests {
                 known_defaults: vec!["vehicle:land".into()],
             }],
             me_marker_id: None,
+            language: None,
             display: None,
             arrangements: None,
             account_id: None,

@@ -1393,6 +1393,7 @@ fn operator_create(
         inspector_pinned: Vec::new(),
         control_actions: Vec::new(),
         me_marker_id: None,
+        language: None,
         display: None,
         arrangements: None,
         account_id: None,
@@ -1512,6 +1513,44 @@ fn saved_layout_names(layout: &uxduck_contracts::dto::operator::Layout) -> Resul
     Ok(())
 }
 
+/// Gives an operator the language asked for (ADR-0071 L3): a tag, or none
+/// chosen. Nothing asked changes nothing, and a tag that is not well formed
+/// is refused with what was wrong.
+fn set_language(
+    operator: &mut operator::Operator,
+    asked: Option<&Option<String>>,
+) -> Result<(), ApiError> {
+    if let Some(language) = asked {
+        operator.language = language
+            .as_deref()
+            .map(operator::clean_language)
+            .transpose()
+            .map_err(|message| ApiError::new(ErrorKind::InvalidValue, message))?;
+    }
+    Ok(())
+}
+
+/// Gives an operator the marker asked for as their own place, or none.
+/// Nothing asked changes nothing, and a marker that is not there is refused.
+fn set_me_marker(
+    engine: &Engine,
+    operator: &mut operator::Operator,
+    asked: Option<&Option<String>>,
+) -> Result<(), ApiError> {
+    if let Some(me) = asked {
+        if let Some(id) = me
+            && !engine.state.markers.contains_key(id)
+        {
+            return Err(ApiError::new(
+                ErrorKind::NotFound,
+                format!("no marker {id}"),
+            ));
+        }
+        operator.me_marker_id.clone_from(me);
+    }
+    Ok(())
+}
+
 fn operator_update(
     engine: &mut Engine,
     connection: ConnectionId,
@@ -1596,17 +1635,8 @@ fn operator_update(
             )
         })?;
     }
-    if let Some(me) = &params.me_marker_id {
-        if let Some(id) = me
-            && !engine.state.markers.contains_key(id)
-        {
-            return Err(ApiError::new(
-                ErrorKind::NotFound,
-                format!("no marker {id}"),
-            ));
-        }
-        operator.me_marker_id.clone_from(me);
-    }
+    set_me_marker(engine, &mut operator, params.me_marker_id.as_ref())?;
+    set_language(&mut operator, params.language.as_ref())?;
     if let Some(all) = &params.control_actions {
         operator.control_actions = control_actions(all)?;
     }

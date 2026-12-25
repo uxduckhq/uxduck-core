@@ -12,6 +12,7 @@
     },
     "coordinateFormat": "decimal",
     "altitudeFrame": "above-home",
+    "language": null,
     "layout": {
       "paneOpen": false,
       "dock": {

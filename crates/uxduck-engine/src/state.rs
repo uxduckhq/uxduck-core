@@ -728,6 +728,7 @@ mod tests {
                     inspector_pinned: Vec::new(),
                     control_actions: Vec::new(),
                     me_marker_id: None,
+                    language: None,
                     display: None,
                     arrangements: None,
                     account_id: None,

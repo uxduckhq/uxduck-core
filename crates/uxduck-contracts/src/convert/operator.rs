@@ -160,6 +160,7 @@ impl From<&core::Operator> for dto::Operator {
             inspector_pinned: value.inspector_pinned.clone(),
             control_actions: value.control_actions.iter().map(Into::into).collect(),
             me_marker_id: value.me_marker_id.clone(),
+            language: value.language.clone(),
             display: value.display.clone(),
             arrangements: value.arrangements.clone(),
             account_id: value.account_id.clone(),
