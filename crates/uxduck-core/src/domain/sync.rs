@@ -55,10 +55,14 @@ impl SyncCategory {
 #[serde(rename_all = "camelCase")]
 pub struct SyncState {
     /// On unless the person turned it off (maintainer, 2026-11-06: "lets
-    /// auto sync it - not get people to opt in"). A computer turned off has
-    /// a `device_id`, so it stays off; one from before, off without one,
-    /// is turned on once.
+    /// auto sync it - not get people to opt in"). One from before, off
+    /// because nobody had turned it on, is turned on once
+    /// ([`SyncState::never_chosen`]).
     pub enabled: bool,
+    /// Someone turned it off, so it stays off. Absent from a state an older
+    /// UXDuck kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turned_off: bool,
     #[serde(default)]
     pub activation: Activation,
     /// What stays off the account; empty syncs everything.
@@ -167,6 +171,7 @@ impl Default for SyncState {
     fn default() -> Self {
         Self {
             enabled: true,
+            turned_off: false,
             activation: Activation::default(),
             skipped: Vec::new(),
             device_id: String::new(),
@@ -186,6 +191,18 @@ impl Default for SyncState {
 }
 
 impl SyncState {
+    /// Off, and only because sync was opt-in before 2026-11-06, not because
+    /// someone turned it off. Such a state has no device id, or one that
+    /// live sharing minted. An older UXDuck did not keep `turned_off`, so
+    /// its changes are counted: minting the id is one, and with sync off
+    /// only the kinds it asks for and what was removed here add others.
+    /// Sync turned on and off again has at least one more.
+    #[must_use]
+    pub fn never_chosen(&self) -> bool {
+        let unasked = 1 + u64::from(!self.takes.is_empty()) + self.removed_here.len() as u64;
+        !self.enabled && !self.turned_off && (self.device_id.is_empty() || self.version == unasked)
+    }
+
     /// Whether changes to this entity go to the account and come from it.
     #[must_use]
     pub fn syncs(&self, entity: &str) -> bool {

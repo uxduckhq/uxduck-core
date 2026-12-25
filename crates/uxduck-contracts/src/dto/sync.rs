@@ -60,6 +60,11 @@ impl From<SyncCategory> for uxduck_core::domain::sync::SyncCategory {
 pub struct SyncStatus {
     /// Whether this UXDuck can sync: an installed one with an account server.
     pub available: bool,
+    /// What this computer is called in the account, as `device` names the
+    /// others. Two installs on one computer have the same name. None in a
+    /// browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
     pub enabled: bool,
     pub activation: SyncActivation,
     /// What stays off the account; empty syncs everything.
@@ -283,6 +288,10 @@ pub struct SyncActivateParams {
     /// For a camera that needs one, its login on this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<CameraLogin>,
+    /// For a connection, add it switched off, so this computer reaches for
+    /// nothing until someone turns it on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub switched_off: bool,
 }
 
 #[allow(

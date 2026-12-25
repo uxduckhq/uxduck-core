@@ -63,6 +63,11 @@ pub const REMOVED: u64 = 9_007_199_254_740_991;
 /// Where the engine tells the root there is something to send.
 pub trait SyncPort: Send {
     fn wake(&mut self);
+    /// What this computer is called in the account. None in a browser,
+    /// which is not a computer of its own.
+    fn computer(&self) -> Option<String> {
+        None
+    }
 }
 
 /// One change for the account.
@@ -907,8 +912,8 @@ pub(crate) fn handle(
             let mut sync = engine.state.sync.clone();
             if let Some(enabled) = params.enabled {
                 sync.enabled = enabled;
+                sync.turned_off = !enabled;
             }
-            // Minted on any choice, so a computer turned off stays off.
             if sync.device_id.is_empty() {
                 sync.device_id = format!("dv{}", &engine.random.token()[..16]);
             }
@@ -968,7 +973,7 @@ pub(crate) fn handle(
                 operator_id: engine.actor(connection).operator_id,
                 identity: None,
             };
-            engine.use_link_as(actor, &entry, true)?;
+            engine.use_link_as(actor, &entry, !params.switched_off)?;
             engine.removed_here(&entry.id, false);
         }
         ClientRequest::SyncActivate(params) if params.entity == SyncEntity::Camera => {
@@ -1356,15 +1361,17 @@ impl Engine {
         self.commit_as(sync_actor("pull"), Change::SyncChanged { sync });
     }
 
-    /// Turns sync on, once, where nobody has turned it off: a computer that
-    /// never had it on has no device id yet.
+    /// Turns sync on, once, where nobody has turned it off. An id live
+    /// sharing minted is kept: the account knows this computer by it.
     pub(crate) fn sync_on_unless_turned_off(&mut self, actor: Actor) {
-        if self.state.sync.enabled || !self.state.sync.device_id.is_empty() {
+        if !self.state.sync.never_chosen() {
             return;
         }
         let mut sync = self.state.sync.clone();
         sync.enabled = true;
-        sync.device_id = format!("dv{}", &self.random.token()[..16]);
+        if sync.device_id.is_empty() {
+            sync.device_id = format!("dv{}", &self.random.token()[..16]);
+        }
         sync.version += 1;
         self.commit_as(actor, Change::SyncChanged { sync });
     }
@@ -2331,6 +2338,7 @@ impl Engine {
         let available = self.sync.is_some();
         SyncStatus {
             available,
+            computer: self.sync.as_ref().and_then(|port| port.computer()),
             enabled: sync.enabled && available,
             activation: match sync.activation {
                 Activation::Pick => SyncActivation::Pick,

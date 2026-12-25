@@ -46,11 +46,16 @@ const SETTLE: Duration = Duration::from_millis(300);
 #[derive(Debug, Clone)]
 pub struct SyncChannel {
     wake: Arc<Notify>,
+    computer: String,
 }
 
 impl SyncPort for SyncChannel {
     fn wake(&mut self) {
         self.wake.notify_one();
+    }
+
+    fn computer(&self) -> Option<String> {
+        Some(self.computer.clone())
     }
 }
 
@@ -58,6 +63,7 @@ impl SyncPort for SyncChannel {
 #[must_use]
 pub fn start(data_dir: &Path, credentials: FileCredentials, engine: EngineHandle) -> SyncChannel {
     let wake = Arc::new(Notify::new());
+    let computer = computer_name();
     let task = Task {
         api: crate::feedback::api_url(),
         client: crate::online::client(Duration::from_secs(60)),
@@ -65,7 +71,7 @@ pub fn start(data_dir: &Path, credentials: FileCredentials, engine: EngineHandle
         credentials,
         engine,
         reader: LogReader::new(data_dir.join("events.ndjson")),
-        name: computer_name(),
+        name: computer.clone(),
         synced_dir: data_dir.join("plugins").join("synced"),
         failed: HashSet::new(),
     };
@@ -73,7 +79,7 @@ pub fn start(data_dir: &Path, credentials: FileCredentials, engine: EngineHandle
     // as UXDuck starts rather than an interval later.
     wake.notify_one();
     tokio::spawn(task.run(wake.clone(), interval()));
-    SyncChannel { wake }
+    SyncChannel { wake, computer }
 }
 
 /// How often other computers' changes are fetched.

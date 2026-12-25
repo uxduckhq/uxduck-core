@@ -20068,6 +20068,11 @@ export type SyncActivateParams = {
      * For a camera that needs one, its login on this computer.
      */
     login?: CameraLogin | null;
+    /**
+     * For a connection, add it switched off, so this computer reaches for
+     * nothing until someone turns it on.
+     */
+    switchedOff?: boolean;
 };
 
 /**
@@ -20180,6 +20185,12 @@ export type SyncStatus = {
      * still arrive. Cleared by a round that worked, or by a problem.
      */
     checking?: boolean;
+    /**
+     * What this computer is called in the account, as `device` names the
+     * others. Two installs on one computer have the same name. None in a
+     * browser.
+     */
+    computer?: string | null;
     enabled: boolean;
     /**
      * Changes sent to the account so far.
