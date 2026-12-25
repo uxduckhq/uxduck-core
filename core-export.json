@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "6893b0a09b8947bf2a21462abd38bef0cb97c1ff",
+  "sourceCommit": "2bb7942bbe44f905e0faa3bb5573a5098845c352",
   "licenseReady": true,
   "files": [
     {
@@ -6631,7 +6631,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/dto/link.rs",
-      "sha256": "70633236f4d8e17c3731530716016a08f477bce8e8023a269c4f06c54c633354",
+      "sha256": "9cccbfa331d9a783e10d1359bdadaeb5b722f1089ce850d33cf3baf9bd23479b",
       "executable": false
     },
     {
@@ -6851,7 +6851,7 @@
     },
     {
       "path": "crates/uxduck-contracts/src/rpc.rs",
-      "sha256": "54aa51625d7eea6b96b87801fedb106250f3920977da7034f63183465f47dbbe",
+      "sha256": "a64b3218062289358e355eebcd77576ca132dc41d0752306e43f1bec699c5d2e",
       "executable": false
     },
     {
@@ -7251,7 +7251,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/approvals.rs",
-      "sha256": "16ee7931dbce398e55366dd7a66ab8e118953385e72658a4f8198486b386ae4c",
+      "sha256": "571bf6f51d92f34588c82307f004002522c439444b2447dd9f8d3e80b6b999ab",
       "executable": false
     },
     {
@@ -7821,7 +7821,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/rpc/handlers.rs",
-      "sha256": "548c8b87b4afedb765bd7980f3e073bfd75ae0b4572a02a1b985cc483790a983",
+      "sha256": "7b79e83fcb9f2d1e6767cedbbbbe77fce405306db9dfedfdb0fccfd8b20ddef9",
       "executable": false
     },
     {
@@ -7846,7 +7846,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/rpc/vehicles.rs",
-      "sha256": "a53e461985c3946031498c38028156c486e0ad4565bcae992414fe41625cb93d",
+      "sha256": "1aca54516a3cda2cffc91d945db1e6a2b3e3f0f90d55f16bfd59b3395d3efa64",
       "executable": false
     },
     {
@@ -10266,7 +10266,7 @@
     },
     {
       "path": "packages/protocol/src/generated/types.gen.ts",
-      "sha256": "a45b2f5913ce877d83da8cc2611a984f417e2b9c829bfd90052fecfaa5b74e4c",
+      "sha256": "bab5c16647166e2ff5e8f98cf2dca775838937bcbbc664f7385abc2ab36d4af6",
       "executable": false
     },
     {

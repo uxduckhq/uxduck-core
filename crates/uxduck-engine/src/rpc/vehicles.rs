@@ -66,7 +66,7 @@ pub fn handle(
         }
         ClientRequest::LinkUpdate(params) => {
             require(Capability::Config)?;
-            update_link(engine, connection, params)
+            update_link(engine, connection, &params)
         }
         ClientRequest::LinkSetSigning(params) => {
             require(Capability::Config)?;
@@ -1006,7 +1006,35 @@ pub(crate) fn agent_disable_refusal(engine: &Engine, id: &str) -> Option<ApiErro
             "Stop the simulation instead. A simulated vehicle can't be turned off.",
         ));
     }
-    let mut armed: Vec<String> = vehicles_on_link(engine, id)
+    armed_refusal(
+        engine,
+        link,
+        "stays on",
+        "Turning it off would cut UXDuck off from a vehicle that may be moving.",
+    )
+}
+
+/// Why an agent or a plugin may not make a change to a link that reopens it
+/// (UXD-402), checked before anyone is asked to allow it and again when it
+/// runs: the link carries an armed vehicle. No approval lets it through. A
+/// change that does not reopen the link, such as a new name, is not checked.
+pub(crate) fn agent_update_refusal(engine: &Engine, params: &LinkUpdateParams) -> Option<ApiError> {
+    if !update_would_reopen(engine, params) {
+        return None;
+    }
+    let link = engine.state.links.get(&params.id)?;
+    armed_refusal(
+        engine,
+        link,
+        "stays as it is",
+        "Changing how it connects could cut UXDuck off from a vehicle that may be moving.",
+    )
+}
+
+/// The refusal for a link that carries an armed vehicle (FB-395, UXD-402),
+/// naming them, what happens to the link instead and why.
+fn armed_refusal(engine: &Engine, link: &Link, stays: &str, why: &str) -> Option<ApiError> {
+    let mut armed: Vec<String> = vehicles_on_link(engine, &link.id)
         .filter(|v| v.armed)
         .map(|v| v.name.clone())
         .collect();
@@ -1023,7 +1051,7 @@ pub(crate) fn agent_disable_refusal(engine: &Engine, id: &str) -> Option<ApiErro
     Some(ApiError::new(
         ErrorKind::CapabilityDenied,
         format!(
-            "The connection {} stays on, because {names} {is} armed. Turning it off would cut UXDuck off from a vehicle that may be moving. Disarm {them} first.",
+            "The connection {} {stays}, because {names} {is} armed. {why} Disarm {them} first.",
             link.name
         ),
     ))
@@ -1071,15 +1099,79 @@ fn link_to_update(engine: &Engine, id: &str, expected: Option<u64>) -> Result<Li
 /// stay its vehicles. A new kind reopens it (its vehicles go offline until
 /// heard again); a new policy or filter changes the open link's role; a
 /// name, a topology or keep-alive are only saved.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one step for each part of a link a change can touch"
-)]
 fn update_link(
     engine: &mut Engine,
     connection: ConnectionId,
-    params: LinkUpdateParams,
+    params: &LinkUpdateParams,
 ) -> Result<Value, ApiError> {
+    let (before, mut link) = planned_update(engine, params)?;
+    if link == before {
+        return to_value(&LinkDto::from(&before));
+    }
+    crate::forwarding::check_update(engine, &before, &link)?;
+    let moved = link.kind != before.kind;
+    let reopens = reopens(&before, &link);
+    if reopens && moved {
+        link.status = LinkStatus::Configured;
+        link.status_detail = None;
+        link.status_error = None;
+        link.down_since_monotonic_us = None;
+        link.keeps_failing = false;
+    }
+    link.version += 1;
+    engine.commit(connection, Change::LinkUpserted { link: link.clone() });
+    if reopens {
+        engine.stop_detecting_for_link(&link.kind);
+        engine.links.update(&link);
+        if moved {
+            vehicles_offline(engine, connection, &link.id);
+        }
+    }
+    if link.kind.is_forward() && !before.kind.is_forward() {
+        engine.suggest_start_at_login();
+    }
+    let link = engine.state.links.get(&link.id).unwrap_or(&link);
+    to_value(&LinkDto::from(link))
+}
+
+/// Whether a changed link is reopened: a new kind, policy or filter on a
+/// link that is on goes to the data plane's `LinkPort::update`, which may
+/// close it and open it again, and a new kind takes its vehicles offline
+/// until they are heard again. A new name, topology or keep-alive is only
+/// saved, and a link that is off stays off.
+fn reopens(before: &Link, after: &Link) -> bool {
+    !after.status.is_off()
+        && (after.kind != before.kind
+            || after.policy != before.policy
+            || after.vehicle_filter != before.vehicle_filter)
+}
+
+/// Whether `link/update` would reopen its link now (UXD-402), so an agent's
+/// or a plugin's always asks the person and is refused while a vehicle on
+/// the link is armed. One that would be refused as it stands counts when
+/// it sets a kind, a policy or a filter on a link that is on, so no refusal
+/// that later clears lets it through unasked. A simulated vehicle's link
+/// never does, since it takes only a new name.
+pub(crate) fn update_would_reopen(engine: &Engine, params: &LinkUpdateParams) -> bool {
+    match planned_update(engine, params) {
+        Ok((before, after)) => reopens(&before, &after),
+        Err(_) => {
+            engine
+                .state
+                .links
+                .get(&params.id)
+                .is_some_and(|link| !link.status.is_off() && !link.kind.is_simulator())
+                && (params.kind.is_some()
+                    || params.policy.is_some()
+                    || params.vehicle_filter.is_some())
+        }
+    }
+}
+
+/// The link as it is and as `link/update` would leave it, each change
+/// checked as `update_link` applies it, with nothing saved or opened.
+fn planned_update(engine: &Engine, params: &LinkUpdateParams) -> Result<(Link, Link), ApiError> {
+    let params = params.clone();
     let before = link_to_update(engine, &params.id, params.expected_version)?;
     let more_than_name = params.kind.is_some()
         || params.policy.is_some()
@@ -1151,34 +1243,7 @@ fn update_link(
     if let Some(keep_alive) = params.keep_alive {
         link.keep_alive = keep_alive;
     }
-    if link == before {
-        return to_value(&LinkDto::from(&before));
-    }
-    crate::forwarding::check_update(engine, &before, &link)?;
-    let moved = link.kind != before.kind;
-    let reopens = !link.status.is_off()
-        && (moved || link.policy != before.policy || link.vehicle_filter != before.vehicle_filter);
-    if reopens && moved {
-        link.status = LinkStatus::Configured;
-        link.status_detail = None;
-        link.status_error = None;
-        link.down_since_monotonic_us = None;
-        link.keeps_failing = false;
-    }
-    link.version += 1;
-    engine.commit(connection, Change::LinkUpserted { link: link.clone() });
-    if reopens {
-        engine.stop_detecting_for_link(&link.kind);
-        engine.links.update(&link);
-        if moved {
-            vehicles_offline(engine, connection, &link.id);
-        }
-    }
-    if link.kind.is_forward() && !before.kind.is_forward() {
-        engine.suggest_start_at_login();
-    }
-    let link = engine.state.links.get(&link.id).unwrap_or(&link);
-    to_value(&LinkDto::from(link))
+    Ok((before, link))
 }
 
 /// The vehicles heard on a link are offline once it closes: nothing on it

@@ -479,8 +479,11 @@ pub enum ClientRequest {
     LinkDisable(IdParams),
     /// Changes a link in place, keeping its id and its vehicles: its name,
     /// where it listens or connects, its policy, topology or vehicle
-    /// filter, or whether it keeps UXDuck running. A changed kind, policy,
-    /// topology or filter reopens it. Needs `config`. Result: `Link`.
+    /// filter, or whether it keeps UXDuck running. A changed kind, policy or
+    /// filter reopens a link that is on, and a changed kind takes its
+    /// vehicles offline until they are heard again. An agent's change that
+    /// reopens it always asks the person first, and is refused while a
+    /// vehicle on the link is armed. Needs `config`. Result: `Link`.
     #[serde(rename = "link/update")]
     LinkUpdate(LinkUpdateParams),
     /// The MAVLink 2 key a link signs what UXDuck sends with from now on

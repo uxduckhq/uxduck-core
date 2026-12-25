@@ -301,11 +301,11 @@ impl Engine {
         let setting = self.camera_setting_asks(request);
         // Taking a gimbal from whoever has it always asks (S406), as a
         // person's own is confirmed. So does an agent's or a plugin's link
-        // off (FB-395): the vehicles on it go offline, whatever `config` was
-        // allowed.
-        let link_off = self.agents_link_off(connection, request);
+        // off (FB-395), or change that reopens a link (UXD-402): the
+        // vehicles on it go offline, whatever `config` was allowed.
+        let link_drop = self.agents_link_drop(connection, request);
         let always = install
-            || link_off
+            || link_drop
             || camera.is_some()
             || setting.is_some()
             || self.dangerous_plugin_command(request)
@@ -585,10 +585,17 @@ impl Engine {
         (summary, body)
     }
 
-    /// A link an agent or a plugin asks to turn off (FB-395), always asked
-    /// and never remembered. A person's own clients turn links off as before.
-    fn agents_link_off(&self, connection: ConnectionId, request: &ClientRequest) -> bool {
-        matches!(request, ClientRequest::LinkDisable(_))
+    /// A link an agent or a plugin asks to turn off (FB-395), or to change
+    /// so that it reopens (UXD-402), always asked and never remembered. A
+    /// person's own clients and other clients turn links off and change
+    /// them as before.
+    fn agents_link_drop(&self, connection: ConnectionId, request: &ClientRequest) -> bool {
+        let drops = match request {
+            ClientRequest::LinkDisable(_) => true,
+            ClientRequest::LinkUpdate(params) => rpc::vehicles::update_would_reopen(self, params),
+            _ => false,
+        };
+        drops
             && self
                 .connections
                 .get(&connection)
@@ -973,7 +980,24 @@ impl Engine {
                     )
                 }
             }
-            ClientRequest::LinkUpdate(params) => self.link_update_summary(params),
+            // A change that reopens it says which vehicles it leaves with
+            // nothing to command them on, as turning it off does (UXD-402).
+            ClientRequest::LinkUpdate(params) => {
+                let summary = self.link_update_summary(params);
+                let left = if rpc::vehicles::update_would_reopen(self, params) {
+                    rpc::vehicles::left_without_commands(self, &params.id)
+                } else {
+                    Vec::new()
+                };
+                if left.is_empty() {
+                    summary
+                } else {
+                    format!(
+                        "{summary}, which leaves {} with no connection to send commands on",
+                        crate::preflight::and_list(&left)
+                    )
+                }
+            }
             ClientRequest::ComputerAdd(params) => format!(
                 "add the computer {}{}{} to {}",
                 params
@@ -1444,11 +1468,12 @@ impl Engine {
         }
         // An install is never remembered: the next one asks again (X12).
         // Nor is a change to whether the assistant sees cameras, or a look,
-        // or an agent's link off (FB-395).
+        // or an agent's link off or change that reopens a link (FB-395,
+        // UXD-402).
         let remember = if matches!(
             &held.request,
             ClientRequest::PluginInstall(_) | ClientRequest::VideoFrame(_)
-        ) || self.agents_link_off(held.connection, &held.request)
+        ) || self.agents_link_drop(held.connection, &held.request)
             || matches!(&held.request, ClientRequest::SettingsUpdate(p) if p.agent_cameras.is_some())
         {
             Remember::Once

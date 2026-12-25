@@ -11688,8 +11688,9 @@ export type LinkStatus = 'configured' | 'up' | 'down' | 'port-in-use' | 'disable
 /**
  * `link/update`: what changes on a link; everything else stays. A new
  * `kind` is checked as `link/add` checks one, and the link reopens with it
- * (and with a new `policy`, `topology` or `vehicleFilter`), keeping its id,
- * its name and its vehicles. A simulated vehicle's link takes only `name`.
+ * (and with a new `policy` or `vehicleFilter`), keeping its id, its name
+ * and its vehicles. A new `topology` is only saved. A simulated vehicle's
+ * link takes only `name`.
  */
 export type LinkUpdateParams = {
     /**
