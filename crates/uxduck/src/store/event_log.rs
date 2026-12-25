@@ -4,12 +4,16 @@
 //! power cut loses at most that interval.
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read as _, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use uxduck_core::events::Event;
 
 use super::finite;
+
+/// How much of the end of the log is looked at first for what is not
+/// restored yet. More is looked at when that does not reach back to it.
+const TAIL: u64 = 1 << 20;
 
 #[derive(Debug)]
 pub struct EventLog {
@@ -43,9 +47,11 @@ pub struct Unreadable {
 impl EventLog {
     /// Reads the events after `after`, removes a torn last line, and opens
     /// for appending. Events at or below `after` are already restored, so
-    /// their lines are passed over by the `seq` they start with and never
-    /// parsed. Reading all of a 1.2 GB log took 8 seconds and 4 GB of
-    /// memory at every start (the maintainer's laptop, 2026-11-26).
+    /// the log is read from near its end, where the first event after them
+    /// is, and lines before that are passed over by the `seq` they start
+    /// with. Parsing all of a 1.2 GB log took 8 seconds and 4 GB of memory
+    /// at every start (the maintainer's laptop, 2026-11-26), and only
+    /// passing over 1.9 GB still took 1 to 5 seconds (2026-12-25).
     /// Only a last line without its newline is torn: a whole line that
     /// does not read is kept and reported, never cut off with everything
     /// after it.
@@ -56,8 +62,10 @@ impl EventLog {
         let mut read = Read::default();
         if path.exists() {
             let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+            let start = unread_from(&mut file, after)?;
+            file.seek(SeekFrom::Start(start))?;
             let mut reader = BufReader::new(&mut file);
-            let mut good_len = 0u64;
+            let mut good_len = start;
             let mut lines = 0;
             let mut line = Vec::new();
             loop {
@@ -84,6 +92,14 @@ impl EventLog {
                         read.repaired_floats += repaired;
                     }
                     Err(error) => read.unreadable.push(Unreadable { line: lines, error }),
+                }
+            }
+            // Lines are named from the start of the file, which is only read
+            // when there is one to name.
+            if start > 0 && !read.unreadable.is_empty() {
+                let before = lines_before(&mut file, start)?;
+                for unreadable in &mut read.unreadable {
+                    unreadable.line += before;
                 }
             }
             let len = file.seek(SeekFrom::End(0))?;
@@ -140,6 +156,49 @@ impl EventLog {
             self.unsynced = false;
         }
         Ok(())
+    }
+}
+
+/// Where to start reading for every event after `after`: the start of a line
+/// at or below it, near the end of the file, or the start of the file when
+/// none is found. Events are appended in `seq` order, so everything before
+/// such a line is at or below `after` too.
+fn unread_from(file: &mut File, after: u64) -> std::io::Result<u64> {
+    if after == 0 {
+        return Ok(0);
+    }
+    let len = file.seek(SeekFrom::End(0))?;
+    let mut tail = TAIL;
+    let mut line = Vec::new();
+    while tail < len {
+        let mut at = file.seek(SeekFrom::Start(len - tail))?;
+        let mut reader = BufReader::new(&mut *file);
+        // This most likely lands inside a line. The next one is whole.
+        line.clear();
+        at += reader.read_until(b'\n', &mut line)? as u64;
+        line.clear();
+        reader.read_until(b'\n', &mut line)?;
+        if line.last() == Some(&b'\n') && leading_seq(&line).is_some_and(|seq| seq <= after) {
+            return Ok(at);
+        }
+        tail = tail.saturating_mul(4);
+    }
+    Ok(0)
+}
+
+/// How many lines end before `end`.
+fn lines_before(file: &mut File, end: u64) -> std::io::Result<usize> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut reader = BufReader::new(&mut *file).take(end);
+    let mut lines = 0;
+    loop {
+        let block = reader.fill_buf()?;
+        if block.is_empty() {
+            return Ok(lines);
+        }
+        lines += block.split(|byte| *byte == b'\n').count() - 1;
+        let read = block.len();
+        reader.consume(read);
     }
 }
 
@@ -268,6 +327,85 @@ mod tests {
         );
         assert!(read.truncated_bytes > 0);
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    /// A log much longer than its tail: the same events are found wherever
+    /// the checkpoint was, and what comes before them is not read.
+    #[test]
+    fn a_long_log_is_read_from_near_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.ndjson");
+        let last = 120_000;
+        let mut bytes = Vec::new();
+        for seq in 1..=last {
+            serde_json::to_writer(&mut bytes, &event(seq)).unwrap();
+            bytes.push(b'\n');
+        }
+        assert!(bytes.len() as u64 > 4 * TAIL);
+        std::fs::write(&path, &bytes).unwrap();
+
+        let len = bytes.len() as u64;
+        let mut file = File::open(&path).unwrap();
+        for after in [last + 5, last, last - 1] {
+            assert!(unread_from(&mut file, after).unwrap() >= len - TAIL);
+        }
+        assert_eq!(unread_from(&mut file, 0).unwrap(), 0);
+
+        for after in [last + 5, last, last - 1, last - 60_000, 1, 0] {
+            let (_, read) = EventLog::open(&path, after).unwrap();
+            assert!(
+                read.events.iter().map(|e| e.seq).eq(after + 1..=last),
+                "after {after}"
+            );
+            assert!(read.unreadable.is_empty());
+            assert_eq!(read.truncated_bytes, 0);
+        }
+
+        // An unreadable line near the end still has its number in the file,
+        // and only the torn line after it is removed.
+        bytes.extend_from_slice(b"\xff not text\n");
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(br#"{"seq":120001,"tsUs""#)
+            .unwrap();
+        let (_, read) = EventLog::open(&path, last).unwrap();
+        assert!(read.events.is_empty());
+        assert_eq!(
+            read.unreadable.iter().map(|u| u.line).collect::<Vec<_>>(),
+            [120_001]
+        );
+        assert!(read.truncated_bytes > 0);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    /// One line longer than the whole tail hides where the lines start, so
+    /// more of the file is looked at.
+    #[test]
+    fn a_line_longer_than_the_tail_is_looked_past() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.ndjson");
+        let long = Event {
+            change: Change::OperatorRemoved {
+                id: "o".repeat(usize::try_from(TAIL).unwrap() * 2),
+            },
+            ..event(3)
+        };
+        let mut bytes = Vec::new();
+        for event in [event(1), event(2), long, event(4)] {
+            serde_json::to_writer(&mut bytes, &event).unwrap();
+            bytes.push(b'\n');
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        for after in 0..=4 {
+            let (_, read) = EventLog::open(&path, after).unwrap();
+            assert!(
+                read.events.iter().map(|e| e.seq).eq(after + 1..=4),
+                "after {after}"
+            );
+        }
     }
 
     #[test]

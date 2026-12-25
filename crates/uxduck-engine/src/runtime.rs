@@ -1436,6 +1436,15 @@ pub trait System: Send {
         let _ = (path, args);
         Err("This UXDuck has no desktop app.".into())
     }
+    /// Starts the installed desktop app, as `desktop_app_open` does. A host
+    /// that checks it there need not check it in finding it too.
+    ///
+    /// # Errors
+    /// When none is installed, it fails its checks or does not start.
+    fn desktop_app_launch(&mut self, args: &[String]) -> Result<(), String> {
+        let path = self.desktop_app_path()?;
+        self.desktop_app_open(&path, args)
+    }
     /// Starts downloading a catalogue build; `sim_catalogue` shows how it goes.
     ///
     /// # Errors

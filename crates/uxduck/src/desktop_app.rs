@@ -383,25 +383,50 @@ impl DesktopApp {
         Ok(executable(&folder))
     }
 
-    /// The installed desktop app's executable, checked.
-    ///
-    /// # Errors
-    /// When none is installed, or it fails its checks (it is then deleted).
-    pub fn path(&self) -> Result<String, String> {
+    /// The installed desktop app's folder, not checked yet.
+    fn find(&self) -> Result<PathBuf, String> {
         let (_, folder) = self.available_installation()?.ok_or(if cfg!(debug_assertions) {
             "UXDuck's desktop window is missing. Reinstall UXDuck, or run `uxduck open --browser`. For a development window, package apps/desktop first."
         } else {
             "UXDuck's desktop window is missing. Reinstall UXDuck, or run `uxduck open --browser`."
         })?;
-        let exe = executable(&folder);
-        if let Err(why) = check_signature(&exe) {
-            if folder != self.bundled_dir {
-                let _ = std::fs::remove_dir_all(&folder);
-            }
-            self.lock().failed = Some(why.clone());
-            return Err(why);
-        }
+        Ok(folder)
+    }
+
+    /// The installed desktop app's executable, checked.
+    ///
+    /// # Errors
+    /// When none is installed, or it fails its checks (it is then deleted).
+    pub fn path(&self) -> Result<String, String> {
+        let exe = executable(&self.find()?);
+        self.check(&exe)?;
         Ok(exe.display().to_string())
+    }
+
+    /// Starts the installed desktop app. Its signature is checked once, by
+    /// [`Self::open`] just before it starts: the check reads the whole app
+    /// and takes about half a second.
+    ///
+    /// # Errors
+    /// When none is installed, or `open` refuses it.
+    pub fn launch(self: &Arc<Self>, args: &[String]) -> Result<(), String> {
+        let exe = executable(&self.find()?);
+        self.open(&exe.display().to_string(), args)
+    }
+
+    /// Checks an executable's signature. A downloaded version that fails is
+    /// deleted, so the one shipped with UXDuck opens next time.
+    fn check(&self, exe: &Path) -> Result<(), String> {
+        let Err(why) = check_signature(exe) else {
+            return Ok(());
+        };
+        if let Some((_, folder)) = self.installed()
+            && executable(&folder) == exe
+        {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+        self.lock().failed = Some(why.clone());
+        Err(why)
     }
 
     /// Starts the desktop app as UXDuck's child, after checking it again.
@@ -428,13 +453,7 @@ impl DesktopApp {
                 "It is not the desktop window shipped with UXDuck or an installed update.".into(),
             );
         }
-        if let Err(why) = check_signature(path) {
-            if let Some((_, folder)) = self.installed() {
-                let _ = std::fs::remove_dir_all(folder);
-            }
-            self.lock().failed = Some(why.clone());
-            return Err(why);
-        }
+        self.check(path)?;
         // Keep Windows executable and profile paths in the same plain form
         // as a direct launch, including a caller's relative data directory.
         let executable = dunce::canonicalize(path)

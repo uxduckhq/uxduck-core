@@ -149,17 +149,13 @@ impl Engine {
         }
         // Opening a particular page is explicit, even in menu-bar-only mode.
         if action != LaunchAction::Browser {
-            let path = self
-                .system
-                .desktop_app_path()
-                .map_err(|why| ApiError::new(ErrorKind::InvalidValue, why))?;
             let args: Vec<String> = page
                 .map(|page| format!("--page={page}"))
                 .into_iter()
                 .chain(extra.iter().cloned())
                 .collect();
             self.system
-                .desktop_app_open(&path, &args)
+                .desktop_app_launch(&args)
                 .map_err(|why| ApiError::new(ErrorKind::InvalidValue, why))?;
             return Ok(AppOpenResult {
                 opened: true,

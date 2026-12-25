@@ -1160,6 +1160,10 @@ impl System for Host {
     fn desktop_app_open(&mut self, path: &str, args: &[String]) -> Result<(), String> {
         self.desktop_app.open(path, args)
     }
+
+    fn desktop_app_launch(&mut self, args: &[String]) -> Result<(), String> {
+        self.desktop_app.launch(args)
+    }
 }
 
 #[cfg(test)]
