@@ -12,7 +12,7 @@ use crate::conversation::Wire;
 /// the fake, comma-separated; the first is the default. The hosted model
 /// offers only what the server says.
 pub const DEFAULT_MODELS: &str = "gpt-6.2-sol,gpt-6.1-sol,gpt-6-sol,gpt-6-luna,gpt-6.2-astra,\
-     claude-opus-5-5,claude-sonnet-5-5";
+     claude-opus-5-5,claude-sonnet-5-6,claude-sonnet-5-5";
 
 /// Past this many tokens a Claude chat is summarised. The hour-long cache
 /// keeps a longer chat cheap to send again (maintainer, 2026-11-14).
@@ -81,8 +81,11 @@ pub fn settings(model: &str) -> ModelSettings {
             compact_at_tokens: CLAUDE_COMPACT_AT_TOKENS,
             fallback: Some("claude-sonnet-5-5"),
         },
-        // Anthropic's starting point for multistep tool use on Sonnet 5.5.
-        "claude-sonnet-5-5" => ModelSettings {
+        // Anthropic's starting point for multistep tool use on Sonnet 5.5,
+        // and Sonnet 5.6's own default effort
+        // (https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide,
+        // read 2026-12-25).
+        "claude-sonnet-5-6" | "claude-sonnet-5-5" => ModelSettings {
             max_output_tokens: 128_000,
             effort: Some("medium"),
             compact_at_tokens: CLAUDE_COMPACT_AT_TOKENS,
@@ -137,6 +140,17 @@ mod tests {
             assert_eq!(settings(model).max_output_tokens, 128_000, "{model}");
             assert_eq!(cannot_see(model), None, "{model}");
         }
+    }
+
+    #[test]
+    fn sonnet_5_6_is_offered_beside_sonnet_5_5_with_the_same_settings() {
+        let models: Vec<&str> = DEFAULT_MODELS.split(',').collect();
+        for model in ["claude-sonnet-5-6", "claude-sonnet-5-5"] {
+            assert!(models.contains(&model), "{model}");
+        }
+        assert_eq!(settings("claude-sonnet-5-6"), settings("claude-sonnet-5-5"));
+        assert_eq!(settings("claude-sonnet-5-6").effort, Some("medium"));
+        assert_eq!(cannot_see("claude-sonnet-5-6"), None);
     }
 
     #[test]

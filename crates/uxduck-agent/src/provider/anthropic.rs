@@ -56,8 +56,9 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 const BETAS: &str = "thinking-binding-controls-2026-08-01,server-side-fallback-2026-07-01";
 
 /// Models that think adaptively, so take `block_binding` and `effort`.
-const THINKING: [&str; 10] = [
+const THINKING: [&str; 11] = [
     "claude-opus-5-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-opus-5",
     "claude-sonnet-5",
@@ -70,8 +71,9 @@ const THINKING: [&str; 10] = [
 ];
 
 /// Models whose refusals Anthropic may hand to another model.
-const FALLS_BACK: [&str; 4] = [
+const FALLS_BACK: [&str; 5] = [
     "claude-opus-5-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-opus-5",
     "claude-fable-5-1",
@@ -621,6 +623,19 @@ mod tests {
         let haiku = super::body(&request("claude-haiku-4-5"));
         assert!(haiku.get("thinking").is_none());
         assert!(haiku.get("fallbacks").is_none());
+    }
+
+    #[test]
+    fn sonnet_5_6_drops_a_mismatched_history_instead_of_refusing_the_request() {
+        let sonnet = body(&request("claude-sonnet-5-6"));
+        assert_eq!(
+            sonnet["thinking"],
+            json!({ "type": "adaptive", "block_binding": { "prefix_mismatch_behavior": "drop_block" } }),
+            "Sonnet 5.6 returns a 400 for an edited history unless told to drop the block"
+        );
+        assert_eq!(sonnet["output_config"], json!({ "effort": "medium" }));
+        assert_eq!(sonnet["fallbacks"], "default");
+        assert!(sonnet.get("tool_choice").is_none());
     }
 
     #[test]

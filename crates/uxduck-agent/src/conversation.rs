@@ -93,6 +93,7 @@ pub const IMAGE_TOKENS: usize = 800;
 pub fn takes_system_messages(model: &str) -> bool {
     [
         "claude-opus-5-5",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
         "claude-opus-5",
         "claude-opus-4-8",
@@ -565,6 +566,10 @@ mod tests {
         assert_eq!(
             context(Wire::Anthropic, "claude-opus-5-5", "About Copter 1."),
             [json!({ "role": "system", "content": "About Copter 1." })]
+        );
+        assert_eq!(
+            context(Wire::Anthropic, "claude-sonnet-5-6", "About Copter 1.")[0]["role"],
+            "system"
         );
         assert_eq!(
             context(Wire::Anthropic, "claude-haiku-4-5", "About Copter 1.")[0]["role"],
