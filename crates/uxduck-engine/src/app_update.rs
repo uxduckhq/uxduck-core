@@ -372,6 +372,30 @@ impl Engine {
         true
     }
 
+    /// Opening UXDuck while its background process already runs checks for an
+    /// update, as starting that process does. Only the first window counts,
+    /// and a version already prepared keeps its Later and consent.
+    pub(crate) fn app_update_window_opened(&mut self, connection: ConnectionId) {
+        let window = |c: &crate::Connection| {
+            c.admitted.as_ref().is_some_and(|a| {
+                a.operator && matches!(a.kind, ClientKind::OperatorUi | ClientKind::Shell)
+            })
+        };
+        let first = self.connections.get(&connection).is_some_and(window)
+            && !self
+                .connections
+                .iter()
+                .any(|(id, c)| *id != connection && window(c));
+        if first
+            && matches!(
+                self.app_update.status.phase,
+                UpdatePhase::Current | UpdatePhase::Failed
+            )
+        {
+            self.app_update.check = true;
+        }
+    }
+
     pub fn app_update_request_check(&mut self) {
         self.app_update.check = true;
     }

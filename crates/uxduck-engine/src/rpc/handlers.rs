@@ -2077,6 +2077,7 @@ fn initialize(
         engine.tool_session_connected(connection);
     }
     engine.window_admitted(kind.into());
+    engine.app_update_window_opened(connection);
     // A reloaded window takes back the controllers it held.
     engine.adopt_claims(connection);
     to_value(&InitializeResult {
