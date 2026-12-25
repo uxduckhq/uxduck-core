@@ -162,6 +162,7 @@ struct Timer {
     sent: Option<(u64, u64)>,
     /// The flight this arming began (C8), and what it has seen so far.
     flight: Option<String>,
+    traffic: Option<std::sync::Arc<crate::traffic::RecordedTraffic>>,
     max_height_m: Option<f64>,
     max_speed_mps: Option<f64>,
     modes: Vec<String>,
@@ -453,6 +454,32 @@ impl Engine {
             timer.modes.clone_from(&flight.modes);
         }
         self.commit_as(flight_actor(), Change::FlightUpserted { flight });
+        if self.state.plugins.get("ogn").is_some_and(|p| p.enabled) {
+            self.record_flight_traffic(&self.traffic_status(), armed_at_us);
+        }
+    }
+
+    pub(crate) fn record_flight_traffic(
+        &mut self,
+        status: &uxduck_contracts::dto::traffic::TrafficStatus,
+        now_us: u64,
+    ) {
+        if !self.flight_times.0.values().any(|t| t.flight.is_some()) {
+            return;
+        }
+        let picture = self.recorded_traffic(status).map(std::sync::Arc::new);
+        let mut flights = Vec::new();
+        for timer in self.flight_times.0.values_mut() {
+            if let Some(id) = &timer.flight
+                && timer.traffic != picture
+            {
+                timer.traffic.clone_from(&picture);
+                flights.push(id.clone());
+            }
+        }
+        if !flights.is_empty() {
+            self.persistence.save_traffic(flights, now_us, picture);
+        }
     }
 
     /// Adds to a flight the connections its vehicle is heard on in this run
@@ -554,6 +581,7 @@ impl Engine {
         let Some(flight_id) = timer.flight.take() else {
             return;
         };
+        timer.traffic = None;
         let air_us = timer.air_us(at_us);
         let moving_us = timer.moving_us(at_us);
         let (height, speed, modes) = (

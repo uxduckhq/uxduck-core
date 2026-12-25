@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uxduck_core::events::{Change, Event};
 use uxduck_engine::pairing::Session;
 use uxduck_engine::state::State;
+use uxduck_engine::traffic::{RecordedTraffic, TrafficWindow};
 
 /// Every migration, in order. Append only; never edit one that has shipped.
 const MIGRATIONS: &[(&str, &str)] = &[
@@ -51,6 +52,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261001T1500_plugins",
         include_str!("migrations/20261001T1500_plugins.sql"),
     ),
+    (
+        "20261225T0000_flight_traffic",
+        include_str!("migrations/20261225T0000_flight_traffic.sql"),
+    ),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -61,6 +66,8 @@ pub enum SqliteError {
     Backup(std::io::Error),
     #[error("the checkpoint does not parse: {0}")]
     Checkpoint(serde_json::Error),
+    #[error("reading or writing local flight traffic: {0}")]
+    Traffic(serde_json::Error),
     #[error("this database was written by a newer uxduck (migration {0} is unknown)")]
     Newer(String),
 }
@@ -227,6 +234,63 @@ pub fn projected_seq(db: &Connection) -> Result<u64, SqliteError> {
     Ok(u64::try_from(seq).unwrap_or(0))
 }
 
+pub fn save_traffic(
+    db: &mut Connection,
+    flights: &[String],
+    at_us: u64,
+    picture: Option<&RecordedTraffic>,
+) -> Result<(), SqliteError> {
+    let text = picture
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(SqliteError::Traffic)?;
+    let tx = db.transaction()?;
+    for id in flights {
+        tx.execute(
+            "INSERT OR REPLACE INTO flight_traffic (flight_id, at_us, picture) VALUES (?1, ?2, ?3)",
+            params![id, to_i64(at_us), text],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn read_traffic(
+    db: &Connection,
+    flight: &str,
+    at_us: u64,
+    mut window: TrafficWindow,
+) -> Result<TrafficWindow, SqliteError> {
+    let previous = db.query_row(
+        "SELECT at_us, picture FROM flight_traffic WHERE flight_id = ?1 AND at_us <= ?2 ORDER BY at_us DESC LIMIT 1",
+        params![flight, to_i64(at_us)],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+    ).optional()?;
+    if let Some((stamp, text)) = previous {
+        window.from_us = window
+            .from_us
+            .max(u64::try_from(stamp.saturating_add(window.offset_us)).unwrap_or(0));
+        window.picture = text
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(SqliteError::Traffic)?;
+    }
+    let next: Option<i64> = db.query_row(
+        "SELECT MIN(at_us) FROM flight_traffic WHERE flight_id = ?1 AND at_us > ?2",
+        params![flight, to_i64(at_us)],
+        |row| row.get(0),
+    )?;
+    if let Some(stamp) = next {
+        window.through_us = window.through_us.min(
+            u64::try_from(stamp.saturating_add(window.offset_us))
+                .unwrap_or(0)
+                .saturating_sub(1),
+        );
+    }
+    Ok(window)
+}
+
 /// Applies events to the projection tables in one transaction. Events at or
 /// below the projected `seq` are skipped, so this is safe to repeat.
 ///
@@ -239,6 +303,18 @@ pub fn project(db: &mut Connection, events: &[Event]) -> Result<(), SqliteError>
     let mut last = done;
     for event in events.iter().filter(|event| event.seq > done) {
         match &event.change {
+            Change::FlightForgotten { id } => {
+                tx.execute(
+                    "DELETE FROM flight_traffic WHERE flight_id = ?1",
+                    params![id],
+                )?;
+            }
+            Change::FlightReplaced { old_id, flight } => {
+                tx.execute(
+                    "UPDATE flight_traffic SET flight_id = ?1 WHERE flight_id = ?2",
+                    params![flight.id, old_id],
+                )?;
+            }
             Change::OperatorUpserted { operator } => project_operator(&tx, operator, event.seq)?,
             Change::OperatorRemoved { id } => {
                 tx.execute("DELETE FROM operators WHERE id = ?1", params![id])?;
@@ -342,8 +418,6 @@ pub fn project(db: &mut Connection, events: &[Event]) -> Result<(), SqliteError>
             | Change::OperationUpserted { .. }
             | Change::OperationRemoved { .. }
             | Change::FlightRemoved { .. }
-            | Change::FlightForgotten { .. }
-            | Change::FlightReplaced { .. }
             | Change::ParamDefinitionsChosen { .. }
             | Change::OwnSetUpserted { .. }
             | Change::OwnSetRemoved { .. }

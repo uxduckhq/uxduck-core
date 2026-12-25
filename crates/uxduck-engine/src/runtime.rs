@@ -67,6 +67,22 @@ pub trait Persistence: Send {
     fn save_session(&mut self, token_hash: &str, session: &crate::pairing::Session);
     /// Forgets a browser session, as when a phone is unpaired (S97).
     fn delete_session(&mut self, _token_hash: &str) {}
+    fn save_traffic(
+        &mut self,
+        _flights: Vec<String>,
+        _at_us: u64,
+        _picture: Option<std::sync::Arc<crate::traffic::RecordedTraffic>>,
+    ) {
+    }
+    fn read_traffic(
+        &mut self,
+        _flight: String,
+        _at_us: u64,
+        window: crate::traffic::TrafficWindow,
+        reply: crate::traffic::TrafficReply,
+    ) {
+        let _ = reply.send(Ok(window));
+    }
 }
 
 /// Persistence that keeps nothing, for tests and for the browser simulator

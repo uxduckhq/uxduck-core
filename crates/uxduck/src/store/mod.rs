@@ -15,6 +15,7 @@ use uxduck_engine::Loaded;
 use uxduck_engine::pairing::Session;
 use uxduck_engine::runtime::Persistence;
 use uxduck_engine::state::{self, State};
+use uxduck_engine::traffic::{RecordedTraffic, TrafficReply, TrafficWindow};
 
 use event_log::EventLog;
 
@@ -50,6 +51,8 @@ enum Command {
     Append(Box<Event>),
     Checkpoint(Box<State>),
     Session(String, Session),
+    SaveTraffic(Vec<String>, u64, Option<std::sync::Arc<RecordedTraffic>>),
+    ReadTraffic(String, u64, Box<TrafficWindow>, TrafficReply),
     /// A session forgotten, by its token's hash (S97), answered once it is
     /// deleted.
     ForgetSession(String, mpsc::Sender<()>),
@@ -65,6 +68,27 @@ pub struct StoreHandle {
 }
 
 impl Persistence for StoreHandle {
+    fn save_traffic(
+        &mut self,
+        flights: Vec<String>,
+        at_us: u64,
+        picture: Option<std::sync::Arc<RecordedTraffic>>,
+    ) {
+        let _ = self
+            .commands
+            .send(Command::SaveTraffic(flights, at_us, picture));
+    }
+    fn read_traffic(
+        &mut self,
+        flight: String,
+        at_us: u64,
+        window: TrafficWindow,
+        reply: TrafficReply,
+    ) {
+        let _ = self
+            .commands
+            .send(Command::ReadTraffic(flight, at_us, Box::new(window), reply));
+    }
     fn append(&mut self, event: &Event) {
         let _ = self.commands.send(Command::Append(Box::new(event.clone())));
     }
@@ -299,6 +323,19 @@ fn run(inbox: &mpsc::Receiver<Command>, log: &mut EventLog, db: &mut rusqlite::C
                     sqlite::save_session(db, &hash, &session),
                     "saving a session",
                 ),
+                Command::SaveTraffic(flights, at_us, picture) => report_sqlite(
+                    sqlite::save_traffic(db, &flights, at_us, picture.as_deref()),
+                    "saving local flight traffic",
+                ),
+                Command::ReadTraffic(flight, at_us, window, reply) => {
+                    if !events.is_empty() {
+                        report(log.flush(), "writing the event log");
+                        report_sqlite(sqlite::project(db, &events), "updating projections");
+                        events.clear();
+                    }
+                    let result = sqlite::read_traffic(db, &flight, at_us, *window);
+                    let _ = reply.send(result.map_err(|error| error.to_string()));
+                }
                 Command::ForgetSession(hash, deleted) => {
                     report_sqlite(sqlite::delete_session(db, &hash), "forgetting a session");
                     let _ = deleted.send(());
@@ -409,6 +446,79 @@ mod tests {
         let db = sqlite::open(&dir.path().join("uxduck.db")).unwrap();
         assert_eq!(sqlite::operator_names(&db).unwrap(), ["Ana", "Ben", "Cy"]);
         assert_eq!(sqlite::projected_seq(&db).unwrap(), 3);
+    }
+
+    #[test]
+    fn flight_traffic_is_local_seekable_and_follows_the_logbook_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = open(dir.path()).unwrap();
+        let picture = std::sync::Arc::new(RecordedTraffic {
+            status: uxduck_contracts::dto::traffic::TrafficStatus::default(),
+            hidden: vec!["OGN-01234567".into()],
+            always_label: true,
+        });
+        store
+            .handle
+            .save_traffic(vec!["fl1".into(), "fl2".into()], 20, Some(picture.clone()));
+        store.handle.save_traffic(vec!["fl1".into()], 40, None);
+        store.close();
+        assert_eq!(
+            std::fs::read(dir.path().join("events.ndjson")).unwrap(),
+            b""
+        );
+        let (mut store, _) = open(dir.path()).unwrap();
+        let read = |handle: &mut StoreHandle, id: &str, at| {
+            let (reply, result) = futures::channel::oneshot::channel();
+            handle.read_traffic(
+                id.into(),
+                at,
+                TrafficWindow {
+                    from_us: 10,
+                    through_us: 55,
+                    offset_us: 5,
+                    picture: None,
+                },
+                reply,
+            );
+            futures::executor::block_on(result).unwrap().unwrap()
+        };
+        let before = read(&mut store.handle, "fl1", 19);
+        assert!(before.picture.is_none());
+        assert_eq!((before.from_us, before.through_us), (10, 24));
+        assert!(read(&mut store.handle, "fl1", 40).picture.is_none());
+        let at = read(&mut store.handle, "fl1", 20);
+        assert_eq!(at.picture.as_ref(), Some(picture.as_ref()));
+        assert_eq!((at.from_us, at.through_us), (25, 44));
+        let flight = serde_json::from_value(serde_json::json!({
+            "id": "fl3", "vehicleId": "v1", "vehicleName": "Alpha",
+            "vehicleType": "Quadrotor", "armedAtUs": 10, "endedAtUs": 50,
+            "end": "disarmed", "recordedHere": true, "version": 1
+        }))
+        .unwrap();
+        for (seq, change) in [
+            (1, Change::FlightRemoved { id: "fl1".into() }),
+            (
+                2,
+                Change::FlightReplaced {
+                    old_id: "fl1".into(),
+                    flight,
+                },
+            ),
+            (3, Change::FlightForgotten { id: "fl2".into() }),
+        ] {
+            store.handle.append(&Event {
+                seq,
+                ts_us: seq,
+                actor: Actor::default(),
+                change,
+            });
+        }
+        assert!(read(&mut store.handle, "fl1", 20).picture.is_none());
+        assert!(read(&mut store.handle, "fl2", 20).picture.is_none());
+        assert_eq!(read(&mut store.handle, "fl3", 20).picture, at.picture);
+        store.close();
+        let log = std::fs::read_to_string(dir.path().join("events.ndjson")).unwrap();
+        assert!(!log.contains("OGN-"));
     }
 
     #[test]

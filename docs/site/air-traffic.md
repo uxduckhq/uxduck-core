@@ -71,6 +71,12 @@ Look for **FLARM via OGN** in Airspace and `OGN-` track numbers on the 2D map. T
 
 This is an internet feed, not a FLARM collision warning receiver. Reports can be late or missing because of coverage, privacy choices and connectivity. An empty map never means the airspace is clear.
 
+### Replay FLARM traffic
+
+When the source is on, Desktop saves the FLARM reports it receives during a flight on this computer. Open the flight in **Logbook** here to see the recorded traffic in **Airspace** and on the 2D map. You can turn the live source off before replaying. Pausing freezes the report ages. Seeking shows what was available then, not today’s traffic. There is no backfill for gaps or older flights.
+
+Deleting the local flight removes its traffic history. The recording does not sync to your account or travel with shared links, telemetry logs or exported flight files.
+
 Data: [Open Glider Network](https://www.glidernet.org/ogn-data-usage/) under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/). Respect device tracking privacy choices and do not redistribute OGN data older than 24 hours.
 
 ## adsb.lol

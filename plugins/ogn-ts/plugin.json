@@ -3,7 +3,7 @@
   "id": "ogn",
   "name": "FLARM via Open Glider Network",
   "version": "0.1.0",
-  "description": "When on, this computer sends the area around your selected locations and alert vehicles directly to live.glidernet.org. Reports can be delayed or missing. Not for collision avoidance.",
+  "description": "When on, this computer sends the area around your selected locations and alert vehicles directly to live.glidernet.org. FLARM traffic is saved locally with your flights for replay, not synced or shared. Reports can be delayed or missing. Not for collision avoidance.",
   "script": "index.ts",
   "capabilities": ["read"],
   "subscribe": { "tickMs": 1000 },

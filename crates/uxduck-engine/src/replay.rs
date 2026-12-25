@@ -4966,6 +4966,69 @@ impl Engine {
         self.open_replay_inputs(vec![input], params.time_us)
     }
 
+    pub fn replay_traffic(
+        &mut self,
+        generation: u64,
+        time_us: u64,
+        result: crate::traffic::TrafficReply,
+    ) {
+        let Some(replay) = self.replays.open.as_ref().filter(|r| {
+            self.replays.viewer.is_none()
+                && r.generation == generation
+                && r.clock == ReplayClock::Wall
+                && (r.start_us..=r.end_us).contains(&time_us)
+        }) else {
+            let _ = result.send(Err("This local replay is not open".into()));
+            return;
+        };
+        let mut window = crate::traffic::TrafficWindow {
+            from_us: replay.start_us,
+            through_us: replay.end_us,
+            offset_us: 0,
+            picture: None,
+        };
+        for source in &replay.sources {
+            if source.kind != ReplaySourceKind::Flight {
+                continue;
+            }
+            let Some(input) = replay
+                .inputs
+                .iter()
+                .find(|i| i.here && i.source.flight_id == source.flight_id)
+            else {
+                continue;
+            };
+            for id in &input.flight_ids {
+                let Some(flight) = self.state.flights.get(id).filter(|f| f.recorded_here) else {
+                    continue;
+                };
+                let start = source
+                    .start_us
+                    .max(flight.armed_at_us.saturating_add_signed(source.offset_us));
+                let end = source.end_us.min(
+                    flight
+                        .ended_at_us
+                        .unwrap_or(self.clock.now_us())
+                        .saturating_add_signed(source.offset_us),
+                );
+                if time_us < start {
+                    window.through_us = window.through_us.min(start - 1);
+                } else if time_us > end {
+                    window.from_us = window.from_us.max(end.saturating_add(1));
+                } else {
+                    window.from_us = window.from_us.max(start);
+                    window.through_us = window.through_us.min(end);
+                    window.offset_us = source.offset_us;
+                    let at_us = time_us.saturating_add_signed(source.offset_us.saturating_neg());
+                    self.persistence
+                        .read_traffic(id.clone(), at_us, window, result);
+                    return;
+                }
+            }
+        }
+        let _ = result.send(Ok(window));
+    }
+
     fn replay_state(&self, with_paths: bool) -> ReplayState {
         let now = self.clock.now_us();
         self.replays

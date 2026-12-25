@@ -200,6 +200,7 @@ pub fn router(
         .route("/api/desktop-app", get(desktop_app))
         .route("/api/desktop-app/open", post(open_in_desktop_app))
         .route("/api/session", get(session_status).post(session_bootstrap))
+        .route("/api/replay/traffic", get(replay_traffic))
         .route("/api/pairing", post(pairing_start))
         .route("/api/pairing/{id}", get(pairing_poll))
         .route("/rpc", get(rpc))
@@ -1003,6 +1004,50 @@ async fn shared_video(
         .await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrafficQuery {
+    generation: u64,
+    time_us: u64,
+}
+
+async fn replay_traffic(
+    State(state): State<AppState>,
+    Query(query): Query<TrafficQuery>,
+    headers: HeaderMap,
+) -> Response {
+    if !same_origin(&headers)
+        || current_session(&state, &headers)
+            .await
+            .is_none_or(|(_, session)| state.allow.is_hosted(&session.origin))
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let (reply, result) = futures::channel::oneshot::channel();
+    if state
+        .engine
+        .run(move |e| e.replay_traffic(query.generation, query.time_us, reply))
+        .await
+        .is_err()
+    {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    match result.await {
+        Ok(Ok(window)) => ([(header::CACHE_CONTROL, "no-store")], Json(window)).into_response(),
+        Ok(Err(_)) | Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+fn same_origin(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .is_none_or(|site| site == "same-origin")
+        && origin_of(headers).is_none_or(|origin| {
+            origin.strip_prefix("http://")
+                == headers.get(header::HOST).and_then(|h| h.to_str().ok())
+        })
+}
+
 /// The account's camera video for a replay here (S436), read under this
 /// computer's sign-in: only for this page, with its session, as a shared
 /// flight's video is.
@@ -1012,14 +1057,7 @@ async fn account_video(
     Query(query): Query<std::collections::HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    if headers
-        .get("sec-fetch-site")
-        .is_some_and(|site| site != "same-origin")
-        || origin_of(&headers).is_some_and(|origin| {
-            origin.strip_prefix("http://")
-                != headers.get(header::HOST).and_then(|h| h.to_str().ok())
-        })
-    {
+    if !same_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
     if current_session(&state, &headers).await.is_none() {

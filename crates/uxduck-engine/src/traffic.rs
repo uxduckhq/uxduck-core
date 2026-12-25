@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uxduck_contracts::dto::Empty;
 use uxduck_contracts::dto::plugin::{PluginTraffic, PluginTrafficStatus};
@@ -48,6 +49,25 @@ const MAX_SPEED_MPS: f64 = 600.0;
 const JITTER_M: f64 = 1_000.0;
 /// `traffic/changed` at most this often.
 const PUSH_EVERY_US: u64 = 250_000;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordedTraffic {
+    pub status: TrafficStatus,
+    pub hidden: Vec<String>,
+    pub always_label: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrafficWindow {
+    pub from_us: u64,
+    pub through_us: u64,
+    pub offset_us: i64,
+    pub picture: Option<RecordedTraffic>,
+}
+
+pub type TrafficReply = futures::channel::oneshot::Sender<Result<TrafficWindow, String>>;
 
 #[derive(Debug, Default)]
 pub(crate) struct Traffic {
@@ -527,7 +547,7 @@ impl Engine {
             }
         }
         // A vehicle turned on but not heard from yet is a source too.
-        for vehicle in self.state.vehicles.values() {
+        for vehicle in self.state.vehicles.values().filter(|v| !v.replay) {
             let id = Owner::Vehicle(vehicle.id.clone()).source_id();
             if vehicle.traffic && !self.traffic.sources.contains_key(&id) {
                 sources.push(TrafficSource {
@@ -579,7 +599,7 @@ impl Engine {
     pub fn traffic_references(&self) -> Vec<TrafficReference> {
         let now = self.clock.now_us();
         let mut references = Vec::new();
-        for vehicle in self.state.vehicles.values() {
+        for vehicle in self.state.vehicles.values().filter(|v| !v.replay) {
             let Some(t) = self
                 .telemetry
                 .get(&vehicle.id)
@@ -656,6 +676,55 @@ impl Engine {
         references
     }
 
+    pub(crate) fn recorded_traffic(&self, status: &TrafficStatus) -> Option<RecordedTraffic> {
+        let source = status
+            .sources
+            .iter()
+            .find(|s| s.id == "plugin:ogn" && s.on)?;
+        let controls = &self.state.settings.traffic_controls;
+        let selected = self
+            .traffic_references()
+            .into_iter()
+            .filter(|r| {
+                r.vehicle_id
+                    .as_ref()
+                    .is_none_or(|id| controls.all_vehicles || controls.vehicle_ids.contains(id))
+            })
+            .collect::<Vec<_>>();
+        let mut picture = RecordedTraffic {
+            status: TrafficStatus {
+                controls_version: Some(1),
+                sources: vec![source.clone()],
+                ..TrafficStatus::default()
+            },
+            hidden: Vec::new(),
+            always_label: controls.always_label,
+        };
+        for aircraft in &status.aircraft {
+            if aircraft.protocol != TrafficProtocol::Flarm || !aircraft.sources.contains(&source.id)
+            {
+                continue;
+            }
+            if controls.limit_range
+                && !selected.is_empty()
+                && let Some(at) = aircraft.latitude_deg.zip(aircraft.longitude_deg)
+                && !selected.iter().any(|r| {
+                    metres_between(at, (r.latitude_deg, r.longitude_deg))
+                        <= f64::from(controls.range_m)
+                })
+            {
+                picture.hidden.push(aircraft.address.clone());
+            }
+            let mut track = aircraft.clone();
+            track.relative.clear();
+            track.callsign = None;
+            track.squawk = None;
+            track.sources = vec![source.id.clone()];
+            picture.status.aircraft.push(track);
+        }
+        Some(picture)
+    }
+
     /// Only enabled traffic-source plugins receive the explicitly selected locations.
     #[must_use]
     pub fn traffic_feed_for(&self, plugin_id: &str) -> Option<TrafficFeedContext> {
@@ -690,6 +759,7 @@ impl Engine {
         self.state
             .vehicles
             .values()
+            .filter(|vehicle| !vehicle.replay)
             .map(|vehicle| {
                 let address = self
                     .state
@@ -748,6 +818,7 @@ impl Engine {
         self.traffic.dirty = false;
         self.traffic.last_push_us = now;
         let status = self.traffic_status();
+        self.record_flight_traffic(&status, now);
         self.review_alerts(&status);
         if self.traffic.watchers.is_empty() {
             return;
