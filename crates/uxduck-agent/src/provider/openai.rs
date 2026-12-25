@@ -482,7 +482,7 @@ mod tests {
             input_from: None,
             turn: None,
         };
-        for model in ["gpt-6.2-sol", "gpt-6.2-astra"] {
+        for model in ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"] {
             let direct = direct_body(&request(model));
             assert!(direct.get("instructions").is_none(), "{model}");
             assert_eq!(
