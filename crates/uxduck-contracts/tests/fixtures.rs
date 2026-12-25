@@ -879,8 +879,14 @@ fn check(name: &str) {
         ("result", "account_recordings") => {
             round_trip::<uxduck_contracts::dto::account::AccountRecordings>(name, &json);
         }
-        ("result", "account_deleteRecording") => {
+        ("result", "account_deleteRecording" | "account_deleteOrganizationFlight") => {
             round_trip::<uxduck_contracts::dto::account::AccountRecordingDeleted>(name, &json);
+        }
+        ("result", "account_organizationFlights") => {
+            round_trip::<uxduck_contracts::dto::account::OrganizationFlights>(name, &json);
+        }
+        ("result", "account_moveFlight") => {
+            round_trip::<uxduck_contracts::dto::account::FlightMoved>(name, &json);
         }
         ("result", "account_versions") => {
             round_trip::<uxduck_contracts::dto::sync::AccountVersions>(name, &json);

@@ -230,6 +230,7 @@ impl Engine {
             params: None,
             checklist: None,
             copies: Vec::new(),
+            owner: None,
             autopilot_log: Some(FlightLogFile {
                 path: read.path.clone(),
             }),

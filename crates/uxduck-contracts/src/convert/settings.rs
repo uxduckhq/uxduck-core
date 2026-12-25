@@ -52,6 +52,24 @@ impl From<s::SyncChosen> for dto::SyncChosen {
     }
 }
 
+impl From<s::FlightsTo> for dto::FlightsTo {
+    fn from(v: s::FlightsTo) -> Self {
+        match v {
+            s::FlightsTo::Organization => Self::Organization,
+            s::FlightsTo::Personal => Self::Personal,
+        }
+    }
+}
+
+impl From<dto::FlightsTo> for s::FlightsTo {
+    fn from(v: dto::FlightsTo) -> Self {
+        match v {
+            dto::FlightsTo::Organization => Self::Organization,
+            dto::FlightsTo::Personal => Self::Personal,
+        }
+    }
+}
+
 impl From<dto::SyncChosen> for s::SyncChosen {
     fn from(v: dto::SyncChosen) -> Self {
         match v {
@@ -250,6 +268,13 @@ pub fn settings_dto(settings: &s::Settings, default_close: s::ClosePolicy) -> dt
         wait_for_unmetered: settings.wait_for_unmetered,
         use_account_connections: settings.use_account_connections,
         sync_chosen: settings.sync_chosen.map(Into::into),
+        flights_to: settings
+            .flights_to
+            .as_ref()
+            .map(|chosen| dto::ChosenFlightsTo {
+                organization: chosen.organization.clone(),
+                to: chosen.to.into(),
+            }),
         sync_simulated: settings.sync_simulated,
         start_at_login: settings.start_at_login,
         login_item: None,

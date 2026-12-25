@@ -1,0 +1,4 @@
+{
+  "method": "settings/update",
+  "params": { "expectedVersion": 2, "flightsTo": "personal" }
+}

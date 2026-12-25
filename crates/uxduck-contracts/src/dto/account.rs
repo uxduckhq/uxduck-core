@@ -97,6 +97,10 @@ pub struct AccountOrganization {
     pub name: String,
     /// `owner`, `admin` or `member`.
     pub role: String,
+    /// Where the account's new flights go unless a computer has its own
+    /// choice (S442); absent from an older API, which keeps none for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flights_to: Option<super::settings::FlightsTo>,
 }
 
 /// Recorded telemetry logs stored in this account, without session credentials.
@@ -122,6 +126,109 @@ pub struct AccountFlight {
     pub chunks: u64,
     #[schemars(schema_with = "crate::safe::integer")]
     pub bytes: u64,
+    /// The organisation that owns it, by name (S442); absent for the account's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+}
+
+/// `account/organizationFlights`: a page of the organisation's flights (S442).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationFlightsParams {
+    /// The organisation's id, as `account/get` names it.
+    pub organization: String,
+    /// The last page's `next`; absent for the newest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+}
+
+/// The organisation's flights this account may see, newest first.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationFlights {
+    /// Who sees them: everyone in it, or its Owners and Admins beside each
+    /// one's pilot.
+    pub access: OrganizationFlightAccess,
+    pub flights: Vec<OrganizationFlight>,
+    /// Where the next page starts; absent at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// Who sees an organisation's flights, as its Owners and Admins chose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum OrganizationFlightAccess {
+    #[default]
+    Everyone,
+    Managers,
+}
+
+/// One flight an organisation owns, whoever flew it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationFlight {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub vehicle_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_type: Option<String>,
+    #[serde(default)]
+    pub simulated: bool,
+    #[schemars(schema_with = "crate::safe::integer")]
+    pub armed_at_us: u64,
+    #[schemars(schema_with = "crate::safe::integer")]
+    pub ended_at_us: u64,
+    #[schemars(schema_with = "crate::safe::integer")]
+    pub air_us: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_height_m: Option<f64>,
+    /// The computer that recorded it, by id, which its log is read by.
+    pub device_id: String,
+    pub device: String,
+    /// Who flew it; absent once their account is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pilot: Option<OrganizationPilot>,
+    /// This account flew it, so it can move it to its own account.
+    #[serde(default)]
+    pub yours: bool,
+    /// Its telemetry log has arrived, so it replays.
+    #[serde(default)]
+    pub log: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationPilot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    pub name: String,
+}
+
+/// `account/moveFlight`: one of the account's own flights into its
+/// organisation, or back out of it (S442).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FlightMoveParams {
+    pub organization: String,
+    pub id: String,
+    pub to: super::settings::FlightsTo,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FlightMoved {
+    /// False when it was there already.
+    pub moved: bool,
+}
+
+/// `account/deleteOrganizationFlight`: for everyone in it, by an Owner or Admin.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationFlightParams {
+    pub organization: String,
+    pub id: String,
 }
 
 /// The account's video (ADR-0069 P14): the camera recordings its computers

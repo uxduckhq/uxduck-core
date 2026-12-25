@@ -542,6 +542,12 @@ impl State {
                     {
                         flight.autopilot_log.clone_from(&was.autopilot_log);
                     }
+                    // Nor whose it was to be when it armed here (S442).
+                    if flight.owner.is_none()
+                        && let Some(was) = self.flights.get(&flight.id)
+                    {
+                        flight.owner.clone_from(&was.owner);
+                    }
                     self.flights.insert(flight.id.clone(), flight);
                 }
             }

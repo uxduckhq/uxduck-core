@@ -1,0 +1,4 @@
+{
+  "method": "account/deleteOrganizationFlight",
+  "params": { "organization": "o1", "id": "fl0123456789abcdef" }
+}

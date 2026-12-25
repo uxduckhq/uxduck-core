@@ -1149,3 +1149,9 @@ Action::RenameVehicle.vehicle_id
 # A simulation's chosen battery capacity (FB-317, 2026-11-29): a new type
 # inside an optional field of a simulator link, which no release has stored.
 SimBattery::Capacity.capacity_mah
+# Whose a flight is, and where a person saves theirs (S442, 2026-12-24): new
+# types inside optional fields, which no release has stored.
+ChosenFlightsTo.organization
+ChosenFlightsTo.to
+FlightOwner::Organization.id
+FlightOwner::Organization.name

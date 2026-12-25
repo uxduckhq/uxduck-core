@@ -1605,6 +1605,19 @@ pub enum ClientRequest {
     /// Needs `config`. Result: `AccountRecordingDeleted`.
     #[serde(rename = "account/deleteRecording")]
     AccountDeleteRecording(crate::dto::account::AccountRecordingParams),
+    /// The flights the account's organisation owns (S442), a page at a time.
+    /// Needs `read`. Result: `OrganizationFlights`.
+    #[serde(rename = "account/organizationFlights")]
+    AccountOrganizationFlights(crate::dto::account::OrganizationFlightsParams),
+    /// Moves one of the account's own flights into its organisation or back
+    /// out (S442), with its log and video. Needs `config`. Result: `FlightMoved`.
+    #[serde(rename = "account/moveFlight")]
+    AccountMoveFlight(crate::dto::account::FlightMoveParams),
+    /// Deletes a flight from the organisation for everyone (S442), as one of
+    /// its Owners or Admins. Its pilot's own logbook keeps the entry. Needs
+    /// `config`. Result: `AccountRecordingDeleted`.
+    #[serde(rename = "account/deleteOrganizationFlight")]
+    AccountDeleteOrganizationFlight(crate::dto::account::OrganizationFlightParams),
     /// Every copy of one synced entity the account was sent (C5), newest
     /// first, the ones that lost too. Needs `read`. Result: `AccountVersions`.
     #[serde(rename = "account/versions")]
@@ -2657,7 +2670,7 @@ pub enum ClientRequest {
 
 impl ClientRequest {
     /// Every method name, for probing and for tests.
-    pub const METHODS: [&'static str; 455] = [
+    pub const METHODS: [&'static str; 458] = [
         "initialize",
         "trace/subscribe",
         "pairing/list",
@@ -2912,6 +2925,9 @@ impl ClientRequest {
         "share/check",
         "account/recordings",
         "account/deleteRecording",
+        "account/organizationFlights",
+        "account/moveFlight",
+        "account/deleteOrganizationFlight",
         "account/versions",
         "account/environment",
         "account/setEnvironment",
@@ -3433,11 +3449,15 @@ impl ClientRequest {
             Self::SyncSet(_) | Self::SyncActivate(_) | Self::SyncRestore(_) => {
                 (feature(F::Sync), Write)
             }
-            Self::AccountFlights(_) | Self::AccountRecordings(_) => (feature(F::CloudLogbook), Read),
+            Self::AccountFlights(_)
+            | Self::AccountRecordings(_)
+            | Self::AccountOrganizationFlights(_) => (feature(F::CloudLogbook), Read),
             Self::FlightKeep(_)
             | Self::FlightUploadLog(_)
             | Self::ReplaySave(_)
-            | Self::AccountDeleteRecording(_) => (feature(F::CloudLogbook), Write),
+            | Self::AccountDeleteRecording(_)
+            | Self::AccountMoveFlight(_)
+            | Self::AccountDeleteOrganizationFlight(_) => (feature(F::CloudLogbook), Write),
             Self::ShareOpen(_) | Self::ShareCheck(_) | Self::ShareReadTrack(_) => {
                 (feature(F::Sharing), Read)
             }
@@ -4142,6 +4162,9 @@ impl ClientRequest {
             | Self::AccountFlights(_)
             | Self::AccountRecordings(_)
             | Self::AccountDeleteRecording(_)
+            | Self::AccountOrganizationFlights(_)
+            | Self::AccountMoveFlight(_)
+            | Self::AccountDeleteOrganizationFlight(_)
             | Self::ShareList(_)
             | Self::ShareCreate(_)
             | Self::ShareTrack(_)

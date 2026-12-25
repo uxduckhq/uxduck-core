@@ -500,6 +500,10 @@ pub const KEPT_FROM_AGENTS: &[&str] = &[
     // The account's video, which the person keeps or deletes (ADR-0069 P14).
     "account/recordings",
     "account/deleteRecording",
+    // An organisation's flights, and whose a flight is: a person's to decide (S442).
+    "account/organizationFlights",
+    "account/moveFlight",
+    "account/deleteOrganizationFlight",
     "account/versions",
     "account/environment",
     "account/setEnvironment",

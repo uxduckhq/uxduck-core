@@ -692,6 +692,7 @@ mod tests {
                 digest: "0".repeat(64),
                 ts_us: 1,
                 change: known.change,
+                owner: None,
             },
         })
         .unwrap();
@@ -751,6 +752,7 @@ mod tests {
             change: Change::PlaceRemoved {
                 id: format!("p{i}"),
             },
+            owner: None,
         };
         let changes: Vec<SyncChange> = (0..450).map(change).collect();
         let sizes: Vec<usize> = batches(&changes).iter().map(|b| b.len()).collect();

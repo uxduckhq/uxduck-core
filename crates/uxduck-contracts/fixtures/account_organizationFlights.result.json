@@ -1,0 +1,34 @@
+{
+  "access": "everyone",
+  "flights": [
+    {
+      "id": "fl0123456789abcdef",
+      "name": "North field",
+      "vehicleName": "Alpha",
+      "vehicleType": "Quadrotor",
+      "simulated": false,
+      "armedAtUs": 1792713600000000,
+      "endedAtUs": 1792714320000000,
+      "airUs": 660000000,
+      "maxHeightM": 42.5,
+      "deviceId": "dv0000000000000001",
+      "device": "Field laptop",
+      "pilot": { "username": "bob", "name": "Bob" },
+      "yours": true,
+      "log": true
+    },
+    {
+      "id": "fl0123456789abcde0",
+      "vehicleName": "Bravo",
+      "simulated": true,
+      "armedAtUs": 1792613600000000,
+      "endedAtUs": 1792614320000000,
+      "airUs": 0,
+      "deviceId": "dv0000000000000002",
+      "device": "Hangar",
+      "yours": false,
+      "log": false
+    }
+  ],
+  "next": "1792613600000000~fl0123456789abcde0"
+}

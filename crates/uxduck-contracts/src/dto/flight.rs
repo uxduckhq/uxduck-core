@@ -145,6 +145,19 @@ pub struct Flight {
     /// here were read, and for one whose logs are not here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry_gaps: Option<FlightTelemetryGaps>,
+    /// Whose it was to be when it armed here (S442), in an account in an
+    /// organisation. It may have been moved since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<FlightOwner>,
+}
+
+/// Whose a flight is (S442): its person's, or the organisation's they saved
+/// it to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FlightOwner {
+    Personal,
+    Organization { id: String, name: String },
 }
 
 /// How much of a flight's telemetry is missing (S460). None missing is
@@ -686,6 +699,16 @@ impl From<&uxduck_core::domain::flight::Flight> for Flight {
                 uxduck_core::domain::flight::FlightLog::Stored => FlightLog::Stored,
             },
             sync_video: f.sync_video,
+            owner: f.owner.as_ref().map(|owner| {
+                use uxduck_core::domain::flight::FlightOwner as Core;
+                match owner {
+                    Core::Personal => FlightOwner::Personal,
+                    Core::Organization { id, name } => FlightOwner::Organization {
+                        id: id.clone(),
+                        name: name.clone(),
+                    },
+                }
+            }),
             mission: f.mission.as_ref().map(|m| FlightMission {
                 mission_id: m.mission_id.clone(),
                 plan_id: m.plan_id.clone(),

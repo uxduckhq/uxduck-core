@@ -294,6 +294,11 @@ pub struct Settings {
     /// answers it there, in onboarding or by turning B8's switch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_chosen: Option<SyncChosen>,
+    /// "Save flights to" (S442): where this computer's flights go from the
+    /// next arming, in the organisation it was chosen in. Unset, or in another
+    /// organisation, the account's own choice holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flights_to: Option<ChosenFlightsTo>,
     /// "Sync simulated flights" (B17): each simulated flight is synced as
     /// it ends, on a plan that takes them (B6). Off until switched on, and
     /// never set by B16's answer.
@@ -545,6 +550,7 @@ impl Default for Settings {
             wait_for_unmetered: true,
             use_account_connections: true,
             sync_chosen: None,
+            flights_to: None,
             sync_simulated: false,
             sync_merged: true,
             pilot_input_methods: BTreeMap::new(),
@@ -594,6 +600,23 @@ pub enum SyncChosen {
     Each,
     /// "Keep them on this computer".
     Local,
+}
+
+/// Where a person in an organisation saves their flights (S442).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FlightsTo {
+    Organization,
+    Personal,
+}
+
+/// "Save flights to" on this computer, and the organisation it was chosen in:
+/// joining another starts from that one's own default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChosenFlightsTo {
+    pub organization: String,
+    pub to: FlightsTo,
 }
 
 impl Settings {

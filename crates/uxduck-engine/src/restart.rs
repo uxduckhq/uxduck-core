@@ -633,6 +633,18 @@ fn update_settings(
     }
 
     flights_and_supervision(&params, &mut settings)?;
+    if let Some(to) = params.flights_to {
+        let Some((organization, _)) = engine.flights_to() else {
+            return Err(ApiError::new(
+                ErrorKind::InvalidValue,
+                "Your account isn't in an organisation, so its flights are saved to the account.",
+            ));
+        };
+        settings.flights_to = Some(uxduck_core::domain::settings::ChosenFlightsTo {
+            organization: organization.id.clone(),
+            to: to.into(),
+        });
+    }
     network_address(engine, connection, &params, &mut settings)?;
     desktop(engine, &mut settings, &params)?;
     if let Some(on) = params.share_conversations {

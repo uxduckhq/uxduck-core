@@ -292,6 +292,10 @@ pub struct OrganizationPolicy {
     /// Who to ask: the organisation's Owners and Admins by username (P18).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact: Option<String>,
+    /// Where the person's flights go in it until a computer of theirs says
+    /// otherwise (S442); absent from an older API, which leaves them theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flights_to: Option<crate::dto::settings::FlightsTo>,
     pub baseline: OrganizationLayer,
     pub profile: OrganizationProfileLayer,
     /// Who made the latest change that reached the person, by username.

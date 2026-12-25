@@ -199,6 +199,10 @@ pub struct Settings {
     /// (B16), once on this computer; absent until answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_chosen: Option<SyncChosen>,
+    /// "Save flights to" on this computer (S442), and the organisation it was
+    /// chosen in. Absent, or for another organisation, the account's holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flights_to: Option<ChosenFlightsTo>,
     /// "Sync simulated flights" (B17), on a plan that takes them (B6).
     #[serde(default)]
     pub sync_simulated: bool,
@@ -519,6 +523,10 @@ pub struct SettingsUpdateParams {
     /// automatically" (B8), `each` and `local` turn it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_chosen: Option<SyncChosen>,
+    /// "Save flights to" (S442), for the account's organisation: flights that
+    /// arm from now on. Refused for an account in none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flights_to: Option<FlightsTo>,
     /// "Sync simulated flights" (B17).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_simulated: Option<bool>,
@@ -702,6 +710,24 @@ pub enum SyncChosen {
     Each,
     /// "Keep them on this computer".
     Local,
+}
+
+/// Where a person in an organisation saves their flights (S442).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FlightsTo {
+    /// The organisation keeps them, also when the person leaves.
+    Organization,
+    /// Their own account.
+    Personal,
+}
+
+/// "Save flights to" on this computer, in one organisation, by its id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChosenFlightsTo {
+    pub organization: String,
+    pub to: FlightsTo,
 }
 
 /// The account's storage plan (ADR-0046 B3).

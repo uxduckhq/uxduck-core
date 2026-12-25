@@ -119,6 +119,10 @@ export type AccountFlight = {
     firstUs: number | null;
     id: string;
     lastUs: number | null;
+    /**
+     * The organisation that owns it, by name (S442); absent for the account's own.
+     */
+    organization?: string | null;
 };
 
 /**
@@ -141,6 +145,11 @@ export type AccountNameParams = {
  * Settings › Account names it, and offers its Owners and Admins Organisation admin.
  */
 export type AccountOrganization = {
+    /**
+     * Where the account's new flights go unless a computer has its own
+     * choice (S442); absent from an older API, which keeps none for it.
+     */
+    flightsTo?: FlightsTo | null;
     id: string;
     name: string;
     /**
@@ -3344,6 +3353,14 @@ export type ChecklistUpdateParams = {
     vehicleId: string;
 };
 
+/**
+ * "Save flights to" on this computer, in one organisation, by its id.
+ */
+export type ChosenFlightsTo = {
+    organization: string;
+    to: FlightsTo;
+};
+
 export type Claim = {
     clientId: string;
     clientName: string;
@@ -4345,6 +4362,15 @@ export type ClientRequest = {
 } | {
     method: 'account/deleteRecording';
     params: AccountRecordingParams;
+} | {
+    method: 'account/organizationFlights';
+    params: OrganizationFlightsParams;
+} | {
+    method: 'account/moveFlight';
+    params: FlightMoveParams;
+} | {
+    method: 'account/deleteOrganizationFlight';
+    params: OrganizationFlightParams;
 } | {
     method: 'account/versions';
     params: AccountVersionsParams;
@@ -8906,6 +8932,11 @@ export type Flight = {
     offload?: FlightOffload | null;
     operators?: Array<FlightOperator>;
     /**
+     * Whose it was to be when it armed here (S442), in an account in an
+     * organisation. It may have been moved since.
+     */
+    owner?: FlightOwner | null;
+    /**
      * The parameters it armed with (C7), when UXDuck had them.
      */
     params?: FlightParams | null;
@@ -9361,6 +9392,23 @@ export type FlightMission = {
 };
 
 /**
+ * `account/moveFlight`: one of the account's own flights into its
+ * organisation, or back out of it (S442).
+ */
+export type FlightMoveParams = {
+    id: string;
+    organization: string;
+    to: FlightsTo;
+};
+
+export type FlightMoved = {
+    /**
+     * False when it was there already.
+     */
+    moved: boolean;
+};
+
+/**
  * A `flight/offload` of this flight, while it runs or after it failed.
  */
 export type FlightOffload = {
@@ -9471,6 +9519,18 @@ export type FlightOperator = {
     fromUs: number;
     name: string;
     operatorId: string;
+};
+
+/**
+ * Whose a flight is (S442): its person's, or the organisation's they saved
+ * it to.
+ */
+export type FlightOwner = {
+    kind: 'personal';
+} | {
+    id: string;
+    kind: 'organization';
+    name: string;
 };
 
 /**
@@ -9730,6 +9790,11 @@ export type FlightTotals = {
 export type FlightUploadLogParams = {
     id: string;
 };
+
+/**
+ * Where a person in an organisation saves their flights (S442).
+ */
+export type FlightsTo = 'organization' | 'personal';
 
 /**
  * A folder of threads; folders nest (ADR-0009).
@@ -13525,6 +13590,81 @@ export type OrganizationDefaults = {
 };
 
 /**
+ * One flight an organisation owns, whoever flew it.
+ */
+export type OrganizationFlight = {
+    airUs: number;
+    armedAtUs: number;
+    device: string;
+    /**
+     * The computer that recorded it, by id, which its log is read by.
+     */
+    deviceId: string;
+    endedAtUs: number;
+    id: string;
+    /**
+     * Its telemetry log has arrived, so it replays.
+     */
+    log?: boolean;
+    maxHeightM?: number | null;
+    name?: string | null;
+    /**
+     * Who flew it; absent once their account is deleted.
+     */
+    pilot?: OrganizationPilot | null;
+    simulated?: boolean;
+    vehicleName: string;
+    vehicleType?: string | null;
+    /**
+     * This account flew it, so it can move it to its own account.
+     */
+    yours?: boolean;
+};
+
+/**
+ * Who sees an organisation's flights, as its Owners and Admins chose.
+ */
+export type OrganizationFlightAccess = 'everyone' | 'managers';
+
+/**
+ * `account/deleteOrganizationFlight`: for everyone in it, by an Owner or Admin.
+ */
+export type OrganizationFlightParams = {
+    id: string;
+    organization: string;
+};
+
+/**
+ * The organisation's flights this account may see, newest first.
+ */
+export type OrganizationFlights = {
+    /**
+     * Who sees them: everyone in it, or its Owners and Admins beside each
+     * one's pilot.
+     */
+    access: OrganizationFlightAccess;
+    flights: Array<OrganizationFlight>;
+    /**
+     * Where the next page starts; absent at the end.
+     */
+    next?: string | null;
+};
+
+/**
+ * `account/organizationFlights`: a page of the organisation's flights (S442).
+ */
+export type OrganizationFlightsParams = {
+    /**
+     * The last page's `next`; absent for the newest.
+     */
+    before?: string | null;
+    /**
+     * The organisation's id, as `account/get` names it.
+     */
+    organization: string;
+};
+
+/**
  * One of an organisation's layers in the API's copy: its version, the states it
  * sets by feature id, the settings it locks (M8) and, for the baseline,
  * its defaults. An id this build does not know is not in it.
@@ -13544,6 +13684,11 @@ export type OrganizationLayer = {
     version: number;
 };
 
+export type OrganizationPilot = {
+    name: string;
+    username?: string | null;
+};
+
 /**
  * The home organisation in the API's copy (M5, M7).
  */
@@ -13561,6 +13706,11 @@ export type OrganizationPolicy = {
      * Who to ask: the organisation's Owners and Admins by username (P18).
      */
     contact?: string | null;
+    /**
+     * Where the person's flights go in it until a computer of theirs says
+     * otherwise (S442); absent from an older API, which leaves them theirs.
+     */
+    flightsTo?: FlightsTo | null;
     id: string;
     name: string;
     profile: OrganizationProfileLayer;
@@ -17727,6 +17877,11 @@ export type Settings = {
      */
     controllerRumble?: boolean;
     /**
+     * "Save flights to" on this computer (S442), and the organisation it was
+     * chosen in. Absent, or for another organisation, the account's holds.
+     */
+    flightsTo?: ChosenFlightsTo | null;
+    /**
      * The MAVLink system id UXDuck sends as, 1 to 255; 255 by default. A
      * vehicle's `SYSID_MYGCS` counts only this id's heartbeats.
      */
@@ -17936,6 +18091,11 @@ export type SettingsUpdateParams = {
     connectionOrder?: Array<string> | null;
     controllerRumble?: boolean | null;
     expectedVersion: number;
+    /**
+     * "Save flights to" (S442), for the account's organisation: flights that
+     * arm from now on. Refused for an account in none.
+     */
+    flightsTo?: FlightsTo | null;
     /**
      * 1 to 255.
      */

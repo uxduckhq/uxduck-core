@@ -63,6 +63,15 @@ pub struct FlightMission {
     pub run_id: String,
 }
 
+/// Whose a flight is (ADR-0041 G21, S442): its person's, or the organisation's
+/// they saved it to. Decided as it arms.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FlightOwner {
+    Personal,
+    Organization { id: String, name: String },
+}
+
 /// Another connection a flight was heard on, and where its log was then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -251,6 +260,11 @@ pub struct Flight {
     /// never sent to the account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autopilot_log: Option<FlightLogFile>,
+    /// Whose it was to be when it armed (S442), while signed in to an
+    /// account in an organisation. Sent beside the copy, never in it, so
+    /// a UXDuck from before still takes the copy. None leaves it to the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<FlightOwner>,
     pub version: u64,
 }
 

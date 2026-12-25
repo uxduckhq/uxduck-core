@@ -4642,6 +4642,7 @@ impl Engine {
             let flight = uxduck_core::domain::flight::Flight {
                 copies: Vec::new(),
                 autopilot_log: None,
+                owner: None,
                 id: id.clone(),
                 vehicle_id: identity.original_id.clone(),
                 system_id: vehicle.map(|v| v.system_id),

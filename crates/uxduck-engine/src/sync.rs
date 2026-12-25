@@ -31,6 +31,7 @@ use uxduck_contracts::dto::sync::{
 use uxduck_contracts::errors::{ApiError, ErrorKind};
 use uxduck_contracts::rpc::ClientRequest;
 use uxduck_core::domain::client::Capability;
+use uxduck_core::domain::flight::FlightOwner;
 use uxduck_core::domain::link::{Link, LinkKind, LinkStatus};
 use uxduck_core::domain::notification::{NotificationKind, Severity, Subject};
 use uxduck_core::domain::operator::Operator;
@@ -79,6 +80,10 @@ pub struct SyncChange {
     pub digest: String,
     pub ts_us: u64,
     pub change: Change,
+    /// Whose a flight was to be when it armed (S442). The account decides by
+    /// it once, when the flight is new to it, and never hands it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<FlightOwner>,
 }
 
 /// A change another computer sent.
@@ -659,6 +664,8 @@ fn shared_flight(
         // Paths on this computer's disks (ADR-0062, S459).
         copies: Vec::new(),
         autopilot_log: None,
+        // Beside the copy (`SyncChange::owner`), so one from before takes it.
+        owner: None,
         ..flight.clone()
     }
 }
@@ -849,7 +856,18 @@ pub fn outgoing(event: &Event) -> Outgoing {
         digest: digest(&change),
         ts_us: event.ts_us,
         change,
+        owner: owner_of(event),
     }))
+}
+
+/// Whose a flight is to be (S442), which goes beside its copy and never in it.
+fn owner_of(event: &Event) -> Option<FlightOwner> {
+    match &event.change {
+        Change::FlightUpserted { flight } | Change::FlightReplaced { flight, .. } => {
+            flight.owner.clone()
+        }
+        _ => None,
+    }
 }
 
 /// The change to send for an event, if any.
@@ -1206,6 +1224,9 @@ impl Engine {
             // is here now, when it carries its own version.
             None => (own_version?, self.clock.now_us()),
         };
+        let owner = (entity == "flight")
+            .then(|| state.flights.get(id)?.owner.clone())
+            .flatten();
         Some(SyncChange {
             entity: entity.to_owned(),
             id: id.to_owned(),
@@ -1213,6 +1234,7 @@ impl Engine {
             digest,
             ts_us,
             change,
+            owner,
         })
     }
 

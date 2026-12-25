@@ -435,6 +435,7 @@ impl Engine {
                 flight: Flight {
                     copies: Vec::new(),
                     autopilot_log: None,
+                    owner: None,
                     ..flight.clone()
                 },
                 stem,
@@ -724,6 +725,7 @@ impl Engine {
                 telemetry_gaps: None,
                 log: uxduck_core::domain::flight::FlightLog::None,
                 sync_video: false,
+                owner: None,
                 copies: vec![FlightCopy {
                     path: path.to_owned(),
                 }],

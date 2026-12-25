@@ -60,6 +60,11 @@ pub enum AccountAction {
         device_id: String,
         id: String,
     },
+    /// The organisation's flights (S442): an `OrganizationFlights`.
+    OrganizationFlights(uxduck_contracts::dto::account::OrganizationFlightsParams),
+    /// One of the account's own into its organisation, or out: a `FlightMoved`.
+    MoveFlight(uxduck_contracts::dto::account::FlightMoveParams),
+    DeleteOrganizationFlight(uxduck_contracts::dto::account::OrganizationFlightParams),
     /// One synced entity's copies in the account (C5).
     Versions {
         entity: String,
@@ -240,6 +245,7 @@ fn share_email(email: &str, access: Option<ShareAccess>) -> Result<String, ApiEr
 }
 
 /// What an `account/*` request asks of the root.
+#[allow(clippy::too_many_lines, reason = "one arm for each account method")]
 fn action_of(engine: &Engine, request: ClientRequest) -> Result<AccountAction, ApiError> {
     Ok(match request {
         ClientRequest::AccountGet(_) => AccountAction::Get,
@@ -273,6 +279,11 @@ fn action_of(engine: &Engine, request: ClientRequest) -> Result<AccountAction, A
             device_id: p.device_id,
             id: p.id,
         },
+        ClientRequest::AccountOrganizationFlights(p) => AccountAction::OrganizationFlights(p),
+        ClientRequest::AccountMoveFlight(p) => AccountAction::MoveFlight(p),
+        ClientRequest::AccountDeleteOrganizationFlight(p) => {
+            AccountAction::DeleteOrganizationFlight(p)
+        }
         ClientRequest::AccountVersions(p) => AccountAction::Versions {
             entity: p.entity,
             id: p.id,

@@ -647,6 +647,41 @@ impl Engine {
             .map_or_default(|organization| organization.baseline.defaults.clone())
     }
 
+    /// The home organisation and where the person's flights go in it (S442):
+    /// this computer's choice, else the account's. None outside one, and with
+    /// an API that keeps no flights for organisations.
+    pub(crate) fn flights_to(
+        &self,
+    ) -> Option<(
+        &uxduck_contracts::dto::features::OrganizationPolicy,
+        uxduck_core::domain::settings::FlightsTo,
+    )> {
+        let organization = self
+            .features
+            .account
+            .as_ref()
+            .and_then(AccountLayer::policy)
+            .and_then(|policy| policy.organization.as_ref())?;
+        let accounts = organization.flights_to?.into();
+        let here = self.state.settings.flights_to.as_ref();
+        let to = here
+            .filter(|chosen| chosen.organization == organization.id)
+            .map_or(accounts, |chosen| chosen.to);
+        Some((organization, to))
+    }
+
+    /// Whose a flight arming now is.
+    pub(crate) fn flight_owner(&self) -> Option<uxduck_core::domain::flight::FlightOwner> {
+        use uxduck_core::domain::{flight::FlightOwner, settings::FlightsTo};
+        self.flights_to().map(|(organization, to)| match to {
+            FlightsTo::Personal => FlightOwner::Personal,
+            FlightsTo::Organization => FlightOwner::Organization {
+                id: organization.id.clone(),
+                name: organization.name.clone(),
+            },
+        })
+    }
+
     /// Refuses a change that would turn a locked setting off its stricter
     /// side (M8): `feature-off` with the lock and who holds it. Setting it
     /// to that side, as a client that sends every switch does, passes.

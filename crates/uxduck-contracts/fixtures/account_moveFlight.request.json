@@ -1,0 +1,4 @@
+{
+  "method": "account/moveFlight",
+  "params": { "organization": "o1", "id": "fl0123456789abcdef", "to": "personal" }
+}

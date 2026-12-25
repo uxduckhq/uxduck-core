@@ -409,6 +409,7 @@ impl Engine {
         let mut flight = Flight {
             copies: Vec::new(),
             autopilot_log: None,
+            owner: self.flight_owner(),
             id: format!("fl{}", &self.random.token()[..16]),
             vehicle_id: vehicle.id.clone(),
             system_id: Some(vehicle.system_id),

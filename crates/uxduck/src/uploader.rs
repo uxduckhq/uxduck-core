@@ -23,7 +23,7 @@
 //! low, ended recordings make room, those already in the account first;
 //! whatever goes before it was stored is journaled and told with its range.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -76,6 +76,9 @@ struct Usage {
     /// The free plan's video, counted apart from logs (ADR-0069 P2).
     video_bytes: Option<u64>,
     video_quota_bytes: Option<u64>,
+    /// The account's organisation's storage, kept and allowed, which the
+    /// flights it owns count against (S442); none in no organisation.
+    organization: Option<(u64, u64)>,
 }
 
 /// A refusal (B5): why, the server's words, and what the account was then;
@@ -108,6 +111,64 @@ impl Refused {
             SyncRefusal::Plan => plan(self.then.as_ref()) != plan(now),
         }
     }
+}
+
+/// What waits for room while the rest goes on (S442): an account in an
+/// organisation has two owners' flights here, and one without room never
+/// stops the other's. The server names whose recordings have none.
+#[derive(Debug, Default)]
+struct Waiting {
+    recordings: BTreeSet<String>,
+    /// The organisation's refusal in the server's words, and its storage then.
+    organization: Option<(String, Option<(u64, u64)>)>,
+}
+
+impl Waiting {
+    /// The organisation's storage changed, so everything is tried again.
+    fn lifted(&self, now: Option<&Usage>) -> bool {
+        self.organization
+            .as_ref()
+            .is_some_and(|(_, then)| now.is_some_and(|now| now.organization != *then))
+    }
+}
+
+/// One owner's refusal in the grants' answer (S442).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+struct OwnerRefused {
+    error: String,
+    code: SyncRefusal,
+    #[serde(default)]
+    organization: Option<String>,
+    recordings: Vec<String>,
+}
+
+/// The owners without room an answer names; none from an older server.
+fn owners_refused(body: &Value) -> Vec<OwnerRefused> {
+    serde_json::from_value(body["refused"].clone()).unwrap_or_default()
+}
+
+/// Whose recordings wait after a request refused whole. An answer that names
+/// none is the account's own refusal of all of them, and `plan` is only ever
+/// of video, so its logs still go.
+fn all_refused(body: &Value, asked: &[crate::spool::Chunk]) -> Vec<OwnerRefused> {
+    let named = owners_refused(body);
+    let Ok(code) = serde_json::from_value::<SyncRefusal>(body["code"].clone()) else {
+        return named;
+    };
+    if !named.is_empty() {
+        return named;
+    }
+    let recordings: BTreeSet<_> = asked
+        .iter()
+        .filter(|chunk| code == SyncRefusal::StorageFull || !chunk.name.ends_with(".tlog.zst"))
+        .map(|chunk| chunk.recording.clone())
+        .collect();
+    vec![OwnerRefused {
+        error: body["error"].as_str().unwrap_or_default().to_owned(),
+        code,
+        organization: None,
+        recordings: recordings.into_iter().collect(),
+    }]
 }
 
 /// A round that did not finish: a problem to rest after, or the account's
@@ -194,6 +255,7 @@ async fn run(
     let mut usage_asked: Option<std::time::Instant> = None;
     let mut usage_now: Option<Usage> = None;
     let mut refused: Option<Refused> = None;
+    let mut waiting_for_room = Waiting::default();
     let mut signed_in_as: Option<String> = None;
     let mut problem: Option<String> = None;
     // Rounds that failed in a row, and when the next may try.
@@ -209,6 +271,7 @@ async fn run(
         if token != signed_in_as {
             signed_in_as.clone_from(&token);
             (usage_now, usage_asked, refused) = (None, None, None);
+            waiting_for_room = Waiting::default();
         }
         let resting = rest_until.is_some_and(|at| tokio::time::Instant::now() < at);
         // What the account allows, every few minutes, and every round while
@@ -216,6 +279,7 @@ async fn run(
         if let (Some(api), Some(client), Some(token)) = (&api, &client, &token)
             && !resting
             && (refused.is_some()
+                || waiting_for_room.organization.is_some()
                 || usage_asked.is_none_or(|at: std::time::Instant| at.elapsed() >= USAGE_EVERY))
         {
             usage_asked = Some(std::time::Instant::now());
@@ -225,13 +289,21 @@ async fn run(
                 .is_some_and(|r| r.lifted(usage_now.as_ref()))
             {
                 refused = None;
+                waiting_for_room = Waiting::default();
+            }
+            if waiting_for_room.lifted(usage_now.as_ref()) {
+                waiting_for_room = Waiting::default();
             }
         }
+        // In an organisation, only the recordings the server named wait: its
+        // flights have its storage, whatever the account's own plan (S442).
+        let apart = usage_now.as_ref().is_some_and(|u| u.organization.is_some());
         // Reported first, so this round's cuts already follow the plan.
-        let video_ok = usage_now.as_ref().and_then(|u| u.video) != Some(false)
-            && refused
-                .as_ref()
-                .is_none_or(|r| r.reason != SyncRefusal::Plan);
+        let video_ok = apart
+            || (usage_now.as_ref().and_then(|u| u.video) != Some(false)
+                && refused
+                    .as_ref()
+                    .is_none_or(|r| r.reason != SyncRefusal::Plan));
         let metered = tokio::task::spawn_blocking(crate::metered::metered)
             .await
             .ok()
@@ -262,22 +334,33 @@ async fn run(
         if let Err(error) = on_spool(&spool, Spool::release).await {
             tracing::warn!(%error, "the flight spool could not let go of its chunks");
         }
-        let Ok(held) = flight_logs_waiting(&spool, &engine).await else {
+        let Ok(mut held) = flight_logs_waiting(&spool, &engine).await else {
             return;
         };
-        let full = refused
-            .as_ref()
-            .is_some_and(|r| r.reason == SyncRefusal::StorageFull);
+        held.extend(waiting_for_room.recordings.iter().cloned());
+        let full = !apart
+            && refused
+                .as_ref()
+                .is_some_and(|r| r.reason == SyncRefusal::StorageFull);
         let going = matches!(gate, Gate::Asked(_) | Gate::Ready) && !resting && !full;
         // Cut only what a round can send: a backlog the account is not
         // taking grows no further, and no round reads much.
-        let (waiting, _) = on_spool(&spool, |s| s.backlog()).await.unwrap_or((0, 0));
+        let waiting = if waiting_for_room.recordings.is_empty() {
+            let (chunks, _) = on_spool(&spool, |s| s.backlog()).await.unwrap_or((0, 0));
+            usize::try_from(chunks).unwrap_or(usize::MAX)
+        } else {
+            // What waits for room is cut no further, and leaves the rest theirs.
+            sendable(&spool, false, &held)
+                .await
+                .map_or(BATCH, |s| s.len())
+        };
         let room = if going && video_ok {
-            BATCH.saturating_sub(usize::try_from(waiting).unwrap_or(usize::MAX))
+            BATCH.saturating_sub(waiting)
         } else {
             0
         };
-        if recordings(&spool, &video, &engine, room > 0).await.is_err() {
+        let cut = (room > 0).then_some(&waiting_for_room.recordings);
+        if recordings(&spool, &video, &engine, cut).await.is_err() {
             return;
         }
         if going {
@@ -292,7 +375,37 @@ async fn run(
             {
                 // Recordings go only while allowed; which go, the engine said.
                 let only_asked = !video_ok;
-                let outcome = round(&spool, api, client, token, &engine, only_asked, &held).await;
+                let mut owners = Vec::new();
+                let outcome = round(
+                    &spool,
+                    api,
+                    client,
+                    token,
+                    &engine,
+                    only_asked,
+                    &held,
+                    &mut owners,
+                )
+                .await;
+                if !owners.is_empty() {
+                    usage_now = usage(api, client, token).await.or(usage_now);
+                    usage_asked = Some(std::time::Instant::now());
+                }
+                let storage = usage_now.as_ref().and_then(|u| u.organization);
+                let mut own = None;
+                for owner in owners {
+                    waiting_for_room.recordings.extend(owner.recordings);
+                    if owner.organization.is_some() {
+                        waiting_for_room.organization = Some((owner.error, storage));
+                    } else {
+                        own = Some((owner.code, owner.error));
+                    }
+                }
+                let outcome = match (outcome, own) {
+                    // The account's own, beside its organisation's that went.
+                    (Ok(()), Some((reason, said))) => Err(Failure::Refused(reason, Some(said))),
+                    (outcome, _) => outcome,
+                };
                 let outcome = match outcome {
                     Err(Failure::Refused(reason, said)) => {
                         // Asked afresh at once, so a stale plan is not what waits.
@@ -321,6 +434,12 @@ async fn run(
                         refused
                             .as_ref()
                             .map(|r| refusal_problem(r, usage_now.as_ref()))
+                    })
+                    .or_else(|| {
+                        waiting_for_room
+                            .organization
+                            .as_ref()
+                            .map(|(said, _)| said.clone())
                     })
                     // Off but for what was asked: still said so.
                     .or(match gate {
@@ -358,7 +477,9 @@ fn upload_status(
     refused: Option<&Refused>,
     metered: Option<bool>,
 ) -> UploadStatus {
-    let video_refused = refused.is_some_and(|r| r.reason == SyncRefusal::Plan);
+    // An organisation's flights take video whatever the account's own plan (S442).
+    let apart = usage.is_some_and(|u| u.organization.is_some());
+    let video_refused = !apart && refused.is_some_and(|r| r.reason == SyncRefusal::Plan);
     UploadStatus {
         chunks,
         bytes,
@@ -370,6 +491,8 @@ fn upload_status(
         plan: usage.and_then(|u| u.plan),
         may_upload_video: if video_refused {
             Some(false)
+        } else if apart {
+            Some(true)
         } else {
             usage.and_then(|u| u.video)
         },
@@ -472,12 +595,13 @@ async fn gate(
 /// Recordings into the spool, and what went before it was stored: deleted
 /// by hand or by Settings › Storage, or to make room. `Err` once the engine
 /// stopped.
-/// Their segments are cut only when `cut`, as the tlogs' chunks are.
+/// Their segments are cut only when `cut`, as the tlogs' chunks are, but for
+/// the recordings it names, which wait for room.
 async fn recordings(
     spool: &Shared,
     video: &Path,
     engine: &EngineHandle,
-    cut: bool,
+    cut: Option<&BTreeSet<String>>,
 ) -> Result<(), ()> {
     let wanted = engine.run(|e| e.video_for_spool()).await.map_err(|_| ())?;
     let cache = crate::video::playback::cache_dir(video);
@@ -506,7 +630,8 @@ async fn recordings(
     // One kept as MPEG-TS is cut only once it has ended and has its copy.
     let to_cut: Vec<_> = wanted
         .iter()
-        .filter(|v| cut && v.cut && (!kept_as_ts(v) || v.ended_at_us.is_some()))
+        .filter(|v| cut.is_some_and(|waiting| !waiting.contains(&v.id)))
+        .filter(|v| v.cut && (!kept_as_ts(v) || v.ended_at_us.is_some()))
         .map(as_spooled)
         .collect();
     for r in &to_cut {
@@ -590,6 +715,9 @@ fn read_usage(usage: &Value) -> Usage {
         simulated: usage["simulated"].as_bool(),
         video_bytes: usage["videoBytes"].as_u64(),
         video_quota_bytes: usage["videoQuotaBytes"].as_u64(),
+        organization: usage["organization"]["bytes"]
+            .as_u64()
+            .zip(usage["organization"]["quotaBytes"].as_u64()),
     }
 }
 
@@ -663,6 +791,10 @@ async fn sendable(
     .map_err(|e: rusqlite::Error| e.to_string())
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the round's context, passed down"
+)]
 async fn round(
     spool: &Shared,
     api: &str,
@@ -671,6 +803,7 @@ async fn round(
     engine: &EngineHandle,
     only_asked: bool,
     held: &[String],
+    owners: &mut Vec<OwnerRefused>,
 ) -> Result<(), Failure> {
     let waiting = sendable(spool, only_asked, held).await?;
     if waiting.is_empty() {
@@ -680,7 +813,7 @@ async fn round(
         .run(uxduck_engine::Engine::edge_device_id)
         .await
         .map_err(|_| "UXDuck is stopping".to_owned())?;
-    put_new(spool, api, client, token, &device, &waiting).await?;
+    put_new(spool, api, client, token, &device, &waiting, owners).await?;
     complete(spool, api, client, token, &device, engine, only_asked, held).await?;
     Ok(())
 }
@@ -697,6 +830,7 @@ async fn put_new(
     token: &str,
     device: &str,
     waiting: &[(crate::spool::Chunk, State)],
+    owners: &mut Vec<OwnerRefused>,
 ) -> Result<(), Failure> {
     // Grants for those not put yet.
     let to_put: Vec<_> = waiting
@@ -710,19 +844,29 @@ async fn put_new(
             .bearer_auth(token)
             .json(&json!({
                 "deviceId": device,
-                "chunks": to_put.iter().map(|c| json!({ "name": c.name, "size": c.size, "sha256": c.sha256 })).collect::<Vec<_>>(),
+                "chunks": to_put.iter().map(|c| json!({
+                    "name": c.name, "size": c.size, "sha256": c.sha256,
+                    // Which flight a video is of says whose it is (S442).
+                    "firstUs": c.first_us, "lastUs": c.last_us,
+                })).collect::<Vec<_>>(),
             }))
             .send()
             .await
             .map_err(unreachable)?;
         if answer.status() == reqwest::StatusCode::FORBIDDEN {
             let body: Value = answer.json().await.unwrap_or_default();
+            *owners = all_refused(&body, &to_put);
+            // An organisation without room is no refusal of the account's.
+            if owners.iter().any(|owner| owner.organization.is_some()) {
+                return Ok(());
+            }
             return Err(grants_refused(&body));
         }
         if !answer.status().is_success() {
             return Err(refused(&answer).into());
         }
         let grants: Value = answer.json().await.map_err(|e| e.to_string())?;
+        *owners = owners_refused(&grants);
         for chunk in &to_put {
             let Some(url) = grants["grants"]
                 .as_array()
@@ -1059,6 +1203,7 @@ mod tests {
                 simulated: Some(false),
                 video_bytes: None,
                 video_quota_bytes: None,
+                organization: None,
             }
         );
         assert_eq!(
@@ -1155,6 +1300,52 @@ mod tests {
             grants_refused(&json!({ "error": "no" })),
             Failure::Problem(why) if why == "no"
         ));
+    }
+
+    /// S442: the server names whose recordings have no room, so only they wait,
+    /// until the organisation's storage changes. An older server names none.
+    #[test]
+    fn only_the_owner_without_room_waits() {
+        assert!(owners_refused(&json!({ "error": "no", "code": "storage-full" })).is_empty());
+        let full = json!({
+            "error": "Acme's storage is full.",
+            "code": "storage-full",
+            "refused": [{
+                "error": "Acme's storage is full.",
+                "code": "storage-full",
+                "organization": "Acme",
+                "recordings": ["fl1", "vr1"],
+            }],
+        });
+        let owners = owners_refused(&full);
+        assert_eq!(owners[0].organization.as_deref(), Some("Acme"));
+        assert_eq!(owners[0].recordings, ["fl1", "vr1"]);
+
+        let usage = |bytes: u64| {
+            read_usage(&json!({
+                "bytes": 5, "quotaBytes": 1_000_000_000u64, "plan": "free", "video": true,
+                "organization": { "id": "o1", "name": "Acme", "bytes": bytes, "quotaBytes": 100 },
+            }))
+        };
+        let waiting = Waiting {
+            recordings: owners[0].recordings.iter().cloned().collect(),
+            organization: Some((owners[0].error.clone(), usage(100).organization)),
+        };
+        assert!(!waiting.lifted(None));
+        assert!(!waiting.lifted(Some(&usage(100))));
+        assert!(waiting.lifted(Some(&usage(40))));
+
+        // The account's own video allowance used never stops the organisation's.
+        let used = Refused {
+            reason: SyncRefusal::Plan,
+            said: None,
+            then: Some(usage(40)),
+        };
+        let status = |usage: &Usage| {
+            upload_status((1, 1), None, Some(usage), Some(&used), None).may_upload_video
+        };
+        assert_eq!(status(&usage(40)), Some(true));
+        assert_eq!(status(&free_and_full()), Some(false));
     }
 
     #[test]

@@ -27,6 +27,7 @@
   "uploadWhileArmed": true,
   "uploadVideoWhileFlying": false,
   "syncContent": "logs",
+  "flightsTo": { "organization": "o1", "to": "organization" },
   "syncSimulated": false,
   "waitForUnmetered": true,
   "startAtLogin": false,

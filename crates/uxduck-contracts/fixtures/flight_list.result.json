@@ -37,7 +37,8 @@
         "digest": "54ef63fab15e8236074387e18732bcc53802a65f8b0b400edba888baf078442f",
         "count": 912
       },
-      "movingUs": 540000000
+      "movingUs": 540000000,
+      "owner": { "kind": "organization", "id": "o1", "name": "Acme Aerial" }
     }
   ],
   "totals": {

@@ -687,6 +687,12 @@ impl Account {
                     })?;
                 to_json(&deleted)
             }
+            action @ (AccountAction::OrganizationFlights(_)
+            | AccountAction::MoveFlight(_)
+            | AccountAction::DeleteOrganizationFlight(_)) => {
+                self.organization_flights(api, client, session, action)
+                    .await
+            }
             action @ (AccountAction::Sessions
             | AccountAction::SignOutSession { .. }
             | AccountAction::SignOutOthers
@@ -940,6 +946,70 @@ impl Account {
                     .await
             }
             _ => Err(ApiError::new(ErrorKind::Internal, "not a learning action")),
+        }
+    }
+
+    /// The organisation's flights (S442): a page of them, moving one of the
+    /// account's own in or out, and deleting one for everyone. The API
+    /// decides who may.
+    async fn organization_flights(
+        &self,
+        api: &str,
+        client: &reqwest::Client,
+        session: &SessionSnapshot,
+        action: AccountAction,
+    ) -> Result<Value, ApiError> {
+        use uxduck_contracts::dto::account::{FlightMoved, OrganizationFlights};
+        use uxduck_contracts::dto::settings::FlightsTo;
+        let token = session.signed_in()?;
+        let at = |organization: &str| {
+            format!("{api}/v1/organizations/{}/flights", path_part(organization))
+        };
+        let send = async |request: reqwest::RequestBuilder| {
+            let answer = request
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|_| unreachable())?;
+            refused_or(answer).await
+        };
+        match action {
+            AccountAction::OrganizationFlights(p) => {
+                let page = client
+                    .get(at(&p.organization))
+                    .query(&p.before.map(|before| [("before", before)]));
+                let page: OrganizationFlights = send(page)
+                    .await?
+                    .json()
+                    .await
+                    .map_err(|_| unreadable_reply())?;
+                to_json(&page)
+            }
+            AccountAction::MoveFlight(p) => {
+                let flight = format!("{}/{}", at(&p.organization), path_part(&p.id));
+                let moved: FlightMoved = send(match p.to {
+                    FlightsTo::Organization => client.put(flight),
+                    FlightsTo::Personal => client.post(format!("{flight}/move-out")),
+                })
+                .await?
+                .json()
+                .await
+                .map_err(|_| unreadable_reply())?;
+                to_json(&moved)
+            }
+            AccountAction::DeleteOrganizationFlight(p) => {
+                let flight = format!("{}/{}", at(&p.organization), path_part(&p.id));
+                let deleted: AccountRecordingDeleted = send(client.delete(flight))
+                    .await?
+                    .json()
+                    .await
+                    .map_err(|_| unreadable_reply())?;
+                to_json(&deleted)
+            }
+            _ => Err(ApiError::new(
+                ErrorKind::Internal,
+                "not an organisation's flights action",
+            )),
         }
     }
 
