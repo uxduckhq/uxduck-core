@@ -631,6 +631,8 @@ pub struct Engine {
     /// earlier id it gave them before their UID: it does not know their
     /// lasting id yet, so orders addressed to it do not reach them.
     pub(crate) heard_provisionally: BTreeSet<String>,
+    /// Vehicles heard since this process started, by id. Never kept.
+    pub(crate) heard_this_run: BTreeSet<String>,
     /// The boot each simulated vehicle's battery was last written for
     /// (FB-317), by vehicle.
     sim_battery_boots: BTreeMap<String, Option<u64>>,
@@ -825,6 +827,7 @@ impl Engine {
             network: uxduck_contracts::dto::network::NetworkStatus::default(),
             removed_links: BTreeSet::new(),
             heard_provisionally: BTreeSet::new(),
+            heard_this_run: BTreeSet::new(),
             sim_battery_boots: BTreeMap::new(),
             sim_refills: BTreeMap::new(),
             sim_refill_resets: BTreeMap::new(),

@@ -1230,6 +1230,11 @@ export type AppUpdateStatus = {
     pushUpdates?: boolean;
     received?: number | null;
     size?: number | null;
+    /**
+     * Offline vehicles last seen armed that have not been heard since UXDuck
+     * started, by id. They still block an install, but not its notice.
+     */
+    unheardArmed?: Array<string>;
     version?: string | null;
 };
 

@@ -266,6 +266,18 @@ impl Engine {
                 .blockers
                 .push("Close UXDuck's windows and browser tabs when you have finished".into());
         }
+        status.unheard_armed = self
+            .state
+            .vehicles
+            .values()
+            .filter(|v| {
+                v.armed
+                    && !v.replay
+                    && v.presence == Presence::Offline
+                    && !self.heard_this_run.contains(&v.id)
+            })
+            .map(|v| v.id.clone())
+            .collect();
         status.install_when_idle = self.app_update.consent.is_some();
         status.dismissed = self.app_update.dismissed;
         status

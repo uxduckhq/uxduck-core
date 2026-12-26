@@ -46,6 +46,10 @@ pub struct AppUpdateStatus {
     /// This engine accepts explicit consent to interrupt current work, including real vehicles.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_install_anyway: bool,
+    /// Offline vehicles last seen armed that have not been heard since UXDuck
+    /// started, by id. They still block an install, but not its notice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unheard_armed: Vec<String>,
     pub install_when_idle: bool,
     pub dismissed: bool,
 }

@@ -408,6 +408,7 @@ impl Engine {
             self.end_sim_battery_work(&vehicle.id);
         }
         vehicle.last_heartbeat_us = seen.last_heartbeat_us;
+        self.heard_this_run.insert(vehicle.id.clone());
         vehicle.armed = seen.armed;
         vehicle.mode = seen.mode;
 
