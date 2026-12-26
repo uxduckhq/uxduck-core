@@ -11,7 +11,7 @@ daemon includes the script host. Browser-only UXDuck does not run plugins.
 | [session-timer-ts](session-timer-ts)     | A tool independent of a vehicle                  | Startup, wake-up, Reset       | Large readout; state kept across restarts   |
 | [home-distance-ts](home-distance-ts)     | A calculation, messages and parameters           | Positions, battery, Mark      | Distance, circle, warning                   |
 | [clock-ts](clock-ts)                     | Several panels and persistent timers             | Startup, commands, wake-up    | Clock, stopwatch, timer, alarm              |
-| [wind-check-ts](wind-check-ts)           | A preflight check that can hold the launch       | Wind estimate, set by hand    | "Wind under 8 m/s" in each vehicle's checks |
+| [wind-check-ts](wind-check-ts)           | A preflight check that can block the launch      | Wind estimate, set by hand    | "Wind under 8 m/s" in each vehicle's checks |
 | [adsb-lol-ts](adsb-lol-ts)               | A traffic source from a web service              | Vehicle positions, a timer    | Aircraft from adsb.lol around the vehicles  |
 | [ogn-ts](ogn-ts)                         | FLARM via Open Glider Network                    | Selected locations, a timer   | Public reports with temporary track IDs     |
 | [traffic-example-ts](traffic-example-ts) | A traffic source on this computer                | A readsb `aircraft.json`      | Aircraft every 5 seconds                    |

@@ -8,7 +8,7 @@ summary: See a SITL, PX4 or Gazebo simulation you run yourself, on this computer
 
 UXDuck shows a simulator that sends MAVLink as a vehicle as soon as its messages arrive. You don't need to install anything else.
 
-## Where to send
+## Send MAVLink to
 
 Open **Home › Connect a real vehicle › Your own simulator**. It shows this computer's addresses and the UDP port UXDuck listens on (15010, or the next free one up to 15019). Send the simulator's MAVLink there.
 
@@ -61,7 +61,7 @@ Then choose the path it prints under **New simulation › Advanced › Your own 
 
 It builds the checked-out commit in a separate copy. Your files and `build/` folder are not changed, and uncommitted changes are not included. It adds UXDuck's local-only network patch, which stops other computers from reaching the simulator, and checks that the patch works. Use `--vehicle plane` (or `rover`, `submarine`, `airship`) for another vehicle. This works on macOS and Linux only. Instead of choosing it in the form, you can run `uxduck sim start --binary <path>`.
 
-On Windows, `uxduck sim build` isn't available. Compile SITL with Cygwin as ArduPilot's [Windows guide](https://ardupilot.org/dev/docs/building-setup-windows-cygwin.html) describes, keep the DLLs it needs (such as `cygwin1.dll`) beside the `.exe`, and use it as an existing executable, below. It runs without UXDuck's local-only network patch, so it needs **Allow network access for this build**. Or run SITL under WSL and send its MAVLink to UXDuck, as under **Where to send**.
+On Windows, `uxduck sim build` isn't available. Compile SITL with Cygwin as ArduPilot's [Windows guide](https://ardupilot.org/dev/docs/building-setup-windows-cygwin.html) describes, keep the DLLs it needs (such as `cygwin1.dll`) beside the `.exe`, and use it as an existing executable, below. It runs without UXDuck's local-only network patch, so it needs **Allow network access for this build**. Or run SITL under WSL and send its MAVLink to UXDuck, as under **Send MAVLink to**.
 
 The patch has a version for current ArduPilot and for 4.5. For another release, `uxduck sim build --allow-network` builds it without the patch. While it runs, other computers on your network can connect to it, send it RC input and receive its state.
 

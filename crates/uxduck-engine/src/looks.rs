@@ -74,7 +74,7 @@ pub(crate) struct Waiting {
 }
 
 /// Where a person changes whether looks are allowed, as the app names it.
-pub const CAMERAS_SETTING: &str = "Settings › Privacy › Assistant sees cameras";
+pub const CAMERAS_SETTING: &str = "Settings › Privacy › Camera access for the agent";
 
 /// What a look is asked for, checked: how many frames over how long.
 pub(crate) struct Asked {

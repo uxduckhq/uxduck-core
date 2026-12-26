@@ -970,7 +970,7 @@ fn a_check_set_to_hold_refuses_a_launch_from_the_window_and_the_cli_and_never_ar
     assert_eq!(result["preflight"][0]["id"], "uxduck:plan");
     assert_eq!(
         result["detail"],
-        "Take off wasn't sent to Copter: 1 check that holds the launch doesn't pass: Plan on \
+        "Take off wasn't sent to Copter: 1 check that blocks the launch doesn't pass: Plan on \
          the vehicle (Ridge survey is chosen, but it isn't on Copter yet). Fix it, or hold Take \
          off anyway to launch past it."
     );
@@ -1880,7 +1880,7 @@ fn held_before_its_first_step(airframe: &str, heard: impl FnOnce(&mut Bench)) {
     assert_eq!(result["preflight"][0]["id"], "uxduck:plan", "{airframe}");
     assert!(
         result["detail"].as_str().unwrap().starts_with(
-            "Take off wasn't sent to Copter: 1 check that holds the launch doesn't pass: Plan on the vehicle"
+            "Take off wasn't sent to Copter: 1 check that blocks the launch doesn't pass: Plan on the vehicle"
         ),
         "{airframe}: {receipt}"
     );

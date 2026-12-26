@@ -1235,12 +1235,12 @@ fn leaving_the_ground_by_hand_while_a_step_holds_the_launch_warns() {
     assert_eq!(warning.severity, Severity::Warning);
     assert_eq!(
         warning.title,
-        "Copter took off while 2 checks hold the launch"
+        "Copter took off while 2 checks block the launch"
     );
     assert_eq!(
         warning.body.as_deref(),
         Some(
-            "UXDuck didn't launch it (it may have been flown by hand): Propellers tight, Battery at least 22.2 V. Set BATT_ARM_VOLT so Copter holds arming for it itself."
+            "UXDuck didn't launch it (it may have been flown by hand): Propellers tight, Battery at least 22.2 V. Set BATT_ARM_VOLT so Copter blocks arming for it itself."
         )
     );
     // Its flight keeps what it left the ground past.

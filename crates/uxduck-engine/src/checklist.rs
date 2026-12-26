@@ -1163,7 +1163,7 @@ impl Engine {
         let offers = self.param_offers(vehicle);
         let hint = offers.iter().find(|o| !o.held).map_or_default(|o| {
             format!(
-                " Set {} so {} holds arming for it itself.",
+                " Set {} so {} blocks arming for it itself.",
                 o.name, vehicle.name
             )
         });
@@ -1176,7 +1176,11 @@ impl Engine {
             title: format!(
                 "{} took off while {n} {} the launch",
                 vehicle.name,
-                if n == 1 { "check holds" } else { "checks hold" }
+                if n == 1 {
+                    "check blocks"
+                } else {
+                    "checks block"
+                }
             ),
             body: Some(format!(
                 "UXDuck didn't launch it (it may have been flown by hand): {}.{hint}",

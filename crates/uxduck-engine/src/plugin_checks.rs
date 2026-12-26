@@ -288,7 +288,7 @@ impl Engine {
             return Err(ApiError::new(
                 ErrorKind::InvalidRequest,
                 format!(
-                    "the {} plugin has no checks that could hold the launch",
+                    "the {} plugin has no checks that could block the launch",
                     plugin.name
                 ),
             ));

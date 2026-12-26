@@ -68,7 +68,7 @@ pub(crate) fn handle(
         // A person's answer (S194, ADR-0038 K13): never an agent's or a
         // plugin's.
         ClientRequest::PluginSetChecksBlock(_) if !operator => denied(
-            "only a person can let a plugin's checks hold the launch, from UXDuck or its CLI",
+            "only a person can let a plugin's checks block the launch, from UXDuck or its CLI",
         ),
         ClientRequest::PluginSetChecksBlock(PluginSetChecksBlockParams { id, block }) => {
             let plugin = engine.set_checks_block(connection, &id, block)?;
@@ -930,7 +930,7 @@ impl Engine {
                 tracing_line(
                     &plugin.id,
                     &format!(
-                        "{} would launch the vehicle while a check that holds the launch does not pass; not sent. Use command/send, which asks an operator",
+                        "{} would launch the vehicle while a check that blocks the launch does not pass; not sent. Use command/send, which asks an operator",
                         message.name
                     ),
                 );

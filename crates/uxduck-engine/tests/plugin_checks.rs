@@ -556,7 +556,7 @@ fn a_plugins_check_follows_the_checklist_and_only_warns_until_a_person_allows_it
     assert_eq!(refused["preflight"][0]["id"], WIND);
     assert_eq!(
         refused["detail"],
-        "Take off wasn't sent to Copter: 1 check that holds the launch doesn't pass: Wind under \
+        "Take off wasn't sent to Copter: 1 check that blocks the launch doesn't pass: Wind under \
          8 m/s (Wind check) (Over 8 m/s). Fix it, or hold Take off anyway to launch past it."
     );
 

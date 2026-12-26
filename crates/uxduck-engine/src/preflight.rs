@@ -478,9 +478,9 @@ pub(crate) fn refusal(label: &str, vehicle: &str, gating: &[CheckRef], operator:
     format!(
         "{label} wasn't sent to {vehicle}: {n} {} {}: {}.{hint}",
         if n == 1 {
-            "check that holds the launch"
+            "check that blocks the launch"
         } else {
-            "checks that hold the launch"
+            "checks that block the launch"
         },
         if n == 1 { "doesn't pass" } else { "don't pass" },
         list.join(", ")
