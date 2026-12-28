@@ -60,6 +60,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one plan with every field")]
     fn every_field_survives_both_ways() {
         let mut body = p::PlanBody::new(
             "Ridge".into(),
@@ -110,8 +111,51 @@ mod tests {
             latitude_deg: 1.0,
             longitude_deg: 2.0,
             altitude_m: 50.0,
+            frame: Some(3),
             name: None,
         });
+        let corner = p::LatLon {
+            latitude_deg: 1.0,
+            longitude_deg: 2.0,
+        };
+        for (id, shape) in [
+            (
+                "survey-1",
+                p::PatternShape::Survey {
+                    area: vec![corner; 3],
+                    spacing_m: 25.0,
+                    angle_deg: 30.0,
+                    turnaround_m: 10.0,
+                    altitude_m: 60.0,
+                    crosshatch: true,
+                    margin_m: 2.0,
+                    start: Some(p::SurveyStart::Home),
+                    shortest: true,
+                    photo_every_m: Some(18.5),
+                },
+            ),
+            (
+                "corridor-1",
+                p::PatternShape::Corridor {
+                    line: vec![corner; 2],
+                    width_m: 50.0,
+                    spacing_m: 25.0,
+                    turnaround_m: 0.0,
+                    altitude_m: 60.0,
+                    photo_every_m: Some(18.5),
+                },
+            ),
+        ] {
+            body.patterns.push(p::PlanPattern {
+                id: id.into(),
+                frame: Some(0),
+                kept_for: Some(p::KeptFor {
+                    shape: shape.clone(),
+                    frame: Some(3),
+                }),
+                shape,
+            });
+        }
         body.planned_home = Some(p::PlannedHome {
             latitude_deg: 1.0,
             longitude_deg: 2.0,

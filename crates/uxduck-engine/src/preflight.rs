@@ -36,7 +36,7 @@ use uxduck_core::domain::preflight::{
     OwnCheck, Preflight, PreflightSettings,
 };
 use uxduck_core::domain::settings::PilotInputMethod;
-use uxduck_core::domain::setup::{SetupKind, SetupRow, fix_for};
+use uxduck_core::domain::setup::{SetupKind, SetupRow, fix_for, is_px4};
 use uxduck_core::domain::telemetry::{RC_LOST, RC_RECEIVING};
 use uxduck_core::domain::vehicle::{Presence, Vehicle};
 use uxduck_core::domain::video::{RecordPolicy, VideoState};
@@ -1102,9 +1102,38 @@ impl Engine {
         pass(format!("{} at neutral.", and_list(&names)))
     }
 
-    /// The plan check (ADR-0029), and the plan that counts as chosen: the
-    /// one a person picked, or the one uploaded since.
+    /// The plan check (ADR-0029), and the plan that counts as chosen. A
+    /// mission that flies a PX4 to 0°, 0° fails it, whichever plan it is.
     fn plan_check(&self, vehicle: &Vehicle) -> (Outcome, Option<String>) {
+        let (outcome, chosen) = self.chosen_plan_check(vehicle);
+        (self.at_zero_check(vehicle).unwrap_or(outcome), chosen)
+    }
+
+    /// A PX4's mission with items at 0°, 0°, which it flies to (ADR-0029
+    /// P14). UXDuck sends none, so another program did, such as one that
+    /// opened a file with a take-off without a place. `ArduPilot` takes
+    /// 0°, 0° as where it is.
+    fn at_zero_check(&self, vehicle: &Vehicle) -> Option<Outcome> {
+        if !is_px4(&vehicle.autopilot) {
+            return None;
+        }
+        let mission = self.mission(&vehicle.id);
+        let (at, why) = crate::plans::at_zero(
+            mission
+                .items
+                .iter()
+                .map(|i| (i.command, i.latitude_deg, i.longitude_deg)),
+        )?;
+        Some(not(
+            CheckStatus::Fail,
+            format!("Item {} of {}'s mission {why}", at + 1, vehicle.name),
+            Some(CheckFix::Mission),
+        ))
+    }
+
+    /// The plan chosen for a vehicle, the one a person picked or the one
+    /// uploaded since, and whether it is what the vehicle holds.
+    fn chosen_plan_check(&self, vehicle: &Vehicle) -> (Outcome, Option<String>) {
         let ids: BTreeSet<&str> = std::iter::once(vehicle.id.as_str())
             .chain(vehicle.aliases.iter().map(String::as_str))
             .collect();

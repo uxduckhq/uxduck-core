@@ -1,0 +1,69 @@
+{
+    "fileType": "Plan",
+    "geoFence": {
+        "circles": [
+        ],
+        "polygons": [
+        ],
+        "version": 2
+    },
+    "groundStation": "QGroundControl",
+    "mission": {
+        "cruiseSpeed": 15,
+        "firmwareType": 3,
+        "globalPlanAltitudeMode": 1,
+        "hoverSpeed": 5,
+        "items": [
+            {
+                "CameraCalc": {
+                    "AdjustedFootprintFrontal": 25,
+                    "AdjustedFootprintSide": 25,
+                    "CameraName": "Manual (no camera specs)",
+                    "DistanceMode": 1,
+                    "DistanceToSurface": 20,
+                    "version": 2
+                },
+                "EntranceAltitude": 70,
+                "GimbalPitch": -5,
+                "Layers": 2,
+                "ScanBottomAlt": 10,
+                "StartFromTop": false,
+                "StructureHeight": 60,
+                "complexItemType": "StructureScan",
+                "polygon": [
+                    [
+                        -35.362563331149616,
+                        149.1633563908464
+                    ],
+                    [
+                        -35.36252926243747,
+                        149.1637950403537
+                    ],
+                    [
+                        -35.362767743120564,
+                        149.16383681650245
+                    ],
+                    [
+                        -35.36280181170255,
+                        149.16339816699514
+                    ]
+                ],
+                "type": "ComplexItem",
+                "version": 3
+            }
+        ],
+        "plannedHomePosition": [
+            -35.36343634,
+            149.16541909,
+            584
+        ],
+        "vehicleType": 2,
+        "version": 2
+    },
+    "rallyPoints": {
+        "points": [
+        ],
+        "version": 2
+    },
+    "version": 1
+}

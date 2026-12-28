@@ -1,7 +1,8 @@
 //! Floats JSON cannot carry. `serde_json` writes a NaN or an infinity as
-//! `null`, which no `f64` field reads back: one in the event log would end
-//! the log there (it reads as a torn last line), and one in the checkpoint
-//! would stop the daemon starting. A PX4 parameter once did (S17).
+//! `null`, which an `f64` field does not read back unless it says what one
+//! means, as a mission item's do (a setting left open): one in the event log
+//! would end the log there (it reads as a torn last line), and one in the
+//! checkpoint would stop the daemon starting. A PX4 parameter once did (S17).
 //!
 //! So what is written is checked to read back, and a non-finite float is
 //! written as 0 instead, with an error saying so; and what is read gets the
@@ -281,6 +282,26 @@ mod tests {
         );
         let back: Parameter = serde_json::from_str(&text).unwrap();
         assert!(back.value.abs() < f64::EPSILON);
+    }
+
+    /// As 0 it would turn a PX4 north at every waypoint.
+    #[test]
+    fn a_heading_a_mission_leaves_open_is_kept_open() {
+        let item = uxduck_core::domain::mission::MissionItem {
+            command: 16,
+            frame: 3,
+            param1: 0.0,
+            param2: 0.0,
+            param3: 0.0,
+            param4: f64::NAN,
+            latitude_deg: -35.36,
+            longitude_deg: 149.16,
+            altitude_m: 30.0,
+            autocontinue: true,
+        };
+        let text = write(&item, "a mission item").unwrap();
+        let (back, _, repairs) = read(&text).unwrap();
+        assert_eq!((back, repairs), (item, 0));
     }
 
     /// Inside an internally tagged enum, serde reports the end of the

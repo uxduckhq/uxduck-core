@@ -3,6 +3,7 @@
 //! itself. Every edit is a revision, so undo and redo survive a reload;
 //! deleting moves a plan to Deleted for 30 days.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::plan_checks::{Check, Severity};
@@ -241,19 +242,26 @@ pub(crate) fn handle(
         }
         ClientRequest::PlanExport(PlanExportParams { id, format }) => {
             require(Capability::Read)?;
-            let plan = plan(engine, &id)?;
+            let body = plan(engine, &id)?.body.clone();
             let format = match format {
                 PlanExportFormat::Qgc => ExportFormat::Qgc,
                 PlanExportFormat::MissionPlanner => ExportFormat::MissionPlanner,
             };
-            let files = plan_files::export(&plan.body, format)
-                .into_iter()
-                .map(|file| PlanFileDto {
-                    name: file.name,
-                    text: file.text,
-                })
-                .collect();
-            to_value(&PlanExportResult { files })
+            let dataset = crate::terrain::setting(engine.state.settings.terrain_dataset);
+            let exported = with_ground(engine, dataset, |ground| {
+                plan_files::export(&body, format, ground)
+            });
+            to_value(&PlanExportResult {
+                files: exported
+                    .files
+                    .into_iter()
+                    .map(|file| PlanFileDto {
+                        name: file.name,
+                        text: file.text,
+                    })
+                    .collect(),
+                notes: exported.notes,
+            })
         }
         ClientRequest::PlanExamples(PlanExamplesParams { at, heading_deg }) => {
             require(Capability::Read)?;
@@ -440,7 +448,7 @@ pub(crate) fn handle(
 ///
 /// # Errors
 ///
-/// When a PX4 take-off or landing has no place and nothing gives it one
+/// When an item PX4 flies to has no place and nothing gives it one
 /// (`mission_items`).
 pub(crate) fn plan_job(
     engine: &Engine,
@@ -457,7 +465,10 @@ pub(crate) fn plan_job(
         .iter()
         .map(as_mission_item)
         .collect::<Vec<_>>();
-    let rally = rally_items(body);
+    let rally = plan_files::rally_items(body)
+        .iter()
+        .map(as_mission_item)
+        .collect::<Vec<_>>();
     // The same three parts on PX4 (P14); its fence settings are `GF_`.
     let fence_settings = if blimp {
         Vec::new()
@@ -466,28 +477,7 @@ pub(crate) fn plan_job(
     } else {
         px4_fence_settings(engine, &vehicle_id, body)
     };
-    // Not a position with no usable fix (UXD-345): a take-off with no
-    // place would go up where DCM reckons it is.
-    let fused = engine
-        .telemetry(&vehicle_id)
-        .filter(|t| crate::position_fix::no_fix(t).is_none())
-        .and_then(|telemetry| {
-            telemetry
-                .positions
-                .iter()
-                .filter(|p| {
-                    p.source == "fused"
-                        && p.latitude_deg.is_finite()
-                        && p.longitude_deg.is_finite()
-                        && (p.latitude_deg != 0.0 || p.longitude_deg != 0.0)
-                })
-                .max_by_key(|p| p.time_us)
-                .map(|p| LatLon {
-                    latitude_deg: p.latitude_deg,
-                    longitude_deg: p.longitude_deg,
-                })
-        });
-    let items = mission_items(body, ardupilot, fused)
+    let items = mission_items(body, ardupilot, where_it_is(engine, &vehicle_id))
         .map_err(|why| ApiError::new(ErrorKind::InvalidValue, why))?;
     let px4 = engine
         .vehicle(&vehicle_id)
@@ -515,6 +505,30 @@ pub(crate) fn plan_job(
         placeless: Vec::new(),
         gimbal_handovers,
     })
+}
+
+/// Where a vehicle says it is. Not a position with no usable fix (UXD-345):
+/// a take-off with no place would go up where DCM reckons it is.
+pub(crate) fn where_it_is(engine: &Engine, vehicle_id: &str) -> Option<LatLon> {
+    engine
+        .telemetry(vehicle_id)
+        .filter(|t| crate::position_fix::no_fix(t).is_none())
+        .and_then(|telemetry| {
+            telemetry
+                .positions
+                .iter()
+                .filter(|p| {
+                    p.source == "fused"
+                        && p.latitude_deg.is_finite()
+                        && p.longitude_deg.is_finite()
+                        && (p.latitude_deg != 0.0 || p.longitude_deg != 0.0)
+                })
+                .max_by_key(|p| p.time_us)
+                .map(|p| LatLon {
+                    latitude_deg: p.latitude_deg,
+                    longitude_deg: p.longitude_deg,
+                })
+        })
 }
 
 fn plan<'a>(engine: &'a Engine, id: &str) -> Result<&'a Plan, ApiError> {
@@ -636,6 +650,7 @@ fn valid_patterns(body: &PlanBody) -> Result<(), ApiError> {
                 turnaround_m,
                 altitude_m,
                 margin_m,
+                photo_every_m,
                 ..
             } => (
                 area.iter().collect(),
@@ -645,6 +660,7 @@ fn valid_patterns(body: &PlanBody) -> Result<(), ApiError> {
                     *turnaround_m,
                     *altitude_m,
                     *margin_m,
+                    photo_every_m.unwrap_or(0.0),
                 ],
             ),
             PatternShape::Corridor {
@@ -653,9 +669,16 @@ fn valid_patterns(body: &PlanBody) -> Result<(), ApiError> {
                 spacing_m,
                 turnaround_m,
                 altitude_m,
+                photo_every_m,
             } => (
                 line.iter().collect(),
-                vec![*width_m, *spacing_m, *turnaround_m, *altitude_m],
+                vec![
+                    *width_m,
+                    *spacing_m,
+                    *turnaround_m,
+                    *altitude_m,
+                    photo_every_m.unwrap_or(0.0),
+                ],
             ),
             PatternShape::Orbit {
                 center,
@@ -674,7 +697,11 @@ fn valid_patterns(body: &PlanBody) -> Result<(), ApiError> {
                 touchdown,
                 approach_from,
                 approach_altitude_m,
-            } => (vec![touchdown, approach_from], vec![*approach_altitude_m]),
+                touchdown_altitude_m,
+            } => (
+                vec![touchdown, approach_from],
+                vec![*approach_altitude_m, *touchdown_altitude_m],
+            ),
         };
         if !points.into_iter().all(on_globe) || !numbers.iter().all(|n| n.is_finite()) {
             return bad("every point and size of a pattern must be a number on the globe");
@@ -1145,21 +1172,115 @@ pub fn px4_frame(command: u16, frame: u8) -> u8 {
 
 /// PX4's navigation commands, which it flies to the latitude and longitude
 /// of as given.
-const PX4_GOES_TO: [u16; 9] = [16, 17, 18, 19, 21, 22, 31, 84, 85];
+pub(crate) const PX4_GOES_TO: [u16; 9] = [16, 17, 18, 19, 21, 22, 31, 84, 85];
 
-/// A plan's items as the vehicle's mission (S127): on ArduPilot item 0 is
-/// home, the planned home where there is one; a parameter left open is
-/// sent as 0, as Mission Planner sends it; on PX4 each command is in a
-/// frame it takes (`px4_frame`).
-///
-/// A take-off or landing without a place is 0°, 0° in the plan, which
-/// ArduPilot takes as where the vehicle is and PX4 flies to. On PX4 it
-/// takes the place of the navigation item before it, else `fused` (where
-/// the vehicle is), else the plan's home.
+/// Gives each item without a place, by its command, latitude and longitude,
+/// that of the navigation item before it, else `start`. Without one it is
+/// 0°, 0° in a mission, which ArduPilot takes as where the vehicle is, and
+/// PX4 flies to. The commands in `left` stay without one.
 ///
 /// # Errors
 ///
-/// When a PX4 take-off or landing has no place and none of those is known.
+/// The first item's place in the list when there is none to give it.
+pub(crate) fn give_places<'a>(
+    items: impl Iterator<Item = (u16, &'a mut f64, &'a mut f64)>,
+    left: &[u16],
+    start: Option<LatLon>,
+) -> Result<(), usize> {
+    let mut here = start;
+    for (i, (command, latitude_deg, longitude_deg)) in items.enumerate() {
+        if !PX4_GOES_TO.contains(&command) {
+            continue;
+        }
+        if *latitude_deg != 0.0 || *longitude_deg != 0.0 {
+            here = Some(LatLon {
+                latitude_deg: *latitude_deg,
+                longitude_deg: *longitude_deg,
+            });
+        } else if !left.contains(&command) {
+            let place = here.ok_or(i)?;
+            *latitude_deg = place.latitude_deg;
+            *longitude_deg = place.longitude_deg;
+        }
+    }
+    Ok(())
+}
+
+/// The first item PX4 would fly to at 0°, 0°, by its command, latitude and
+/// longitude: its place in the list, and what to say of it after its number.
+/// Nothing gave such an item a place ([`give_places`]).
+pub(crate) fn at_zero(items: impl Iterator<Item = (u16, f64, f64)>) -> Option<(usize, String)> {
+    let mut at = items
+        .enumerate()
+        .filter(|(_, (command, latitude_deg, longitude_deg))| {
+            PX4_GOES_TO.contains(command) && *latitude_deg == 0.0 && *longitude_deg == 0.0
+        });
+    let (first, (command, ..)) = at.next()?;
+    let more = match at.count() {
+        0 => String::new(),
+        1 => " 1 more item is there too.".into(),
+        n => format!(" {n} more items are there too."),
+    };
+    let kind = kind_of(command);
+    Some((
+        first,
+        format!("is a {kind} at 0°, 0°, and PX4 would fly there.{more}"),
+    ))
+}
+
+/// What a command PX4 flies to is called in a sentence.
+fn kind_of(command: u16) -> &'static str {
+    match command {
+        22 | 84 => "take-off",
+        21 | 85 => "landing",
+        16 => "waypoint",
+        _ => "loiter",
+    }
+}
+
+/// Why a PX4 cannot be sent a mission whose item at `i` is this command with
+/// no place, and nothing to give it one ([`give_places`]).
+pub(crate) fn no_place(i: usize, command: u16) -> String {
+    format!(
+        "item {} is a {} without a place, and PX4 would fly it at 0°, 0°",
+        i + 1,
+        kind_of(command)
+    )
+}
+
+/// Whether PX4 is sent this parameter (1 to 4) of a command unset, as NaN,
+/// where a plan leaves it open. These are the ones QGroundControl leaves
+/// unset. As 0, a heading turns a multicopter north at every waypoint, where
+/// unset leaves it to the vehicle's own settings, and an output is moved to
+/// its middle, where unset leaves it alone. Every other parameter left open
+/// goes as 0.
+fn px4_takes_unset(command: u16, parameter: usize) -> bool {
+    match command {
+        // A heading. PX4 reads one in a timed loiter too, which
+        // QGroundControl has as where it leaves the circle.
+        16 | 17 | 19 | 21 | 22 | 84 | 2000 => parameter == 4,
+        // The height a VTOL lands from, and its heading.
+        85 | 530 | 2500 => parameter >= 3,
+        // An output each.
+        187 => true,
+        2001 | 2501 => parameter >= 2,
+        _ => false,
+    }
+}
+
+/// A plan's items as the vehicle's mission (S127): on ArduPilot item 0 is
+/// home, the planned home where there is one; a parameter left open is
+/// sent as 0, as Mission Planner sends it; on PX4 it is sent unset where PX4
+/// takes that (`px4_takes_unset`), and each command is in a frame it takes
+/// (`px4_frame`).
+///
+/// An item without a place gets one on PX4 (`give_places`): that of the
+/// navigation item before it, else `fused` (where the vehicle is), else the
+/// plan's home.
+///
+/// # Errors
+///
+/// When an item PX4 flies to has no place and none of those is known.
 pub fn mission_items(
     body: &PlanBody,
     ardupilot: bool,
@@ -1181,29 +1302,30 @@ pub fn mission_items(
             autocontinue: true,
         });
     }
-    let mut here = fused.or(body.planned_home.map(|home| LatLon {
-        latitude_deg: home.latitude_deg,
-        longitude_deg: home.longitude_deg,
-    }));
-    for (i, item) in body.items.iter().enumerate() {
-        let [p1, p2, p3, p4] = item.params.map(|p| p.unwrap_or(0.0));
-        let mut place = LatLon {
-            latitude_deg: item.latitude_deg,
-            longitude_deg: item.longitude_deg,
+    let mut planned = Cow::Borrowed(&body.items);
+    if !ardupilot {
+        let start = fused.or(body.planned_home.map(|home| LatLon {
+            latitude_deg: home.latitude_deg,
+            longitude_deg: home.longitude_deg,
+        }));
+        let items = planned.to_mut().iter_mut();
+        give_places(
+            items.map(|i| (i.command, &mut i.latitude_deg, &mut i.longitude_deg)),
+            &[],
+            start,
+        )
+        .map_err(|i| {
+            format!(
+                "{}. The vehicle hasn't said where it is and the plan has no home. Give the item a place or the plan a home, or try again once the vehicle has a position",
+                no_place(i, body.items[i].command)
+            )
+        })?;
+    }
+    for item in planned.iter() {
+        let param = |n: usize| {
+            let unset = !ardupilot && px4_takes_unset(item.command, n);
+            item.params[n - 1].unwrap_or(if unset { f64::NAN } else { 0.0 })
         };
-        if !ardupilot && PX4_GOES_TO.contains(&item.command) {
-            if uxduck_core::domain::plan::has_position(item) {
-                here = Some(place);
-            } else if matches!(item.command, 21 | 22 | 84 | 85) {
-                place = here.ok_or_else(|| {
-                    format!(
-                        "item {} is a {} without a place, and PX4 would fly it at 0°, 0°. The vehicle hasn't said where it is and the plan has no home. Give the item a place or the plan a home, or try again once the vehicle has a position",
-                        i + 1,
-                        if matches!(item.command, 22 | 84) { "take-off" } else { "landing" }
-                    )
-                })?;
-            }
-        }
         items.push(MissionItem {
             command: item.command,
             frame: if ardupilot {
@@ -1211,12 +1333,12 @@ pub fn mission_items(
             } else {
                 px4_frame(item.command, item.frame)
             },
-            param1: p1,
-            param2: p2,
-            param3: p3,
-            param4: p4,
-            latitude_deg: place.latitude_deg,
-            longitude_deg: place.longitude_deg,
+            param1: param(1),
+            param2: param(2),
+            param3: param(3),
+            param4: param(4),
+            latitude_deg: item.latitude_deg,
+            longitude_deg: item.longitude_deg,
             altitude_m: item.altitude_m,
             autocontinue: item.autocontinue,
         });
@@ -1365,25 +1487,6 @@ fn as_mission_item(item: &uxduck_core::domain::plan::PlanItem) -> MissionItem {
     }
 }
 
-/// Rally points as `NAV_RALLY_POINT` items, in the plan's frame (S128).
-fn rally_items(body: &PlanBody) -> Vec<MissionItem> {
-    body.rally
-        .iter()
-        .map(|rally| MissionItem {
-            command: 5100,
-            frame: body.frame.mav_frame(),
-            param1: 0.0,
-            param2: 0.0,
-            param3: 0.0,
-            param4: 0.0,
-            latitude_deg: rally.latitude_deg,
-            longitude_deg: rally.longitude_deg,
-            altitude_m: rally.altitude_m,
-            autocontinue: false,
-        })
-        .collect()
-}
-
 /// `FENCE_TYPE`'s bits: a ceiling, a circle round home, polygons and circles.
 const FENCE_ALT_MAX_BIT: u32 = 1;
 const FENCE_POLYGON_BIT: u32 = 4;
@@ -1508,10 +1611,76 @@ fn px4_fence_settings(
     writes
 }
 
-/// PX4 has no terrain frame in missions (P14): a plan's items above terrain
-/// go up as heights above sea level, from the vehicle's dataset at each
-/// point; one without a place (a take-off) goes above home. Refused while
-/// the ground under one is still being fetched, or where there is none.
+/// Where the ground under a height above terrain is not known.
+pub(crate) struct NoGround {
+    /// "item 3" or "rally point 1".
+    pub at: String,
+    /// It is being fetched: asked again in a moment, it may be.
+    pub fetching: bool,
+}
+
+/// PX4 has no terrain frame in missions (P14): a plan's items and rally
+/// points above terrain as heights above sea level, from the ground at each.
+/// One without a place is where the item before it is ([`give_places`]), and
+/// with none before it, as a take-off is, above home. Those where the ground
+/// is not known are left as they are, and returned.
+pub(crate) fn above_sea_level(
+    body: &mut PlanBody,
+    ground: &mut crate::plan_checks::Ground<'_>,
+) -> Vec<NoGround> {
+    let mut unknown = Vec::new();
+    let mut height_at = |at: LatLon, height_m: f64, what: &str, number: usize| {
+        let answer = ground(at);
+        if answer.flatten().is_none() {
+            unknown.push(NoGround {
+                at: format!("{what} {number}"),
+                fetching: answer.is_none(),
+            });
+        }
+        answer.flatten().map(|h| height_m + h)
+    };
+    let mut before = None;
+    for (i, item) in body.items.iter_mut().enumerate() {
+        let goes_to = PX4_GOES_TO.contains(&item.command);
+        let place = uxduck_core::domain::plan::has_position(item).then_some(LatLon {
+            latitude_deg: item.latitude_deg,
+            longitude_deg: item.longitude_deg,
+        });
+        if goes_to {
+            before = place.or(before);
+        }
+        if !matches!(item.frame, 10 | 11) {
+            continue;
+        }
+        let Some(at) = place.or(before.filter(|_| goes_to)) else {
+            item.frame = PlanFrame::AboveHome.mav_frame();
+            continue;
+        };
+        if let Some(height) = height_at(at, item.altitude_m, "item", i + 1) {
+            item.altitude_m = height;
+            item.frame = PlanFrame::AboveSeaLevel.mav_frame();
+        }
+    }
+    let plans = body.frame.mav_frame();
+    for (i, rally) in body.rally.iter_mut().enumerate() {
+        if !matches!(rally.frame.unwrap_or(plans), 10 | 11) {
+            continue;
+        }
+        let at = LatLon {
+            latitude_deg: rally.latitude_deg,
+            longitude_deg: rally.longitude_deg,
+        };
+        if let Some(height) = height_at(at, rally.altitude_m, "rally point", i + 1) {
+            rally.altitude_m = height;
+            rally.frame = Some(PlanFrame::AboveSeaLevel.mav_frame());
+        }
+    }
+    unknown
+}
+
+/// A plan with the heights PX4 takes ([`above_sea_level`]), from the
+/// vehicle's dataset. Refused while the ground under one is still being
+/// fetched, or where there is none.
 pub(crate) fn px4_heights(
     engine: &mut Engine,
     body: &PlanBody,
@@ -1519,49 +1688,20 @@ pub(crate) fn px4_heights(
 ) -> Result<PlanBody, ApiError> {
     let dataset = engine.terrain_dataset_of(vehicle_id);
     let mut out = body.clone();
-    let mut problem = None;
-    for (i, item) in out.items.iter_mut().enumerate() {
-        if !matches!(item.frame, 10 | 11) {
-            continue;
-        }
-        if !uxduck_core::domain::plan::has_position(item) {
-            item.frame = PlanFrame::AboveHome.mav_frame();
-            continue;
-        }
-        let params = uxduck_contracts::dto::terrain::TerrainAtParams {
-            latitude_deg: item.latitude_deg,
-            longitude_deg: item.longitude_deg,
-            dataset: None,
-        };
-        let ground = engine
-            .terrain_answer(dataset, &params)
-            .map(|a| match a.ground {
-                Ok(uxduck_terrain::lookup::Ground::Height(h)) => Some(h),
-                Ok(uxduck_terrain::lookup::Ground::Sea) => Some(0.0),
-                _ => None,
-            });
-        match ground {
-            Some(Some(h)) => {
-                item.altitude_m += h;
-                item.frame = PlanFrame::AboveSeaLevel.mav_frame();
-            }
-            Some(None) => {
-                problem.get_or_insert(format!(
-                    "there are no ground heights under item {} to turn its height above terrain into one above sea level, which PX4 needs: plan it above home or above sea level",
-                    i + 1
-                ));
-            }
-            None => {
-                problem.get_or_insert(format!(
-                    "the ground under item {} is still being fetched. PX4 needs heights above sea level, so try again in a moment",
-                    i + 1
-                ));
-            }
-        }
-    }
-    engine.terrain_flush();
-    match problem {
-        Some(why) => Err(ApiError::new(ErrorKind::InvalidValue, why)),
+    let unknown = with_ground(engine, dataset, |ground| above_sea_level(&mut out, ground));
+    match unknown.first() {
+        Some(NoGround { at, fetching: true }) => Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            format!(
+                "the ground under {at} is still being fetched. PX4 needs heights above sea level, so try again in a moment"
+            ),
+        )),
+        Some(NoGround { at, .. }) => Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            format!(
+                "there are no ground heights under {at} to turn its height above terrain into one above sea level, which PX4 needs: plan it above home or above sea level"
+            ),
+        )),
         None => Ok(out),
     }
 }
@@ -1589,18 +1729,13 @@ fn named(body: &PlanBody, checks: Vec<Check>) -> Vec<(Check, String, String)> {
         .collect()
 }
 
-fn checks_of(engine: &mut Engine, body: &PlanBody, vehicle_id: Option<&str>) -> Vec<Check> {
-    let mut targeted = body.clone();
-    if vehicle_id
-        .and_then(|id| engine.vehicle(id))
-        .is_some_and(|vehicle| vehicle.vehicle_type == "Airship")
-    {
-        targeted.vehicle_type = PlanVehicleType::Blimp;
-    }
-    let dataset = vehicle_id.map_or_else(
-        || crate::terrain::setting(engine.state.settings.terrain_dataset),
-        |id| engine.terrain_dataset_of(id),
-    );
+/// Does something with the ground's heights in a dataset, asking for what
+/// is not fetched yet.
+fn with_ground<T>(
+    engine: &mut Engine,
+    dataset: uxduck_terrain::Dataset,
+    use_it: impl FnOnce(&mut crate::plan_checks::Ground<'_>) -> T,
+) -> T {
     let mut ground = |at: LatLon| {
         let params = uxduck_contracts::dto::terrain::TerrainAtParams {
             latitude_deg: at.latitude_deg,
@@ -1614,13 +1749,32 @@ fn checks_of(engine: &mut Engine, body: &PlanBody, vehicle_id: Option<&str>) -> 
             _ => None,
         })
     };
-    let checks = crate::plan_checks::check(&targeted, &mut ground);
+    let answer = use_it(&mut ground);
     engine.terrain_flush();
-    checks
+    answer
+}
+
+fn checks_of(engine: &mut Engine, body: &PlanBody, vehicle_id: Option<&str>) -> Vec<Check> {
+    let mut targeted = body.clone();
+    if vehicle_id
+        .and_then(|id| engine.vehicle(id))
+        .is_some_and(|vehicle| vehicle.vehicle_type == "Airship")
+    {
+        targeted.vehicle_type = PlanVehicleType::Blimp;
+    }
+    let dataset = vehicle_id.map_or_else(
+        || crate::terrain::setting(engine.state.settings.terrain_dataset),
+        |id| engine.terrain_dataset_of(id),
+    );
+    with_ground(engine, dataset, |ground| {
+        crate::plan_checks::check(&targeted, ground)
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use uxduck_core::domain::plan::PlanItem;
+
     use super::*;
 
     fn item(command: u16, gimbal: f64) -> MissionItem {
@@ -1636,6 +1790,92 @@ mod tests {
             altitude_m: gimbal,
             autocontinue: true,
         }
+    }
+
+    /// PX4 flies to the place it is given: sent 0°, 0°, a take-off climbed
+    /// and set off for Africa. `ArduPilot` takes that as where it is, and
+    /// Mission Planner's missions have loiters that say so.
+    #[test]
+    fn an_item_without_a_place_is_sent_to_a_px4_where_the_vehicle_is_by_then() {
+        let place = |latitude_deg, longitude_deg| LatLon {
+            latitude_deg,
+            longitude_deg,
+        };
+        let (nowhere, waypoint) = (place(0.0, 0.0), place(-35.36, 149.16));
+        let (vehicle, home) = (place(-35.3, 149.1), place(-35.363, 149.165));
+        let step = |command, at: LatLon| PlanItem {
+            command,
+            frame: 3,
+            params: [Some(0.0), Some(0.0), Some(0.0), None],
+            latitude_deg: at.latitude_deg,
+            longitude_deg: at.longitude_deg,
+            altitude_m: 20.0,
+            autocontinue: true,
+            pattern: None,
+        };
+        let mut body = PlanBody::new(
+            "Field".into(),
+            PlanVehicleType::Multicopter,
+            PlanAutopilot::Px4,
+        );
+        body.items = vec![
+            step(22, nowhere),
+            step(19, nowhere),
+            step(16, waypoint),
+            step(17, nowhere),
+            step(21, nowhere),
+        ];
+        body.planned_home = Some(uxduck_core::domain::plan::PlannedHome {
+            latitude_deg: home.latitude_deg,
+            longitude_deg: home.longitude_deg,
+            altitude_m: None,
+        });
+        let places = |body: &PlanBody, ardupilot, fused| {
+            mission_items(body, ardupilot, fused).map(|items| {
+                items
+                    .iter()
+                    .map(|item| place(item.latitude_deg, item.longitude_deg))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            places(&body, false, Some(vehicle)),
+            Ok(vec![vehicle, vehicle, waypoint, waypoint, waypoint])
+        );
+        assert_eq!(
+            places(&body, false, None),
+            Ok(vec![home, home, waypoint, waypoint, waypoint])
+        );
+        // Home goes first to `ArduPilot`.
+        assert_eq!(
+            places(&body, true, Some(vehicle)),
+            Ok(vec![home, nowhere, nowhere, waypoint, nowhere, nowhere])
+        );
+
+        // Its height above terrain is from the ground there too, on a hill
+        // 80 m over home. What goes up from home is above home.
+        let mut hill = body.clone();
+        for item in &mut hill.items {
+            item.frame = 10;
+        }
+        let unknown = above_sea_level(&mut hill, &mut |at| {
+            Some(Some(if at == waypoint { 660.0 } else { 580.0 }))
+        });
+        assert!(unknown.is_empty());
+        let heights: Vec<(u8, f64)> = hill.items.iter().map(|i| (i.frame, i.altitude_m)).collect();
+        assert_eq!(
+            heights,
+            [(3, 20.0), (3, 20.0), (0, 680.0), (0, 680.0), (0, 680.0)]
+        );
+
+        body.planned_home = None;
+        let refused = places(&body, false, None);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|why| why.starts_with("item 1 is a take-off without a place")),
+            "{refused:?}"
+        );
     }
 
     /// One command ahead of each Point gimbal step, for the gimbal the step

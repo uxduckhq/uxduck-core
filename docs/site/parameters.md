@@ -26,7 +26,7 @@ Every change of value goes in the vehicle's **History** with who made it and why
 
 ## Saved parameters
 
-**Save these…** saves every current value under a name, such as "Field tune". The set is a `.param` file in the vehicle's Files on this computer. **Saved parameters** lists them newest first, with how many values differ from the vehicle now. Open one to compare it, then hold **Apply** to write every value that differs. UXDuck first saves the current values as "Before Field tune". Apply that set to switch back. **Import .param…** adds a file as a saved set and compares it before anything is written. **Export .param** saves the vehicle's values in Mission Planner's `NAME,value` format. From the command line: `uxduck params sets`, `save`, `apply` and `export`.
+**Save these…** saves every current value under a name, such as "Field tune". The set is a `.param` file in the vehicle's Files on this computer. **Saved parameters** lists them newest first, with how many values differ from the vehicle now. Open one to compare it, then hold **Apply** to write every value that differs. UXDuck first saves the current values as "Before Field tune". Apply that set to switch back. **Import .param…** adds a file from UXDuck, Mission Planner or QGroundControl (`.params`) as a saved set and compares it before anything is written. **Export .param** saves the vehicle's values in Mission Planner's `NAME,value` format. From the command line: `uxduck params sets`, `save`, `apply` and `export`.
 
 ## Restart
 

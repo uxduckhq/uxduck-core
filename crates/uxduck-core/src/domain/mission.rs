@@ -2,28 +2,67 @@
 //! keeps the mission as last downloaded or uploaded; an upload names the
 //! version it was edited from and is refused if another write came first.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::domain::parameter::{TransferProgress, TransferStatus};
+
+/// Reads a number an item may leave unset, which MAVLink carries as NaN: a
+/// heading left to PX4, for one. JSON has no NaN and `serde_json` writes it
+/// as a null, which no `f64` reads back, so a null is read as unset.
+fn or_unset<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or(f64::NAN))
+}
 
 /// One item, as `MISSION_ITEM_INT` carries it. In global frames the
 /// position is in degrees and metres; other frames carry `param5` and
 /// `param6` in the same fields, scaled the same way.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MissionItem {
     /// `MAV_CMD`, such as 16 for a waypoint or 22 for take-off.
     pub command: u16,
     /// `MAV_FRAME`: 0 above mean sea level, 3 above home, 10 above terrain.
     pub frame: u8,
+    #[serde(deserialize_with = "or_unset")]
     pub param1: f64,
+    #[serde(deserialize_with = "or_unset")]
     pub param2: f64,
+    #[serde(deserialize_with = "or_unset")]
     pub param3: f64,
+    #[serde(deserialize_with = "or_unset")]
     pub param4: f64,
     pub latitude_deg: f64,
     pub longitude_deg: f64,
+    /// Unset too where a command has no place, as QGroundControl sends its
+    /// camera commands.
+    #[serde(deserialize_with = "or_unset")]
     pub altitude_m: f64,
     pub autocontinue: bool,
+}
+
+/// Unset is the same as unset, which a NaN is not to `f64`: a mission read
+/// twice is the same mission.
+impl PartialEq for MissionItem {
+    fn eq(&self, other: &Self) -> bool {
+        let numbers = |item: &Self| {
+            [
+                item.param1,
+                item.param2,
+                item.param3,
+                item.param4,
+                item.latitude_deg,
+                item.longitude_deg,
+                item.altitude_m,
+            ]
+        };
+        self.command == other.command
+            && self.frame == other.frame
+            && self.autocontinue == other.autocontinue
+            && numbers(self)
+                .iter()
+                .zip(numbers(other))
+                .all(|(a, b)| *a == b || (a.is_nan() && b.is_nan()))
+    }
 }
 
 /// A vehicle's mission. Its id is the vehicle id; item 0 is home on
@@ -219,5 +258,36 @@ impl MissionRecord {
         } else {
             parts.join(", ")
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    fn waypoint(param4: f64) -> MissionItem {
+        MissionItem {
+            command: 16,
+            frame: 3,
+            param1: 0.0,
+            param2: 0.0,
+            param3: 0.0,
+            param4,
+            latitude_deg: -35.36,
+            longitude_deg: 149.16,
+            altitude_m: 30.0,
+            autocontinue: true,
+        }
+    }
+
+    #[test]
+    fn a_heading_left_unset_is_kept_and_is_not_north() {
+        let unset = waypoint(f64::NAN);
+        let kept = serde_json::to_string(&unset).unwrap();
+        let back: MissionItem = serde_json::from_str(&kept).unwrap();
+        assert!(back.param4.is_nan(), "{kept}");
+        assert_eq!(back, unset, "a mission read twice is the same mission");
+        assert_ne!(back, waypoint(0.0));
     }
 }

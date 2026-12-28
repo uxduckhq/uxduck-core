@@ -89,6 +89,7 @@ pub mod plugins;
 mod position_fix;
 pub mod practice;
 mod preflight;
+mod qgc_patterns;
 mod recordings;
 mod replay;
 pub mod restart;

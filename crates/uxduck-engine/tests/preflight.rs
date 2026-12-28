@@ -1718,6 +1718,65 @@ fn the_plan_on_the_vehicle_is_the_one_chosen_verified_and_unchanged() {
     assert_eq!(missing["error"]["data"]["kind"], "not-found");
 }
 
+/// PX4 flies to an item at 0°, 0°, and `ArduPilot` takes one as where it is.
+/// Another ground station can put such a mission on a vehicle, so the check
+/// fails with no plan chosen, and holds the launch only if set to (K25).
+#[test]
+fn a_px4_mission_at_0_0_fails_the_plan_check() {
+    let item = |command: u16, latitude_deg: f64, longitude_deg: f64| MissionItem {
+        command,
+        frame: 3,
+        param1: 0.0,
+        param2: 0.0,
+        param3: 0.0,
+        param4: f64::NAN,
+        latitude_deg,
+        longitude_deg,
+        altitude_m: 30.0,
+        autocontinue: true,
+    };
+    let mut b = bench();
+    b.seen_as("Quadrotor", "Hold", false, "Px4");
+    let holds = |b: &mut Bench, items: Vec<MissionItem>| {
+        b.engine.mission_downloaded("v", Ok(items));
+        b.check("uxduck:plan")
+    };
+    // A return has no place on any mission.
+    let flight = [
+        item(22, 0.0, 0.0),
+        item(16, 47.3977, 8.5456),
+        item(20, 0.0, 0.0),
+    ];
+    let check = holds(&mut b, flight.to_vec());
+    assert_eq!(check["status"], "fail", "{check}");
+    assert_eq!(
+        check["detail"],
+        "Item 1 of Copter's mission is a take-off at 0°, 0°, and PX4 would fly there."
+    );
+    assert_eq!(check["fix"], json!({ "type": "mission" }));
+    let two = [&flight[..], &[item(21, 0.0, 0.0)]].concat();
+    assert_eq!(
+        holds(&mut b, two)["detail"],
+        "Item 1 of Copter's mission is a take-off at 0°, 0°, and PX4 would fly there. 1 more item is there too."
+    );
+    // It warns, and holds a mission's start once a person sets it to.
+    assert_eq!(b.check("uxduck:plan")["gates"], false);
+    b.configure(json!({ "check": "plan", "severity": "block" }));
+    let start = json!({ "command": { "type": "long", "command": 300, "params": [0, 0] } });
+    let receipt = b.command(None, start);
+    assert_eq!(receipt["result"]["reason"], "preflight", "{receipt}");
+    assert_eq!(receipt["result"]["preflight"][0]["id"], "uxduck:plan");
+    assert!(b.wire.take().is_empty(), "nothing reached the vehicle");
+    // With a place it passes.
+    let placed = vec![item(22, 47.3977, 8.5455), flight[1].clone()];
+    assert_eq!(holds(&mut b, placed)["status"], "pass");
+
+    let mut b = bench();
+    let with_home = [&[item(16, -35.363, 149.165)], &flight[..]].concat();
+    let check = holds(&mut b, with_home);
+    assert_eq!(check["status"], "pass", "{check}");
+}
+
 #[test]
 fn the_list_is_journaled_when_it_changes_read_live_on_the_ground_and_kept_in_the_air() {
     let mut b = bench();

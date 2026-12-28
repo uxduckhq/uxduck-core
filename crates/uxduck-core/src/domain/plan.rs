@@ -137,6 +137,26 @@ pub struct PlanItem {
 pub struct PlanPattern {
     pub id: String,
     pub shape: PatternShape,
+    /// The `MAV_FRAME` its heights are in, when that is not the plan's, as
+    /// an item has its own (P4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u8>,
+    /// What it was when its items came with it, in a plan file another
+    /// ground station saved. While it is still that, the items stay as they
+    /// came, camera commands and heights included, which is what
+    /// QGroundControl does with a survey it opens. Once it changes UXDuck
+    /// makes the items from it, and this goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_for: Option<KeptFor>,
+}
+
+/// What a pattern was when its items came with it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptFor {
+    pub shape: PatternShape,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -152,7 +172,6 @@ pub enum PatternShape {
         angle_deg: f64,
         /// Flown past the area's edge before turning.
         turnaround_m: f64,
-        /// In the plan's frame.
         altitude_m: f64,
         /// The lanes again at right angles.
         #[serde(default)]
@@ -168,6 +187,10 @@ pub enum PatternShape {
         /// flight, and keeps it in `angle_deg`.
         #[serde(default)]
         shortest: bool,
+        /// A photo every so many metres flown, from the first lane to the
+        /// last, turns included. None are taken when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        photo_every_m: Option<f64>,
     },
     /// Lanes along a line, `width_m` wide in all.
     #[serde(rename_all = "camelCase")]
@@ -177,6 +200,9 @@ pub enum PatternShape {
         spacing_m: f64,
         turnaround_m: f64,
         altitude_m: f64,
+        /// As a survey's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        photo_every_m: Option<f64>,
     },
     /// Circles round a point, at each height in turn.
     #[serde(rename_all = "camelCase")]
@@ -195,6 +221,9 @@ pub enum PatternShape {
         touchdown: LatLon,
         approach_from: LatLon,
         approach_altitude_m: f64,
+        /// The runway's height: 0 above terrain, or above a home on it.
+        #[serde(default)]
+        touchdown_altitude_m: f64,
     },
 }
 
@@ -298,6 +327,11 @@ pub struct RallyPoint {
     pub latitude_deg: f64,
     pub longitude_deg: f64,
     pub altitude_m: f64,
+    /// The `MAV_FRAME` its height is in, when that is not the plan's: a
+    /// QGroundControl plan's rally heights are above home whatever its
+    /// waypoints' are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u8>,
     /// What the person called it; kept in the plan only, never sent to the vehicle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -395,18 +429,23 @@ impl PlanBody {
                 .map(|text| size_of::<String>() + text.len())
                 .sum()
         };
+        let shape = |shape: &PatternShape| match shape {
+            PatternShape::Survey { area, .. } => size_of_val(area.as_slice()),
+            PatternShape::Corridor { line, .. } => size_of_val(line.as_slice()),
+            PatternShape::Orbit { heights_m, .. } => size_of_val(heights_m.as_slice()),
+            PatternShape::Landing { .. } => 0,
+        };
         let patterns: usize = self
             .patterns
             .iter()
             .map(|pattern| {
                 size_of::<PlanPattern>()
                     + pattern.id.len()
-                    + match &pattern.shape {
-                        PatternShape::Survey { area, .. } => size_of_val(area.as_slice()),
-                        PatternShape::Corridor { line, .. } => size_of_val(line.as_slice()),
-                        PatternShape::Orbit { heights_m, .. } => size_of_val(heights_m.as_slice()),
-                        PatternShape::Landing { .. } => 0,
-                    }
+                    + shape(&pattern.shape)
+                    + pattern
+                        .kept_for
+                        .as_ref()
+                        .map_or(0, |kept| shape(&kept.shape))
             })
             .sum();
         let polygons: usize = self
@@ -1073,6 +1112,7 @@ mod tests {
                 latitude_deg: -35.0,
                 longitude_deg: 149.0,
                 altitude_m: 40.0,
+                frame: None,
                 name: Some("North gate".into()),
             };
             5
@@ -1137,22 +1177,23 @@ mod tests {
             .iter()
             .map(|item| size_of::<PlanItem>() + named(&item.pattern))
             .sum();
+        let shape = |shape: &PatternShape| match shape {
+            PatternShape::Survey { area, .. } => area.capacity() * size_of::<LatLon>(),
+            PatternShape::Corridor { line, .. } => line.capacity() * size_of::<LatLon>(),
+            PatternShape::Orbit { heights_m, .. } => heights_m.capacity() * size_of::<f64>(),
+            PatternShape::Landing { .. } => 0,
+        };
         let patterns: usize = body
             .patterns
             .iter()
             .map(|pattern| {
                 size_of::<PlanPattern>()
                     + pattern.id.capacity()
-                    + match &pattern.shape {
-                        PatternShape::Survey { area, .. } => area.capacity() * size_of::<LatLon>(),
-                        PatternShape::Corridor { line, .. } => {
-                            line.capacity() * size_of::<LatLon>()
-                        }
-                        PatternShape::Orbit { heights_m, .. } => {
-                            heights_m.capacity() * size_of::<f64>()
-                        }
-                        PatternShape::Landing { .. } => 0,
-                    }
+                    + shape(&pattern.shape)
+                    + pattern
+                        .kept_for
+                        .as_ref()
+                        .map_or(0, |kept| shape(&kept.shape))
             })
             .sum();
         let polygons: usize = body
@@ -1200,23 +1241,32 @@ mod tests {
         for item in &mut survey.items {
             item.pattern = Some("survey-1".into());
         }
+        let shape = PatternShape::Survey {
+            area: vec![corner; 40],
+            spacing_m: 12.5,
+            angle_deg: 90.0,
+            turnaround_m: 10.0,
+            altitude_m: 60.0,
+            crosshatch: false,
+            margin_m: 5.0,
+            start: Some(SurveyStart::Home),
+            shortest: true,
+            photo_every_m: Some(20.0),
+        };
         survey.patterns = vec![
             PlanPattern {
                 id: "survey-1".into(),
-                shape: PatternShape::Survey {
-                    area: vec![corner; 40],
-                    spacing_m: 12.5,
-                    angle_deg: 90.0,
-                    turnaround_m: 10.0,
-                    altitude_m: 60.0,
-                    crosshatch: false,
-                    margin_m: 5.0,
-                    start: Some(SurveyStart::Home),
-                    shortest: true,
-                },
+                frame: Some(0),
+                kept_for: Some(KeptFor {
+                    shape: shape.clone(),
+                    frame: Some(0),
+                }),
+                shape,
             },
             PlanPattern {
                 id: "orbit-1".into(),
+                frame: None,
+                kept_for: None,
                 shape: PatternShape::Orbit {
                     center: corner,
                     radius_m: 30.0,
@@ -1244,6 +1294,7 @@ mod tests {
                 latitude_deg: -35.0,
                 longitude_deg: 149.0,
                 altitude_m: 40.0,
+                frame: Some(3),
                 name: Some("North gate".into()),
             };
             3

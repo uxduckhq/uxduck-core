@@ -13,7 +13,8 @@
     "terrainPolygons": true,
     "terrainSquares": true,
     "markerShapes": true,
-    "rawMissionNumbers": true
+    "rawMissionNumbers": true,
+    "ownHeights": true
   },
   "clientId": "c7d0a3f2-5b1e-4c8a-9f3d-2e6b8a1c4d50",
   "granted": ["read", "control", "config", "approve", "location"],

@@ -1143,6 +1143,7 @@ InstallRecord.at_us
 InstallRecord.state
 InstallStep.ok
 InstallStep.title
+KeptFor.shape
 Plan.action
 Plan.steps
 Action::RenameVehicle.vehicle_id

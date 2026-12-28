@@ -139,6 +139,16 @@ impl Failure {
         }
     }
 
+    /// Whether some of what was sent may be on the vehicle. It says that it
+    /// has no space before it takes any.
+    fn may_have_changed_it(&self) -> bool {
+        match self {
+            Self::NotSent(_) => false,
+            Self::Rejected(why) => why != NO_SPACE,
+            Self::Timeout => true,
+        }
+    }
+
     pub(crate) fn detail(&self, attempts: u8) -> String {
         match self {
             Self::NotSent(why) | Self::Rejected(why) => why.clone(),
@@ -494,6 +504,21 @@ fn upload_mission(
     }
     if let Some(why) = too_many(0, items.len()) {
         return Err(ApiError::new(ErrorKind::InvalidValue, why));
+    }
+    if vehicle.autopilot.to_lowercase().contains("px4")
+        && let Some((at, _)) = crate::plans::at_zero(
+            items
+                .iter()
+                .map(|i| (i.command, i.latitude_deg, i.longitude_deg)),
+        )
+    {
+        return Err(ApiError::new(
+            ErrorKind::InvalidValue,
+            format!(
+                "{}. Give it a latitude and longitude",
+                crate::plans::no_place(at, items[at].command)
+            ),
+        ));
     }
     let why = engine.not_writable(&vehicle.link_id).or_else(|| {
         (vehicle.presence != Presence::Online).then(|| {
@@ -1473,6 +1498,27 @@ impl Engine {
         upload_failure(failure, upload.kind, upload.items.len(), added)
     }
 
+    /// What a vehicle may hold once a part of a plan (`MAV_MISSION_TYPE`)
+    /// did not go up: a plan goes up in parts, and ArduPilot puts each item
+    /// of a mission in place as it comes. PX4 keeps a part it has until the
+    /// new one is whole.
+    fn left_with(&self, vehicle_id: &str, kind: u8) -> Option<&'static str> {
+        match kind {
+            1 => Some(
+                "The plan's mission is on the vehicle, but not its fence and rally points. Check all three before flying",
+            ),
+            2 => Some(
+                "The plan's mission and fence are on the vehicle, but not its rally points. Check all three before flying",
+            ),
+            _ => self
+                .vehicle(vehicle_id)
+                .is_none_or(|v| !v.autopilot.to_lowercase().contains("px4"))
+                .then_some(
+                    "The vehicle may now have the start of this plan and part of its earlier mission. Check its mission before flying",
+                ),
+        }
+    }
+
     /// A mission upload ended: on success the mission is the uploaded one,
     /// at the next version, journaled as the client that asked.
     pub fn mission_uploaded(&mut self, order_id: &str, result: Result<(), Failure>) {
@@ -1579,7 +1625,7 @@ impl Engine {
             self.send(connection, &frame);
         }
         // A plan's upload goes on to be read back (S127).
-        self.plan_mission_uploaded(order_id, &outcome, detail);
+        self.plan_mission_uploaded(order_id, kind, &outcome, detail);
         if self.is_launch_order(order_id) {
             let accepted = result.status == WriteStatus::Accepted;
             self.launch_order_done(order_id, accepted, result.detail);
@@ -1737,6 +1783,7 @@ impl Engine {
     fn plan_mission_uploaded(
         &mut self,
         order_id: &str,
+        part: u8,
         result: &Result<(), Failure>,
         failed: Option<String>,
     ) {
@@ -1785,7 +1832,13 @@ impl Engine {
                 } else {
                     PlanUploadStatus::Failed
                 };
-                let detail = (!cancelled).then(|| failed.unwrap_or_else(|| failure.detail(0)));
+                let detail = (!cancelled).then(|| {
+                    let why = failed.unwrap_or_else(|| failure.detail(0));
+                    match self.left_with(&vehicle_id, part) {
+                        Some(holds) if failure.may_have_changed_it() => format!("{why}. {holds}"),
+                        _ => why,
+                    }
+                });
                 self.answer_plan_job(job, status, detail, Vec::new());
             }
         }
@@ -2000,7 +2053,11 @@ pub fn compare_missions_with(
         let sent_params = [a.param1, a.param2, a.param3, a.param4];
         let read_params = [b.param1, b.param2, b.param3, b.param4];
         for (p, (x, y)) in sent_params.into_iter().zip(read_params).enumerate() {
-            let unchanged = (x.is_nan() && y.is_nan()) || close(x, y, 1e-4 * x.abs().max(1.0));
+            // PX4 has no heading of a timed loiter to give back, nor the
+            // height a VTOL lands from: it answers 0 for one sent unset.
+            let not_given_back = matches!((a.command, p), (19, 3) | (85, 2)) && y == 0.0;
+            let unchanged = (x.is_nan() && (y.is_nan() || not_given_back))
+                || close(x, y, 1e-4 * x.abs().max(1.0));
             if !unchanged {
                 notes.push(format!(
                     "item {number} keeps parameter {} as {y} (sent {x})",
@@ -2010,6 +2067,31 @@ pub fn compare_missions_with(
         }
     }
     (same, notes)
+}
+
+/// Another autopilot's mission put on a PX4 one: its frames as PX4 takes
+/// them, and a place for each item ArduPilot flies where it is.
+fn fit_px4(engine: &Engine, vehicle_id: &str, items: &mut [MissionItem]) -> Result<(), ApiError> {
+    crate::plans::give_places(
+        items
+            .iter_mut()
+            .map(|i| (i.command, &mut i.latitude_deg, &mut i.longitude_deg)),
+        &[],
+        crate::plans::where_it_is(engine, vehicle_id),
+    )
+    .map_err(|i| {
+        ApiError::new(
+            ErrorKind::InvalidValue,
+            format!(
+                "{}. The vehicle hasn't said where it is, so try again once it has",
+                crate::plans::no_place(i, items[i].command)
+            ),
+        )
+    })?;
+    for item in items {
+        item.frame = crate::plans::px4_frame(item.command, item.frame);
+    }
+    Ok(())
 }
 
 /// Puts a mission from a vehicle's history back (S134), as a plan's goes:
@@ -2041,12 +2123,24 @@ fn restore(
         .is_none_or(|v| v.autopilot.to_lowercase().contains("ardupilot"));
     let mut items = record.items.clone();
     if !ardupilot {
-        // Another autopilot's mission put on a PX4 one: its frames as PX4 takes them.
-        for item in &mut items {
-            item.frame = crate::plans::px4_frame(item.command, item.frame);
-        }
+        fit_px4(engine, &vehicle_id, &mut items)?;
     }
     if ardupilot {
+        // Sent as a plan's are: ArduPilot refuses some commands with a
+        // number left unset, as a PX4's mission may have.
+        for item in &mut items {
+            for number in [
+                &mut item.param1,
+                &mut item.param2,
+                &mut item.param3,
+                &mut item.param4,
+                &mut item.altitude_m,
+            ] {
+                if number.is_nan() {
+                    *number = 0.0;
+                }
+            }
+        }
         // Item 0 is home, which the autopilot keeps as its own.
         let home = engine
             .mission(&vehicle_id)

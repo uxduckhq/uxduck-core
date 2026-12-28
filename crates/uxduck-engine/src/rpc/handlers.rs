@@ -2093,6 +2093,7 @@ fn initialize(
             terrain_squares: true,
             marker_shapes: true,
             raw_mission_numbers: true,
+            own_heights: true,
             ..engine.config.capabilities.clone()
         },
         client_id,

@@ -6526,6 +6526,13 @@ export type DaemonCapabilities = {
     mcp: boolean;
     missionReadFloatBits?: boolean;
     /**
+     * It keeps what a plan's pattern or rally point measures its own
+     * heights from (`frame`), a landing's runway height, a survey's photos
+     * and the items a pattern came with. An older daemon ignores them, so
+     * a height would be read from what the plan's are.
+     */
+    ownHeights?: boolean;
+    /**
      * It sends and reads MAVLink command numbers as they are, losing none:
      * a mission item's `MAV_CMD` and `MAV_FRAME`, and the command and
      * frame of `COMMAND_LONG` and `COMMAND_INT`. It does not mean the
@@ -11031,6 +11038,14 @@ export type JournalImportResult = {
 };
 
 /**
+ * What a pattern was when its items came with it.
+ */
+export type KeptFor = {
+    frame?: number | null;
+    shape: PatternShape;
+};
+
+/**
  * A complete keyboard input frame. Never starts or reclaims a controller.
  */
 export type KeyboardInputParams = {
@@ -14643,6 +14658,11 @@ export type PatternShape = {
      */
     marginM?: number;
     /**
+     * A photo every so many metres flown, from the first lane to the
+     * last, turns included: above 0. None are taken when absent.
+     */
+    photoEveryM?: number | null;
+    /**
      * UXDuck picks the angle with the fewest lanes, then the shortest
      * flight, and keeps it in `angleDeg`.
      */
@@ -14661,6 +14681,10 @@ export type PatternShape = {
     kind: 'corridor';
     line: Array<LatLon>;
     /**
+     * As a survey's.
+     */
+    photoEveryM?: number | null;
+    /**
      * Between lanes: above 0, and used as given.
      */
     spacingM: number;
@@ -14678,6 +14702,10 @@ export type PatternShape = {
     approachFrom: LatLon;
     kind: 'landing';
     touchdown: LatLon;
+    /**
+     * The runway's height: 0 above terrain, or above a home on it.
+     */
+    touchdownAltitudeM?: number;
 };
 
 /**
@@ -15086,7 +15114,8 @@ export type PlanCheck = {
      * `no-end`, `no-landing-sequence`, `rally-outside-fence`, `high`,
      * `above-ceiling`, `lands-early`, `home-nowhere`, `too-many-items`
      * (more than MAVLink counts in one mission), `pattern-part` (a
-     * pattern holding fewer items than its settings make).
+     * pattern holding fewer items than its settings make),
+     * `command-version` (one that only a later autopilot takes).
      */
     code: string;
     /**
@@ -15174,6 +15203,11 @@ export type PlanExportParams = {
 
 export type PlanExportResult = {
     files: Array<PlanFile>;
+    /**
+     * What the files leave out, or the other ground station does otherwise
+     * with them, one line each.
+     */
+    notes?: Array<string>;
 };
 
 /**
@@ -15206,7 +15240,8 @@ export type PlanImportParams = {
 export type PlanImportResult = {
     plan: Plan;
     /**
-     * What could not be read, one line each.
+     * What could not be read, or the plan has otherwise than the files, one
+     * line each.
      */
     skipped: Array<string>;
 };
@@ -15272,7 +15307,19 @@ export type PlanNote = {
  * refused with the count.
  */
 export type PlanPattern = {
+    /**
+     * The `MAV_FRAME` its heights are in, when that is not the plan's.
+     */
+    frame?: number | null;
     id: string;
+    /**
+     * What `shape` and `frame` were when its items came with it, in a plan
+     * file another ground station saved. While they are the same, the items
+     * stay as they came, with that ground station's lanes, camera commands
+     * and heights. Once either changes UXDuck makes the items from the
+     * shape, and this goes.
+     */
+    keptFor?: KeptFor | null;
     shape: PatternShape;
 };
 
@@ -16464,6 +16511,10 @@ export type RadioWrite = {
 
 export type RallyPoint = {
     altitudeM: number;
+    /**
+     * The `MAV_FRAME` its height is in, when that is not the plan's.
+     */
+    frame?: number | null;
     latitudeDeg: number;
     longitudeDeg: number;
     /**

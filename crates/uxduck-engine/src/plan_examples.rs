@@ -106,10 +106,13 @@ pub fn example(
                 ],
                 vec![PlanPattern {
                     id: "landing-1".into(),
+                    frame: None,
+                    kept_for: None,
                     shape: PatternShape::Landing {
                         touchdown: place(home, heading_deg, 0.0, 0.0),
                         approach_from: place(home, heading_deg, 0.0, -700.0),
                         approach_altitude_m: 50.0,
+                        touchdown_altitude_m: 0.0,
                     },
                 }],
             )

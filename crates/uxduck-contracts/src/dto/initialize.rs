@@ -168,6 +168,12 @@ pub struct DaemonCapabilities {
     /// autopilot accepts them.
     #[serde(default)]
     pub raw_mission_numbers: bool,
+    /// It keeps what a plan's pattern or rally point measures its own
+    /// heights from (`frame`), a landing's runway height, a survey's photos
+    /// and the items a pattern came with. An older daemon ignores them, so
+    /// a height would be read from what the plan's are.
+    #[serde(default)]
+    pub own_heights: bool,
 }
 
 /// Where a daemon runs (ADR-0001 D16).

@@ -236,6 +236,9 @@ pub async fn run(data_dir: &Path, command: PlanCommand) -> Result<(), CliError> 
                 )?;
                 println!("Wrote {}", path.display());
             }
+            for note in result["notes"].as_array().into_iter().flatten() {
+                println!("  {}", note.as_str().unwrap_or_default());
+            }
         }
     }
     Ok(())

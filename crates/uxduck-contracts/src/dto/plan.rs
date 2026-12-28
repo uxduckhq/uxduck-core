@@ -68,6 +68,25 @@ pub struct PlanItem {
 pub struct PlanPattern {
     pub id: String,
     pub shape: PatternShape,
+    /// The `MAV_FRAME` its heights are in, when that is not the plan's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u8>,
+    /// What `shape` and `frame` were when its items came with it, in a plan
+    /// file another ground station saved. While they are the same, the items
+    /// stay as they came, with that ground station's lanes, camera commands
+    /// and heights. Once either changes UXDuck makes the items from the
+    /// shape, and this goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_for: Option<KeptFor>,
+}
+
+/// What a pattern was when its items came with it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptFor {
+    pub shape: PatternShape,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -96,6 +115,10 @@ pub enum PatternShape {
         /// flight, and keeps it in `angleDeg`.
         #[serde(default)]
         shortest: bool,
+        /// A photo every so many metres flown, from the first lane to the
+        /// last, turns included: above 0. None are taken when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        photo_every_m: Option<f64>,
     },
     /// Lanes along a line, `widthM` wide in all.
     #[serde(rename_all = "camelCase")]
@@ -106,6 +129,9 @@ pub enum PatternShape {
         spacing_m: f64,
         turnaround_m: f64,
         altitude_m: f64,
+        /// As a survey's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        photo_every_m: Option<f64>,
     },
     /// Circles round a point at each height in turn.
     #[serde(rename_all = "camelCase")]
@@ -123,6 +149,9 @@ pub enum PatternShape {
         touchdown: LatLon,
         approach_from: LatLon,
         approach_altitude_m: f64,
+        /// The runway's height: 0 above terrain, or above a home on it.
+        #[serde(default)]
+        touchdown_altitude_m: f64,
     },
 }
 
@@ -212,6 +241,9 @@ pub struct RallyPoint {
     pub latitude_deg: f64,
     pub longitude_deg: f64,
     pub altitude_m: f64,
+    /// The `MAV_FRAME` its height is in, when that is not the plan's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u8>,
     /// What the person called it; kept in the plan only, never sent to the vehicle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -466,7 +498,8 @@ pub struct PlanImportParams {
 #[serde(rename_all = "camelCase")]
 pub struct PlanImportResult {
     pub plan: Plan,
-    /// What could not be read, one line each.
+    /// What could not be read, or the plan has otherwise than the files, one
+    /// line each.
     pub skipped: Vec<String>,
 }
 
@@ -492,6 +525,10 @@ pub struct PlanExportParams {
 #[serde(rename_all = "camelCase")]
 pub struct PlanExportResult {
     pub files: Vec<PlanFile>,
+    /// What the files leave out, or the other ground station does otherwise
+    /// with them, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// `plan/upload`: a plan sent to a vehicle as its mission, then read back
@@ -557,7 +594,8 @@ pub struct PlanCheck {
     /// `no-end`, `no-landing-sequence`, `rally-outside-fence`, `high`,
     /// `above-ceiling`, `lands-early`, `home-nowhere`, `too-many-items`
     /// (more than MAVLink counts in one mission), `pattern-part` (a
-    /// pattern holding fewer items than its settings make).
+    /// pattern holding fewer items than its settings make),
+    /// `command-version` (one that only a later autopilot takes).
     pub code: String,
     /// The item it is about, numbered from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]

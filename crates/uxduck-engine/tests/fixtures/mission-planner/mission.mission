@@ -1,0 +1,141 @@
+{
+  "fileType": null,
+  "geoFence": null,
+  "groundStation": "MissionPlanner",
+  "mission": {
+    "cruiseSpeed": 0,
+    "firmwareType": 0,
+    "hoverSpeed": 0,
+    "items": [
+      {
+        "autoContinue": false,
+        "command": 22,
+        "doJumpId": 0,
+        "frame": 10,
+        "params": [
+          15.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          30.0
+        ],
+        "type": null,
+        "TransectStyleComplexItem": null,
+        "angle": null,
+        "complexItemType": null,
+        "entryLocation": null,
+        "flyAlternateTransects": null,
+        "polygon": null,
+        "splitConcavePolygons": null,
+        "version": null
+      },
+      {
+        "autoContinue": false,
+        "command": 16,
+        "doJumpId": 0,
+        "frame": 10,
+        "params": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          -35.362596,
+          149.1623425,
+          40.0
+        ],
+        "type": null,
+        "TransectStyleComplexItem": null,
+        "angle": null,
+        "complexItemType": null,
+        "entryLocation": null,
+        "flyAlternateTransects": null,
+        "polygon": null,
+        "splitConcavePolygons": null,
+        "version": null
+      },
+      {
+        "autoContinue": false,
+        "command": 16,
+        "doJumpId": 0,
+        "frame": 10,
+        "params": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          -35.3650458,
+          149.1627717,
+          650.0
+        ],
+        "type": null,
+        "TransectStyleComplexItem": null,
+        "angle": null,
+        "complexItemType": null,
+        "entryLocation": null,
+        "flyAlternateTransects": null,
+        "polygon": null,
+        "splitConcavePolygons": null,
+        "version": null
+      },
+      {
+        "autoContinue": false,
+        "command": 16,
+        "doJumpId": 0,
+        "frame": 10,
+        "params": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          -35.3646959,
+          149.1693163,
+          50.0
+        ],
+        "type": null,
+        "TransectStyleComplexItem": null,
+        "angle": null,
+        "complexItemType": null,
+        "entryLocation": null,
+        "flyAlternateTransects": null,
+        "polygon": null,
+        "splitConcavePolygons": null,
+        "version": null
+      },
+      {
+        "autoContinue": false,
+        "command": 20,
+        "doJumpId": 0,
+        "frame": 10,
+        "params": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "type": null,
+        "TransectStyleComplexItem": null,
+        "angle": null,
+        "complexItemType": null,
+        "entryLocation": null,
+        "flyAlternateTransects": null,
+        "polygon": null,
+        "splitConcavePolygons": null,
+        "version": null
+      }
+    ],
+    "plannedHomePosition": [
+      -35.363261,
+      149.16523,
+      584.0
+    ],
+    "vehicleType": 0,
+    "version": 0
+  },
+  "rallyPoints": null,
+  "version": 1
+}

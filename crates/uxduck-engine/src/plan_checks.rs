@@ -89,6 +89,11 @@ pub const PX4_UNFIT: [u16; 33] = [
     212, 213, 215, 216, 217, 218, 222, 223, 534, 600, 601, 42702, 42703,
 ];
 
+/// Look ahead with an offset (`MAV_CMD_DO_SET_ROI_WPNEXT_OFFSET`), which
+/// turns the camera to the structure in a QGroundControl structure scan. No
+/// `ArduPilot` to 4.7.3 takes it in a mission; 4.8's development version does.
+const LOOK_AHEAD_WITH_OFFSET: u16 = 196;
+
 fn label(kind: PlanVehicleType) -> &'static str {
     match kind {
         PlanVehicleType::Multicopter => "a multicopter",
@@ -241,6 +246,17 @@ pub fn check(body: &PlanBody, ground: &mut Ground<'_>) -> Vec<Check> {
                 "command-unfit",
                 number(i),
                 format!("item {} is a command PX4 does not support", i + 1),
+            ));
+        } else if body.autopilot == PlanAutopilot::Ardupilot
+            && item.command == LOOK_AHEAD_WITH_OFFSET
+        {
+            checks.push(warning(
+                "command-version",
+                number(i),
+                format!(
+                    "item {} is a command ArduPilot 4.7 and earlier refuse: an upload to one stops there",
+                    i + 1
+                ),
             ));
         }
         if item.command == SET_HOME
@@ -863,6 +879,8 @@ mod tests {
         // A field 3 km across with lanes 2 m apart: 1,502 lanes.
         let survey = |spacing_m: f64, east: f64| PlanPattern {
             id: "survey-1".into(),
+            frame: None,
+            kept_for: None,
             shape: PatternShape::Survey {
                 area: vec![
                     at(0.001, 0.0),
@@ -878,6 +896,7 @@ mod tests {
                 margin_m: 0.0,
                 start: None,
                 shortest: false,
+                photo_every_m: None,
             },
         };
         let part = |plan: &PlanBody| {
@@ -1020,6 +1039,23 @@ mod tests {
         }
         plan.items[0].command = 112;
         assert!(codes(&check(&plan, &mut hill)).contains(&"command-unfit"));
+    }
+
+    /// `ArduPilot` refused QGroundControl's structure scans when flown, its
+    /// own uploads of them included, and kept half of the mission.
+    #[test]
+    fn a_command_only_a_later_ardupilot_takes_warns_there() {
+        let mut plan = body(vec![item(196, 0.0, 0.0, 0.0, 2)]);
+        plan.vehicle_type = PlanVehicleType::Multicopter;
+        let warned = |plan: &PlanBody| {
+            check(plan, &mut hill)
+                .into_iter()
+                .find(|c| c.code == "command-version")
+                .map(|c| (c.severity, c.item))
+        };
+        assert_eq!(warned(&plan), Some((Severity::Warning, Some(1))));
+        plan.autopilot = PlanAutopilot::Px4;
+        assert_eq!(warned(&plan), None);
     }
 
     #[test]
@@ -1421,6 +1457,7 @@ mod tests {
             latitude_deg: 0.1,
             longitude_deg: 0.1,
             altitude_m: 30.0,
+            frame: None,
             name: None,
         });
         assert_ne!(rally(&three), was, "a rally point changed");

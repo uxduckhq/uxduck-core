@@ -3,7 +3,9 @@
 //! sit among the plan's items, tagged with its id, and are made again from
 //! the pattern whenever the plan is saved ([`expand`]), in the place of the
 //! first of them. So the upload, the profile and the checks see what is
-//! flown, and editing the pattern moves its items with it.
+//! flown, and editing the pattern moves its items with it. The items a
+//! pattern came with in another ground station's file stay as they came
+//! until it is changed ([`keeps_its_items`]).
 
 #![allow(
     clippy::cast_precision_loss,
@@ -13,10 +15,11 @@
 )]
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use uxduck_core::domain::plan::{
-    LatLon, PatternShape, PlanBody, PlanItem, PlanPattern, PlanVehicleType, SurveyStart,
+    LatLon, PatternShape, PlanAutopilot, PlanBody, PlanItem, PlanPattern, PlanVehicleType,
+    SurveyStart,
 };
 
 /// The mean Earth radius, as `distance_m` uses.
@@ -37,18 +40,21 @@ const WAYPOINT: u16 = 16;
 const LOITER_TURNS: u16 = 18;
 const LAND: u16 = 21;
 const VTOL_LAND: u16 = 85;
+pub(crate) const DO_JUMP: u16 = 177;
 const DO_LAND_START: u16 = 189;
+/// `MAV_CMD_DO_SET_CAM_TRIGG_DIST`: a photo every param1 metres, none at 0.
+pub(crate) const PHOTO_EVERY: u16 = 206;
 
 /// A flat plane around a place, in metres east and north: good to well
 /// under a metre across a few kilometres.
-struct Local {
+pub(crate) struct Local {
     lat0: f64,
     lon0: f64,
     cos0: f64,
 }
 
 impl Local {
-    fn around(points: &[LatLon]) -> Option<Self> {
+    pub(crate) fn around(points: &[LatLon]) -> Option<Self> {
         if points.is_empty() {
             return None;
         }
@@ -62,14 +68,14 @@ impl Local {
         })
     }
 
-    fn to(&self, p: LatLon) -> (f64, f64) {
+    pub(crate) fn to(&self, p: LatLon) -> (f64, f64) {
         (
             (p.longitude_deg - self.lon0).to_radians() * EARTH_M * self.cos0,
             (p.latitude_deg - self.lat0).to_radians() * EARTH_M,
         )
     }
 
-    fn back(&self, (east, north): (f64, f64)) -> LatLon {
+    pub(crate) fn back(&self, (east, north): (f64, f64)) -> LatLon {
         LatLon {
             latitude_deg: self.lat0 + (north / EARTH_M).to_degrees(),
             longitude_deg: self.lon0 + (east / (EARTH_M * self.cos0)).to_degrees(),
@@ -79,7 +85,7 @@ impl Local {
 
 /// A point in local metres, east and north; or, across a survey, along
 /// its lanes and across them.
-type Point = (f64, f64);
+pub(crate) type Point = (f64, f64);
 
 /// The shortest piece of a lane kept: a sliver past an obstacle is not flown.
 const MIN_PIECE_M: f64 = 0.1;
@@ -995,6 +1001,38 @@ fn item(command: u16, frame: u8, at: LatLon, altitude_m: f64, id: &str) -> PlanI
     }
 }
 
+/// Lanes with a photo every so many metres from the first to the last, turns
+/// included, and one where they end. The camera is told at every second
+/// waypoint, each lane's start in a plain survey, as QGroundControl does on
+/// each lane, so a mission taken up again part way takes photos too.
+fn with_photos(lanes: Vec<PlanItem>, every_m: Option<f64>, id: &str) -> Vec<PlanItem> {
+    let Some(every_m) = every_m.filter(|_| !lanes.is_empty()) else {
+        return lanes;
+    };
+    let photos = |every_m: f64| PlanItem {
+        command: PHOTO_EVERY,
+        // `MAV_FRAME_MISSION`: it has no place.
+        frame: 2,
+        params: [Some(every_m), Some(0.0), Some(1.0), Some(0.0)],
+        latitude_deg: 0.0,
+        longitude_deg: 0.0,
+        altitude_m: 0.0,
+        autocontinue: true,
+        pattern: Some(id.to_owned()),
+    };
+    let last = lanes.len() - 1;
+    let mut out = Vec::with_capacity(lanes.len() * 3 / 2 + 1);
+    for (i, waypoint) in lanes.into_iter().enumerate() {
+        out.push(waypoint);
+        if i == last {
+            out.push(photos(0.0));
+        } else if i % 2 == 0 {
+            out.push(photos(every_m));
+        }
+    }
+    out
+}
+
 /// What a survey's settings come to.
 enum Flight {
     /// Its route in local metres around its area: every lane.
@@ -1072,21 +1110,31 @@ fn corridor_waypoints(points: usize, width_m: f64, spacing_m: f64) -> Option<f64
     (spacing_m > 0.0).then(|| corridor_lines(width_m, spacing_m) * points as f64)
 }
 
-/// The items one pattern makes, in the plan's frame: all of them, or none
-/// when [`refusal`] says why not. Never some of them.
+/// The `MAV_FRAME` a pattern's heights are in: its own, or the plan's.
+fn frame_of(pattern: &PlanPattern, body: &PlanBody) -> u8 {
+    pattern.frame.unwrap_or_else(|| body.frame.mav_frame())
+}
+
+/// The items one pattern makes, in its frame: all of them, or none when
+/// [`refusal`] says why not. Never some of them.
 #[must_use]
 pub fn items(pattern: &PlanPattern, body: &PlanBody) -> Vec<PlanItem> {
     let id = pattern.id.as_str();
-    let frame = body.frame.mav_frame();
+    let frame = frame_of(pattern, body);
     let mut out = Vec::new();
     match &pattern.shape {
-        PatternShape::Survey { altitude_m, .. } => {
+        PatternShape::Survey {
+            altitude_m,
+            photo_every_m,
+            ..
+        } => {
             let Some((local, Flight::Route(route), _)) = survey_route(pattern, body) else {
                 return out;
             };
             for point in route {
                 out.push(item(WAYPOINT, frame, local.back(point), *altitude_m, id));
             }
+            out = with_photos(out, *photo_every_m, id);
         }
         PatternShape::Corridor {
             line,
@@ -1094,6 +1142,7 @@ pub fn items(pattern: &PlanPattern, body: &PlanBody) -> Vec<PlanItem> {
             spacing_m,
             turnaround_m,
             altitude_m,
+            photo_every_m,
         } => {
             let Some(local) = Local::around(line) else {
                 return out;
@@ -1109,6 +1158,7 @@ pub fn items(pattern: &PlanPattern, body: &PlanBody) -> Vec<PlanItem> {
                     out.push(item(WAYPOINT, frame, local.back(point), *altitude_m, id));
                 }
             }
+            out = with_photos(out, *photo_every_m, id);
         }
         PatternShape::Orbit {
             center,
@@ -1133,6 +1183,7 @@ pub fn items(pattern: &PlanPattern, body: &PlanBody) -> Vec<PlanItem> {
             touchdown,
             approach_from,
             approach_altitude_m,
+            touchdown_altitude_m,
         } => {
             out.push(item(DO_LAND_START, frame, *approach_from, 0.0, id));
             out.push(item(
@@ -1147,7 +1198,7 @@ pub fn items(pattern: &PlanPattern, body: &PlanBody) -> Vec<PlanItem> {
             } else {
                 LAND
             };
-            let mut landing = item(land, frame, *touchdown, 0.0, id);
+            let mut landing = item(land, frame, *touchdown, *touchdown_altitude_m, id);
             // A plane's land: no abort altitude, no precision landing.
             landing.params = [Some(0.0), Some(0.0), Some(0.0), None];
             out.push(landing);
@@ -1193,6 +1244,13 @@ fn said(pattern: &PlanPattern, body: &PlanBody, flight: Option<&Flight>) -> Opti
     };
     let no_spacing =
         |spacing_m: f64| format!("{id}'s spacing is {spacing_m} m. Lanes need a spacing above 0 m");
+    let photos = |every_m: Option<f64>| {
+        every_m.filter(|every_m| *every_m <= 0.0).map(|every_m| {
+            format!(
+                "{id} takes a photo every {every_m} m. Photos need a distance above 0 m, or none for no photos"
+            )
+        })
+    };
     let too_many = |made: f64, about: &str, smaller: &str| {
         let count = if made >= 1e12 {
             "more than 1,000,000,000,000".to_owned()
@@ -1208,9 +1266,12 @@ fn said(pattern: &PlanPattern, body: &PlanBody, flight: Option<&Flight>) -> Opti
         PatternShape::Survey {
             margin_m,
             spacing_m,
+            photo_every_m,
             ..
         } => {
-            if let Some(refusal) = below_zero("margin", *margin_m) {
+            if let Some(refusal) =
+                below_zero("margin", *margin_m).or_else(|| photos(*photo_every_m))
+            {
                 return Some(refusal);
             }
             let zones = body.fence.polygons.iter().any(|p| !p.inclusion)
@@ -1233,16 +1294,19 @@ fn said(pattern: &PlanPattern, body: &PlanBody, flight: Option<&Flight>) -> Opti
             line,
             width_m,
             spacing_m,
+            photo_every_m,
             ..
-        } => below_zero("width", *width_m).or_else(|| {
-            match corridor_waypoints(line.len(), *width_m, *spacing_m) {
-                None => Some(no_spacing(*spacing_m)),
-                Some(made) if made > MOST_ITEMS as f64 => {
-                    Some(too_many(made, "", "a narrower corridor"))
-                }
-                Some(_) => None,
-            }
-        }),
+        } => below_zero("width", *width_m)
+            .or_else(|| photos(*photo_every_m))
+            .or_else(
+                || match corridor_waypoints(line.len(), *width_m, *spacing_m) {
+                    None => Some(no_spacing(*spacing_m)),
+                    Some(made) if made > MOST_ITEMS as f64 => {
+                        Some(too_many(made, "", "a narrower corridor"))
+                    }
+                    Some(_) => None,
+                },
+            ),
         PatternShape::Orbit { turns, .. } => below_zero("number of turns", *turns),
         PatternShape::Landing { .. } => None,
     }
@@ -1259,6 +1323,9 @@ const ONCE_LEAST_SPACING_M: f64 = 1.0;
 /// UXDuck, which cut a survey short and looked complete. Only a pattern
 /// that one would have cut or spaced otherwise is made again to count it.
 pub(crate) fn makes_now(pattern: &PlanPattern, body: &PlanBody, held: usize) -> Option<usize> {
+    if keeps_its_items(pattern, &body.items) {
+        return None;
+    }
     let asked = match &pattern.shape {
         PatternShape::Survey {
             area,
@@ -1300,31 +1367,66 @@ pub(crate) fn makes_now(pattern: &PlanPattern, body: &PlanBody, held: usize) -> 
     (makes != held).then_some(makes)
 }
 
+/// Whether a pattern's items stay as they are: they came with it in another
+/// ground station's file and it has not been changed since. UXDuck's own
+/// lanes may start at another corner, take other photos and have another
+/// number of items, so an opened survey is flown as it was saved.
+#[must_use]
+pub fn keeps_its_items(pattern: &PlanPattern, items: &[PlanItem]) -> bool {
+    pattern
+        .kept_for
+        .as_ref()
+        .is_some_and(|kept| kept.shape == pattern.shape && kept.frame == pattern.frame)
+        && items
+            .iter()
+            .any(|item| item.pattern.as_deref() == Some(pattern.id.as_str()))
+}
+
 /// Makes each pattern's items again, in the place of the first item it
-/// made before (at the end for a new pattern); drops items of patterns no
-/// longer in the plan. Answers why the first pattern that makes none
-/// cannot be saved ([`refusal`]), when one cannot.
+/// made before (at the end for a new pattern), except one that keeps those
+/// it came with ([`keeps_its_items`]); drops items of patterns no longer in
+/// the plan. A Repeat from item goes on naming the item it named, wherever
+/// that is now. Answers why the first pattern that makes none cannot be
+/// saved ([`refusal`]), when one cannot.
 pub fn expand(body: &mut PlanBody) -> Option<String> {
     if body.patterns.is_empty() && body.items.iter().all(|i| i.pattern.is_none()) {
         return None;
     }
     // Each pattern is made once: its items, why it has none, and the angle
     // a survey is flown at, which one set to the shortest keeps.
-    let frame = body.frame.mav_frame();
     let mut made: Vec<Option<Vec<PlanItem>>> = Vec::with_capacity(body.patterns.len());
     let mut refused = None;
+    let mut kept = HashSet::new();
     for i in 0..body.patterns.len() {
+        if keeps_its_items(&body.patterns[i], &body.items) {
+            kept.insert(body.patterns[i].id.clone());
+            made.push(None);
+            continue;
+        }
+        body.patterns[i].kept_for = None;
         let pattern = &body.patterns[i];
+        let frame = frame_of(pattern, body);
         let (items, why, angle) = match survey_route(pattern, body) {
             Some((local, flight, angle)) => {
                 let why = said(pattern, body, Some(&flight));
                 let items = match (flight, &pattern.shape) {
-                    (Flight::Route(route), PatternShape::Survey { altitude_m, .. }) => route
-                        .into_iter()
-                        .map(|point| {
-                            item(WAYPOINT, frame, local.back(point), *altitude_m, &pattern.id)
-                        })
-                        .collect(),
+                    (
+                        Flight::Route(route),
+                        PatternShape::Survey {
+                            altitude_m,
+                            photo_every_m,
+                            ..
+                        },
+                    ) => with_photos(
+                        route
+                            .into_iter()
+                            .map(|point| {
+                                item(WAYPOINT, frame, local.back(point), *altitude_m, &pattern.id)
+                            })
+                            .collect(),
+                        *photo_every_m,
+                        &pattern.id,
+                    ),
                     _ => Vec::new(),
                 };
                 (items, why, Some(angle))
@@ -1343,28 +1445,66 @@ pub fn expand(body: &mut PlanBody) -> Option<String> {
             *angle_deg = angle;
         }
     }
-    let mut placed = HashSet::new();
+    // Where a pattern's items are put, and how many of them it had before.
+    let mut placed: HashMap<String, (std::ops::Range<usize>, usize)> = HashMap::new();
     let mut out = Vec::with_capacity(body.items.len());
+    // Where each item is now, for the Repeat from item steps.
+    let mut now_at = Vec::with_capacity(body.items.len());
     for old in std::mem::take(&mut body.items) {
-        let Some(id) = old.pattern.as_deref() else {
+        let id = old.pattern.as_deref().filter(|id| !kept.contains(*id));
+        let Some(id) = id else {
+            now_at.push(out.len());
             out.push(old);
             continue;
         };
-        if placed.contains(id) {
+        if let Some((range, before)) = placed.get_mut(id) {
+            now_at.push((range.start + *before).min(range.end.max(range.start + 1) - 1));
+            *before += 1;
             continue;
         }
+        now_at.push(out.len());
         if let Some(at) = body.patterns.iter().position(|p| p.id == id) {
-            placed.insert(id.to_owned());
+            let start = out.len();
             out.extend(made[at].take().unwrap_or_default());
+            placed.insert(id.to_owned(), (start..out.len(), 1));
         }
     }
     for (pattern, items) in body.patterns.iter().zip(&mut made) {
-        if !placed.contains(&pattern.id) {
+        if !placed.contains_key(&pattern.id) {
             out.extend(items.take().unwrap_or_default());
         }
     }
+    follow_jumps(&mut out, &now_at, body.autopilot);
     body.items = out;
     refused
+}
+
+/// The number the first of a plan's items has in a Repeat from item: 1 on
+/// ArduPilot, whose item 0 is home, and 0 on PX4 (UXD-309).
+#[must_use]
+pub(crate) fn first_item_number(autopilot: PlanAutopilot) -> f64 {
+    match autopilot {
+        PlanAutopilot::Ardupilot => 1.0,
+        PlanAutopilot::Px4 => 0.0,
+    }
+}
+
+/// Points each Repeat from item at the item it named before the items
+/// moved: `now_at` holds where each of them is now. One that names no item
+/// stays as it was.
+fn follow_jumps(items: &mut [PlanItem], now_at: &[usize], autopilot: PlanAutopilot) {
+    let first = first_item_number(autopilot);
+    for item in items.iter_mut().filter(|item| item.command == DO_JUMP) {
+        let Some(named) = item.params[0].map(|number| number.trunc() - first) else {
+            continue;
+        };
+        if !named.is_finite() || named < 0.0 {
+            continue;
+        }
+        if let Some(now) = now_at.get(named as usize) {
+            item.params[0] = Some(*now as f64 + first);
+        }
+    }
 }
 
 /// A new pattern's id, unused in the plan: `survey-1`, `orbit-2`.
@@ -1413,6 +1553,8 @@ mod tests {
     fn survey(area: Vec<LatLon>, spacing_m: f64, angle_deg: f64, turnaround_m: f64) -> PlanPattern {
         PlanPattern {
             id: "survey-1".into(),
+            frame: None,
+            kept_for: None,
             shape: PatternShape::Survey {
                 area,
                 spacing_m,
@@ -1423,6 +1565,7 @@ mod tests {
                 margin_m: 0.0,
                 start: None,
                 shortest: false,
+                photo_every_m: None,
             },
         }
     }
@@ -1576,12 +1719,15 @@ mod tests {
 
         let corridor = PlanPattern {
             id: "corridor-1".into(),
+            frame: None,
+            kept_for: None,
             shape: PatternShape::Corridor {
                 line: vec![at(-35.0, 149.0), at(-35.0, 149.002)],
                 width_m: 2.0,
                 spacing_m: 0.25,
                 turnaround_m: 0.0,
                 altitude_m: 30.0,
+                photo_every_m: None,
             },
         };
         assert_eq!(items(&corridor, &body()).len(), 2 * 8);
@@ -1601,12 +1747,15 @@ mod tests {
         }
         let corridor = PlanPattern {
             id: "corridor-1".into(),
+            frame: None,
+            kept_for: None,
             shape: PatternShape::Corridor {
                 line: vec![at(-35.0, 149.0), at(-35.0, 149.002)],
                 width_m: 40.0,
                 spacing_m: 0.0,
                 turnaround_m: 0.0,
                 altitude_m: 30.0,
+                photo_every_m: None,
             },
         };
         assert!(items(&corridor, &body()).is_empty());
@@ -1705,12 +1854,15 @@ mod tests {
         let line = vec![at(-35.0, 149.0), at(-35.0, 149.01)];
         let corridor = |width_m: f64, spacing_m: f64| PlanPattern {
             id: "corridor-1".into(),
+            frame: None,
+            kept_for: None,
             shape: PatternShape::Corridor {
                 line: line.clone(),
                 width_m,
                 spacing_m,
                 turnaround_m: 0.0,
                 altitude_m: 30.0,
+                photo_every_m: None,
             },
         };
         let made = items(&corridor(5_000.0, 2.0), &body());
@@ -1744,12 +1896,15 @@ mod tests {
         );
         let corridor = PlanPattern {
             id: "corridor-2".into(),
+            frame: None,
+            kept_for: None,
             shape: PatternShape::Corridor {
                 line: vec![at(-35.0, 149.0), at(-35.0, 149.002)],
                 width_m: -1.0,
                 spacing_m: 20.0,
                 turnaround_m: 0.0,
                 altitude_m: 30.0,
+                photo_every_m: None,
             },
         };
         assert_eq!(
@@ -1758,6 +1913,8 @@ mod tests {
         );
         let orbit = PlanPattern {
             id: "orbit-1".into(),
+            frame: None,
+            kept_for: None,
             shape: PatternShape::Orbit {
                 center: at(-35.0, 149.0),
                 radius_m: 30.0,
@@ -1931,12 +2088,15 @@ mod tests {
     fn a_corridor_follows_its_line_on_each_side() {
         let pattern = PlanPattern {
             id: "corridor-1".into(),
+            frame: None,
+            kept_for: None,
             shape: PatternShape::Corridor {
                 line: vec![at(-35.0, 149.0), at(-35.0, 149.002), at(-35.001, 149.003)],
                 width_m: 40.0,
                 spacing_m: 20.0,
                 turnaround_m: 0.0,
                 altitude_m: 30.0,
+                photo_every_m: None,
             },
         };
         let made = made_by(&pattern, PlanVehicleType::Multicopter, 3);
@@ -1952,6 +2112,8 @@ mod tests {
     fn an_orbit_circles_at_each_height_and_a_landing_starts_its_sequence() {
         let orbit = PlanPattern {
             id: "orbit-1".into(),
+            frame: None,
+            kept_for: None,
             shape: PatternShape::Orbit {
                 center: at(-35.0, 149.0),
                 radius_m: 30.0,
@@ -1969,10 +2131,13 @@ mod tests {
 
         let landing = PlanPattern {
             id: "landing-1".into(),
+            frame: None,
+            kept_for: None,
             shape: PatternShape::Landing {
                 touchdown: at(-35.0, 149.0),
                 approach_from: at(-35.0, 149.006),
                 approach_altitude_m: 60.0,
+                touchdown_altitude_m: 0.0,
             },
         };
         let made = made_by(&landing, PlanVehicleType::Plane, 10);
@@ -2027,6 +2192,48 @@ mod tests {
         body.patterns.clear();
         expand(&mut body);
         assert_eq!(body.items.len(), 2);
+    }
+
+    /// A repeat names its item by number, which moves as a survey before it
+    /// gets more or fewer items.
+    #[test]
+    fn a_repeat_goes_back_to_the_same_item_as_a_survey_before_it_changes() {
+        for autopilot in [PlanAutopilot::Ardupilot, PlanAutopilot::Px4] {
+            let mut body = PlanBody::new("Field".into(), PlanVehicleType::Multicopter, autopilot);
+            body.frame = PlanFrame::AboveHome;
+            let item = |command: u16, altitude_m: f64| PlanItem {
+                command,
+                frame: 3,
+                params: [None; 4],
+                latitude_deg: -35.003,
+                longitude_deg: 149.0,
+                altitude_m,
+                autocontinue: true,
+                pattern: None,
+            };
+            let mut place = item(16, 30.0);
+            place.pattern = Some("survey-1".into());
+            let mut repeat = item(DO_JUMP, 0.0);
+            repeat.params[0] = Some(2.0 + first_item_number(autopilot));
+            // The one waypoint at 70 m is the one it goes back to.
+            body.items = vec![item(22, 30.0), place, item(16, 70.0), repeat, item(20, 0.0)];
+            body.patterns = vec![survey(field(), 20.0, 0.0, 0.0)];
+            let named = |body: &PlanBody| {
+                let repeat = body.items.iter().find(|i| i.command == DO_JUMP).unwrap();
+                let at = repeat.params[0].unwrap() - first_item_number(autopilot);
+                (body.items.len(), body.items[at as usize].altitude_m)
+            };
+            expand(&mut body);
+            assert_eq!(named(&body), (26, 70.0), "{autopilot:?}");
+            if let PatternShape::Survey { spacing_m, .. } = &mut body.patterns[0].shape {
+                *spacing_m = 40.0;
+            }
+            expand(&mut body);
+            assert_eq!(named(&body), (16, 70.0), "{autopilot:?}");
+            body.patterns.clear();
+            expand(&mut body);
+            assert_eq!(named(&body), (4, 70.0), "{autopilot:?}");
+        }
     }
 
     /// A field about 200 m square with a 40 m square exclusion zone in its

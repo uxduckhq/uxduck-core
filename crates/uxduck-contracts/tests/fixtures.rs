@@ -79,6 +79,17 @@ fn an_older_host_does_not_claim_raw_mission_numbers() {
 }
 
 #[test]
+fn an_older_host_does_not_claim_own_heights() {
+    let mut value = fixture("initialize.result.json");
+    value["capabilities"]
+        .as_object_mut()
+        .unwrap()
+        .remove("ownHeights");
+    let hello: InitializeResult = serde_json::from_value(value).unwrap();
+    assert!(!hello.capabilities.own_heights);
+}
+
+#[test]
 fn an_older_host_does_not_claim_terrain_polygons() {
     let mut value = fixture("initialize.result.json");
     value["capabilities"]
