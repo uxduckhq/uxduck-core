@@ -666,6 +666,16 @@ impl Engine {
     /// One another has is not taken, since an input cannot be asked the
     /// question a person is: nothing is sent, and a notice says why.
     pub fn controller_gimbal_asked(&mut self, id: &str) {
+        // A fresh push while the take is on its way: the take's answer
+        // turns the gimbal, and a second take would be refused.
+        if self
+            .gimbals
+            .sticks
+            .get(id)
+            .is_some_and(|stick| stick.take.is_some())
+        {
+            return;
+        }
         self.gimbals.sticks.remove(id);
         let Some((controller, connection, target)) = self.controller_sends(id) else {
             return;

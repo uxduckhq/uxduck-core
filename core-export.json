@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "23ee4eedf2c220701c62369e3338ace133505f6a",
+  "sourceCommit": "173aacbb5dcb0b6d62abc27ae520c5f91fe1e735",
   "licenseReady": true,
   "files": [
     {
@@ -7371,7 +7371,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/controller_input.rs",
-      "sha256": "77e5d9e690175bff4c6a593d0d26fe9049e23d7c0ab2759b3177da3ca47c6100",
+      "sha256": "e9e44ededdcdf01ca1c268345c1484d1a6f15db7c813c626e845f27ca3d18ca2",
       "executable": false
     },
     {
@@ -7446,7 +7446,7 @@
     },
     {
       "path": "crates/uxduck-engine/src/gimbals.rs",
-      "sha256": "80b3b1efe8469c7fa997b32d76e6784126f4dee473ce74ec3c8343811b58f415",
+      "sha256": "c862f5ceda5663f7800ad5e6e84ba740bd4360c88ffd38c8e46eef98cd15cd28",
       "executable": false
     },
     {

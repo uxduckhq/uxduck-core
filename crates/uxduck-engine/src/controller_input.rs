@@ -166,7 +166,8 @@ pub enum Report {
     /// A routed controller's gimbal inputs began to ask it to turn (S407):
     /// an axis pushed from its centre, or a button pressed. The engine
     /// says whether it may (`Controls::steer_gimbal`), and nothing is sent
-    /// until it does.
+    /// until it does. Said again for a fresh push that came too soon after
+    /// letting go for a tick to see it, when the last turned nothing.
     GimbalAsked {
         id: String,
     },
@@ -478,6 +479,9 @@ struct Turn {
     stale: Vec<bool>,
     /// Whether the inputs ask for a turn now, as the engine was last told.
     asking: bool,
+    /// Whether they were all let go since the last pilot tick, even if one
+    /// is pushed again by the next.
+    let_go: bool,
     /// The gimbal the engine lets the device turn, while it asks.
     gimbal: Option<GimbalRoute>,
     /// Whether a rate went to that gimbal: it is then told to stop when
@@ -867,6 +871,14 @@ impl Device {
         demand.map(|value| value.clamp(-1.0, 1.0))
     }
 
+    /// Remembers that the gimbal inputs were all let go, which the next
+    /// pilot tick cannot see once one is pushed again.
+    fn note_gimbal_let_go(&mut self) {
+        if self.turn.asking && self.gimbal_demand().iter().all(|value| *value == 0.0) {
+            self.turn.let_go = true;
+        }
+    }
+
     /// What the route's camera inputs ask for now (S416), zoom then
     /// focus: its axes in quarters, so a trigger squeezed slowly asks the
     /// camera a few times and not on every reading, and its buttons held
@@ -1078,6 +1090,7 @@ impl Controls {
                 let axis = device.named(code, axis);
                 device.axes.insert((code, axis), value);
                 device.levels.entry((code, axis)).or_default().saw(value);
+                device.note_gimbal_let_go();
                 let mut reports = self.neutral_changed(&id);
                 reports.extend(self.positions_entered(&id));
                 reports
@@ -1087,7 +1100,13 @@ impl Controls {
                 button,
                 code,
                 pressed,
-            } => self.button(&id, button, code, pressed),
+            } => {
+                let reports = self.button(&id, button, code, pressed);
+                if let Some(device) = self.devices.get_mut(&id) {
+                    device.note_gimbal_let_go();
+                }
+                reports
+            }
             InputEvent::Power { id, power } => {
                 if self.devices.contains_key(&id) {
                     vec![Report::Power { id, power }]
@@ -1498,7 +1517,9 @@ impl Controls {
         for (id, device) in &mut self.devices {
             let demand = device.gimbal_demand();
             let asking = demand.iter().any(|value| value.abs() > 0.0);
-            if asking != device.turn.asking {
+            // A fresh push asks again unless it goes on turning the gimbal.
+            let again = std::mem::take(&mut device.turn.let_go) && device.turn.gimbal.is_none();
+            if asking != device.turn.asking || (asking && again) {
                 device.turn.asking = asking;
                 outputs.reports.push(if asking {
                     Report::GimbalAsked { id: id.clone() }
@@ -3269,6 +3290,52 @@ mod gimbal_tests {
         assert!(controls.gimbal_stops().is_empty(), "it was told already");
         controls.input(press(GamepadButton::DpadRight, true));
         assert_eq!(controls.gimbal_outputs().reports, asked());
+    }
+
+    /// Inputs come between pilot ticks, so a tick cannot see one let go and
+    /// pushed again at once. `a_controller_takes_no_gimbal_from_another`
+    /// failed by chance on this.
+    #[test]
+    fn an_input_let_go_and_pushed_again_within_a_tick_is_a_fresh_push() {
+        for (push, centre) in [
+            (
+                press(GamepadButton::DpadRight, true),
+                press(GamepadButton::DpadRight, false),
+            ),
+            (axis(GamepadAxis::LeftZ, 1.0), axis(GamepadAxis::LeftZ, 0.0)),
+        ] {
+            let mut controls = Controls::default();
+            pad(&mut controls, with_axes().with_gimbal_pad());
+            let again = |controls: &mut Controls| {
+                controls.input(centre.clone());
+                controls.input(push.clone());
+                controls.gimbal_outputs()
+            };
+            controls.input(push.clone());
+            assert_eq!(controls.gimbal_outputs().reports, asked());
+
+            // The engine let it turn nothing, as while another has the
+            // gimbal. A fresh push asks again, and only once.
+            assert_eq!(again(&mut controls).reports, asked());
+            assert_eq!(controls.gimbal_outputs(), super::GimbalOutputs::default());
+            controls.steer_gimbal("g", Some(gimbal()));
+
+            // While it turns the gimbal, as quick a push goes on turning it.
+            let turning = again(&mut controls);
+            assert!(turning.reports.is_empty());
+            assert_eq!(turning.rates.len(), 1);
+            assert!(controls.gimbal_stops().is_empty());
+
+            // The engine takes the gimbal back: a fresh push asks again.
+            controls.steer_gimbal("g", None);
+            assert_eq!(controls.gimbal_outputs(), super::GimbalOutputs::default());
+            assert_eq!(again(&mut controls).reports, asked());
+
+            // Let go and left there, it lets go once.
+            controls.input(centre.clone());
+            assert_eq!(controls.gimbal_outputs().reports, let_go());
+            assert_eq!(controls.gimbal_outputs(), super::GimbalOutputs::default());
+        }
     }
 
     #[test]
