@@ -1609,8 +1609,9 @@ pub enum ClientRequest {
     /// Needs `read`. Result: `OrganizationFlights`.
     #[serde(rename = "account/organizationFlights")]
     AccountOrganizationFlights(crate::dto::account::OrganizationFlightsParams),
-    /// Moves one of the account's own flights into its organisation or back
-    /// out (S442), with its log and video. Needs `config`. Result: `FlightMoved`.
+    /// Moves one of the account's own flights into its organisation, or one of
+    /// the organisation's back to its pilot's account (S442), with its log and
+    /// video. Needs `config`. Result: `FlightMoved`.
     #[serde(rename = "account/moveFlight")]
     AccountMoveFlight(crate::dto::account::FlightMoveParams),
     /// Deletes a flight from the organisation for everyone (S442), as one of

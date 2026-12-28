@@ -9405,7 +9405,8 @@ export type FlightMission = {
 
 /**
  * `account/moveFlight`: one of the account's own flights into its
- * organisation, or back out of it (S442).
+ * organisation, or one of the organisation's back to the account of its
+ * pilot, by them or by an Owner or Admin (S442).
  */
 export type FlightMoveParams = {
     id: string;
