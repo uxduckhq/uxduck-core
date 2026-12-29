@@ -1328,6 +1328,9 @@ pub struct FakeVehicle {
     pub refuses_disarm: bool,
     /// Never acknowledges commands, to test timeouts.
     pub ignores_commands: bool,
+    /// Is still in its start script, as PX4 is for its first seconds:
+    /// requests for its parameters go unanswered.
+    pub starting: bool,
     /// Disarms itself before its first take-off, which it then refuses, as
     /// `ArduCopter` does left armed on the ground past `DISARM_DELAY`.
     pub disarms_before_take_off: bool,
@@ -1726,6 +1729,7 @@ impl FakeVehicle {
             refuses_arm: false,
             refuses_disarm: false,
             ignores_commands: false,
+            starting: false,
             disarms_before_take_off: false,
             armed: false,
             signing: None,
@@ -3540,6 +3544,14 @@ impl FakeVehicle {
                 && decoded.system_id != self.system_id
             {
                 self.gcs = (decoded.system_id, decoded.component_id);
+                if self.starting
+                    && matches!(
+                        decoded.message,
+                        Decoded::ParamRequestList | Decoded::ParamRequestRead { .. }
+                    )
+                {
+                    continue;
+                }
                 replies.extend(self.converse(decoded.message));
             }
             if let Some(Decoded::CommandInt {

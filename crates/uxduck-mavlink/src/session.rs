@@ -47,6 +47,11 @@ const PAUSE_SLACK_MS: u32 = 5_000;
 /// How far back `time_boot_ms` may go by reordering alone. Further back,
 /// the autopilot restarted.
 const REORDERING_MS: u32 = 1_000;
+/// How long after its boot a PX4 may still be starting. It ignores requests
+/// for its parameters until its start script has ended, or for 20 s from its
+/// first MAVLink link (`mavlink_receiver.cpp`), which comes some seconds into
+/// the script.
+const PX4_STARTS_US: u64 = 40_000_000;
 
 const MAV_CMD_NAV_TAKEOFF: u16 = 22;
 const MAV_CMD_CONDITION_YAW: u16 = 115;
@@ -805,6 +810,14 @@ impl Vehicle {
             vehicle_id,
             samples,
         })
+    }
+
+    /// Whether it is a PX4 that may not answer for its parameters yet.
+    fn px4_starting(&self, now_us: u64) -> bool {
+        self.observation.autopilot == "Px4"
+            && self
+                .boot_instant_us
+                .is_some_and(|boot| now_us.saturating_sub(boot) < PX4_STARTS_US)
     }
 
     /// `ArduSub` ignores reposition's yaw: apply the heading separately.
@@ -5214,11 +5227,15 @@ impl Session {
                 attempts: write.protocol.attempts(),
             });
         }
+        let starting = vehicle.px4_starting(now_us);
         if let Some(download) = vehicle.params.as_mut() {
             if !download.accepts(now_us) {
                 return effects;
             }
-            if let Some(all) = download.protocol.value(param.clone(), count, index, now_us) {
+            let all = download
+                .protocol
+                .value(param.clone(), count, index, now_us, starting);
+            if let Some(all) = all {
                 vehicle.params = None;
                 vehicle.rc_input.downloaded(all.iter());
                 effects.push(Effect::Parameters {
@@ -5540,8 +5557,9 @@ impl Session {
             let mut outs = Vec::new();
             let ftp = vehicle.ftp.tick(now_us, &timing);
             let batched = !vehicle.batch.is_empty();
+            let starting = vehicle.px4_starting(now_us);
             if let Some(download) = vehicle.params.as_mut() {
-                match download.protocol.tick(now_us, &timing) {
+                match download.protocol.tick(now_us, &timing, starting) {
                     Step::Send(more) => {
                         if !more.is_empty() {
                             let (received, total) = download.protocol.progress();
@@ -9282,6 +9300,56 @@ mod tests {
             said(&mut silent),
             (vec![Err("it didn't say where they are".to_owned())], 3)
         );
+    }
+
+    /// PX4 answers no request for its parameters while its start script
+    /// runs, and sends the ones the script changes by itself. It goes on
+    /// being asked, until it must have started.
+    #[test]
+    fn a_px4_that_is_still_starting_is_asked_for_its_parameters_until_it_gives_them() {
+        let px4 = || {
+            let mut fake = FakeVehicle::new(1, 0xABCD);
+            fake.make_px4(false, true);
+            fake
+        };
+        // When the download ends, in seconds since the boot, and how, for a
+        // PX4 heard from `heard` on that answers from `started` on.
+        let ends = |heard: u32, started: Option<u32>| {
+            let at = |s: u32| 100_000_000 + u64::from(s) * 1_000_000;
+            let mut fake = px4();
+            fake.starting = true;
+            let mut session = Session::new(Config::default());
+            let mut first = session.ingest("l1", PEER, &fake.heartbeat(), at(heard));
+            let attitude = crate::sim::attitude_frame((1, 0), (0.0, 0.0, 0.0), heard * 1_000);
+            first.extend(session.ingest("l1", PEER, &attitude, at(heard)));
+            converse(&mut session, &mut fake, first, at(heard));
+            let vid = session.vehicle_at("l1", PEER, 1).unwrap().to_owned();
+            let mut effects = session.download_parameters(&vid, at(heard));
+            for s in heard..heard + 100 {
+                fake.starting = started.is_none_or(|started| s < started);
+                effects.extend(session.ingest("l1", PEER, &fake.heartbeat(), at(s)));
+                for effect in converse(&mut session, &mut fake, effects, at(s)) {
+                    if let Effect::Parameters { result, .. } = effect {
+                        let names = |all: Vec<Param>| all.into_iter().map(|p| p.name).collect();
+                        return (s, result.map(names));
+                    }
+                }
+                if fake.starting {
+                    // The last of the three in use so far.
+                    let (name, kind) = ("SYS_AUTOSTART", crate::sim::INT32);
+                    let own = crate::sim::param_value_frame(1, 1, 0, name, 0.0, kind, 3, 2);
+                    session.ingest("l1", PEER, &own, at(s));
+                }
+                effects = session.tick(at(s + 1));
+            }
+            panic!("it is still being asked");
+        };
+        let every: Vec<String> = px4().parameters.into_iter().map(|p| p.0).collect();
+        assert_eq!(ends(3, Some(25)), (25, Ok(every)));
+        // One that never answers, and one that had started long ago.
+        let few = || Failure::Rejected("received 1 of 3 parameters".into());
+        assert_eq!(ends(3, None), (46, Err(few())));
+        assert_eq!(ends(60, None), (72, Err(few())));
     }
 
     #[test]

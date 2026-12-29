@@ -86,6 +86,8 @@ impl Default for Timing {
 
 /// How many missing parameters to ask for in one round.
 const READS_PER_ROUND: usize = 50;
+/// The checksum of its parameters that PX4 sends ahead of their list.
+const LIST_CHECKSUM: &str = "_HASH_CHECK";
 
 /// What a tick decided.
 #[derive(Debug, PartialEq)]
@@ -103,6 +105,8 @@ pub struct ParamDownload {
     count: Option<u16>,
     last_progress_us: u64,
     rounds: u8,
+    /// The list has begun to come.
+    begun: bool,
 }
 
 impl ParamDownload {
@@ -114,6 +118,7 @@ impl ParamDownload {
                 count: None,
                 last_progress_us: now_us,
                 rounds: 0,
+                begun: false,
             },
             vec![Out::ParamRequestList],
         )
@@ -132,15 +137,19 @@ impl ParamDownload {
     }
 
     /// A `PARAM_VALUE` from the vehicle. `Some` with the whole list once
-    /// every index has arrived.
+    /// every index has arrived. A vehicle that is `starting` also sends each
+    /// parameter it changes, numbered among those in use so far, so what
+    /// comes before its list is not part of it.
     pub fn value(
         &mut self,
         param: Param,
         count: u16,
         index: u16,
         now_us: u64,
+        starting: bool,
     ) -> Option<Vec<Param>> {
-        if index == u16::MAX || index >= count {
+        self.begun |= index == 0 || param.name == LIST_CHECKSUM;
+        if index == u16::MAX || index >= count || (starting && !self.begun) {
             return None;
         }
         self.count = Some(count);
@@ -154,7 +163,9 @@ impl ParamDownload {
 
     /// Asks again after a silence: the whole list if nothing has come, the
     /// missing ones otherwise; gives up after a few rounds with nothing new.
-    pub fn tick(&mut self, now_us: u64, timing: &Timing) -> Step<Vec<Param>> {
+    /// A vehicle that is `starting` may not answer yet, so it goes on being
+    /// asked.
+    pub fn tick(&mut self, now_us: u64, timing: &Timing, starting: bool) -> Step<Vec<Param>> {
         if now_us.saturating_sub(self.last_progress_us) < timing.param_gap_us {
             return Step::Send(Vec::new());
         }
@@ -167,7 +178,9 @@ impl ParamDownload {
                 }
             });
         }
-        self.rounds += 1;
+        if !starting {
+            self.rounds += 1;
+        }
         self.last_progress_us = now_us;
         let Some(count) = self.count else {
             return Step::Send(vec![Out::ParamRequestList]);
@@ -841,24 +854,67 @@ mod tests {
         let timing = Timing::default();
         let (mut download, out) = ParamDownload::start(0);
         assert_eq!(out, [Out::ParamRequestList]);
-        assert!(download.value(param("A"), 3, 0, 10).is_none());
-        assert!(download.value(param("C"), 3, 2, 20).is_none());
-        assert_eq!(download.tick(500_000, &timing), Step::Send(vec![]));
+        assert!(download.value(param("A"), 3, 0, 10, false).is_none());
+        assert!(download.value(param("C"), 3, 2, 20, false).is_none());
+        assert_eq!(download.tick(500_000, &timing, false), Step::Send(vec![]));
         assert_eq!(
-            download.tick(1_100_000, &timing),
+            download.tick(1_100_000, &timing, false),
             Step::Send(vec![Out::ParamRequestRead(1)])
         );
-        let all = download.value(param("B"), 3, 1, 1_200_000).unwrap();
+        let all = download.value(param("B"), 3, 1, 1_200_000, false).unwrap();
         let names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["A", "B", "C"], "in index order");
 
         let (mut silent, _) = ParamDownload::start(0);
         let mut steps = Vec::new();
         for s in 1..=7u64 {
-            steps.push(silent.tick(s * 1_000_000, &timing));
+            steps.push(silent.tick(s * 1_000_000, &timing, false));
         }
         assert_eq!(steps[0], Step::Send(vec![Out::ParamRequestList]));
         assert_eq!(steps[5], Step::Failed(Failure::Timeout));
+    }
+
+    #[test]
+    fn a_vehicle_that_is_starting_is_asked_for_its_list_until_it_gives_it() {
+        let timing = Timing::default();
+        let list = || Step::Send(vec![Out::ParamRequestList]);
+        let (mut download, _) = ParamDownload::start(0);
+        for s in 1..=30u64 {
+            // It changes a parameter while there are only two.
+            let own = download.value(param("C"), 2, 1, s * 1_000_000 - 1, true);
+            assert!(own.is_none());
+            assert_eq!(download.tick(s * 1_000_000, &timing, true), list());
+        }
+        assert_eq!((download.progress(), download.attempt()), ((0, None), 1));
+
+        // The list, after its checksum or, with that lost, from its start.
+        for checksum in [true, false] {
+            let mut download = download.clone();
+            if checksum {
+                let index = u16::MAX;
+                let sum = download.value(param(LIST_CHECKSUM), 3, index, 30_100_000, true);
+                assert!(sum.is_none());
+            }
+            assert!(download.value(param("A"), 3, 0, 30_100_000, true).is_none());
+            assert!(download.value(param("B"), 3, 1, 30_100_000, true).is_none());
+            // What is missing of it is asked for by index, starting or not.
+            assert_eq!(
+                download.tick(31_200_000, &timing, true),
+                Step::Send(vec![Out::ParamRequestRead(2)])
+            );
+            let all = download.value(param("C"), 3, 2, 31_300_000, true).unwrap();
+            let names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!(names, ["A", "B", "C"]);
+        }
+
+        // One that never answers has its rounds once it must have started.
+        for s in 31..=35u64 {
+            assert_eq!(download.tick(s * 1_000_000, &timing, false), list());
+        }
+        assert_eq!(
+            download.tick(36_000_000, &timing, false),
+            Step::Failed(Failure::Timeout)
+        );
     }
 
     #[test]
