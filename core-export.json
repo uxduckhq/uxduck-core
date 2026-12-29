@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "665c551afa08b37ac2a156177b5c18ce40579766",
+  "sourceCommit": "597752c303e3d1c937f7a8f2d4c63b218f3cea1f",
   "licenseReady": true,
   "files": [
     {
@@ -10745,6 +10745,11 @@
       "executable": true
     },
     {
+      "path": "scripts/px4-patches/commands-look-again.patch",
+      "sha256": "2b3c0265ae0730056752bb4588b05ea8e444f50ad8fc996452eb8facfa825091",
+      "executable": false
+    },
+    {
       "path": "scripts/px4-patches/hrt-callout-queue.patch",
       "sha256": "195db626cf1904064f633c976a4cba6dc39d6745a282296cdc38af47c7e5e77b",
       "executable": false
@@ -10761,7 +10766,7 @@
     },
     {
       "path": "scripts/px4-sitl.sh",
-      "sha256": "6e6724645b03ffe35f00654cad700895f8e8e26561765f5eeb067e44090ccb82",
+      "sha256": "d245582f2e82917228b2cd0d22def416d038b486c1053855eb98d84bc602b803",
       "executable": true
     },
     {

@@ -1,0 +1,39 @@
+UXDuck: on macOS, PX4's SITL sometimes stops partway through its start-up
+script, so the vehicle never appears, or appears without its parameters. The
+script is about a hundred commands. Each is a program of its own that sends
+its command to PX4 over a Unix socket and reads until PX4 shuts the connection
+down. macOS doesn't always wake that last read. The end of the stream is there
+to be read, but the command sleeps on and the script waits for it for ever.
+
+A command now waits for at most 100 ms at a time and looks again, which finds
+the end, and only then reads.
+
+PX4 has an open pull request that fixes this from the server's side,
+PX4/PX4-Autopilot#30419 (December 2026). Drop this patch when UXDuck builds a
+PX4 release that has it.
+
+diff --git a/platforms/posix/src/px4/common/px4_daemon/client.cpp b/platforms/posix/src/px4/common/px4_daemon/client.cpp
+index f23021b..edd7c78 100644
+--- a/platforms/posix/src/px4/common/px4_daemon/client.cpp
++++ b/platforms/posix/src/px4/common/px4_daemon/client.cpp
+@@ -41,6 +41,7 @@
+ #include <errno.h>
+ #include <stdio.h>
+ #include <fcntl.h>
++#include <poll.h>
+ #include <string.h>
+ #include <sys/types.h>
+ #include <sys/socket.h>
+@@ -138,6 +139,12 @@ Client::_listen()
+ 	// by another byte, we don't output it yet, until we know whether it was
+ 	// the end of the stream or not.
+ 	while (true) {
++		// macOS doesn't always wake a read when the server shuts the connection
++		// down, so wait for 100 ms at a time and look again.
++		pollfd fds{_fd, POLLIN, 0};
++
++		while (poll(&fds, 1, 100) == 0) {}
++
+ 		int n_read = read(_fd, buffer + n_buffer_used, sizeof buffer - n_buffer_used);
+ 
+ 		if (n_read < 0) {
