@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/uxduckhq/uxduck-core",
-  "sourceCommit": "aaa9f69f7a08f05aa6706864d5face20cb66aee2",
+  "sourceCommit": "46085c0b201bc1a8dd01e0dcfa3ce52e7b01af83",
   "licenseReady": true,
   "files": [
     {
@@ -9451,7 +9451,7 @@
     },
     {
       "path": "crates/uxduck/src/cli/mod.rs",
-      "sha256": "ea379b74a25151d1ef9446c4d3e64c00b01460cd297451e4f55fe7c2c28d54d2",
+      "sha256": "03fe90c871f33a9fbbd0e26ab7bc947025e61dc9bf20dc0ded826a581ac0ec81",
       "executable": false
     },
     {

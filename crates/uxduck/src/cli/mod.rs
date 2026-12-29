@@ -2907,6 +2907,12 @@ async fn focus_after_update(
     if !browser {
         return Ok(false);
     }
+    page_came_back(client).await
+}
+
+/// Waits for a page that was open before UXDuck restarted to connect again by
+/// itself, and asks it to come forward. False when none has within 10 s.
+async fn page_came_back(client: &mut LocalClient) -> Result<bool, CliError> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while std::time::Instant::now() < deadline {
         let focus = client.call("app/focus", serde_json::json!({})).await?;
@@ -3337,6 +3343,9 @@ async fn restart_daemon(data_dir: &std::path::Path, yes: bool) -> Result<(), Cli
         {
             println!("Restarted on port {}.", info.port);
             if let Some(target) = target {
+                if target == "browser" && page_came_back(&mut client).await? {
+                    return Ok(());
+                }
                 open(data_dir, false, false, Some(target)).await?;
             }
             return Ok(());
