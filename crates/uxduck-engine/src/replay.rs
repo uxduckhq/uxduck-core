@@ -234,8 +234,9 @@ struct Hint {
     state_before: Arc<Vec<u8>>,
     /// A `.bin`'s parameters' defaults, from its `PARM` records.
     param_defaults: BTreeMap<String, f32>,
-    /// The system id an autopilot log names (`SYSID_THISMAV`, PX4's
-    /// `MAV_SYS_ID`), for the flight it is the vehicle of (S458).
+    /// The system id an autopilot log names (`SYSID_THISMAV` or
+    /// `MAV_SYSID`, PX4's `MAV_SYS_ID`), for the flight it is the vehicle
+    /// of (S458).
     log_system: Option<u8>,
     /// The flight controller an autopilot log was written on, which names
     /// its vehicle as a log's entries are named (S459).
