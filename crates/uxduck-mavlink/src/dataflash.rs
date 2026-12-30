@@ -214,7 +214,7 @@ pub fn read(bytes: &[u8]) -> Log {
 /// What a log said of its vehicle.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct About {
-    /// `SYSID_THISMAV`, else 1.
+    /// `SYSID_THISMAV` (`MAV_SYSID` since ArduPilot 4.7), else 1.
     pub system_id: u8,
     /// Its firmware's line, such as "`ArduCopter V4.5.1 (abcdef12)`".
     pub firmware: Option<String>,
@@ -387,11 +387,12 @@ pub fn to_tlog(bytes: &[u8]) -> Result<(Vec<u8>, About), String> {
             continue;
         };
         match format.name.as_str() {
+            // ArduPilot 4.7 renamed SYSID_THISMAV to MAV_SYSID.
             "PARM"
                 if format
                     .value(payload, "Name")
                     .and_then(|v| v.as_text().map(str::to_owned))
-                    == Some("SYSID_THISMAV".into()) =>
+                    .is_some_and(|name| name == "SYSID_THISMAV" || name == "MAV_SYSID") =>
             {
                 if let Some(id) = num(format, payload, "Value") {
                     about.system_id = int::<u8>(id).max(1);
@@ -1511,6 +1512,41 @@ mod tests {
         assert!(!about.gps_time);
         assert!(!crate::tlog::sane(crate::tlog::read(&tlog)[0].0));
         assert!(to_tlog(&[0u8; 100]).is_err());
+    }
+
+    #[test]
+    fn a_log_from_ardupilot_4_7_names_its_system_by_mav_sysid() {
+        let system_of = |names: &[(&str, f64)]| {
+            let mut w = Writer::default();
+            w.format(32, "PARM", "QNff", "TimeUS,Name,Value,Default");
+            w.format(184, "EV", "QB", "TimeUS,Id");
+            for (name, value) in names {
+                w.record(
+                    "PARM",
+                    &[
+                        Value::Int(1_000_000),
+                        Value::Text((*name).into()),
+                        Value::Float(*value),
+                        Value::Float(1.0),
+                    ],
+                );
+            }
+            w.record("EV", &[Value::Int(5_000_000), Value::Int(10)]);
+            let (tlog, about) = to_tlog(&w.bytes).unwrap();
+            let frames = crate::tlog::read(&tlog);
+            assert!(!frames.is_empty());
+            for (_, frame) in &frames {
+                let system = if frame[0] == 0xFD { frame[5] } else { frame[3] };
+                assert_eq!(system, about.system_id, "{names:?}");
+            }
+            about.system_id
+        };
+        assert_eq!(
+            system_of(&[("MAV_SYSID", 7.0), ("MAV_GCS_SYSID", 255.0)]),
+            7
+        );
+        assert_eq!(system_of(&[("MAV_GCS_SYSID", 200.0)]), 1);
+        assert_eq!(system_of(&[]), 1);
     }
 
     #[test]
